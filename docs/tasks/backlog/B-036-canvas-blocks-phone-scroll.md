@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** web canvas / phone layout  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-077 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-126
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P1  
 **Area:** web canvas  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, Mike's design revision  
-**Promoted to:** —
+**Promoted to:** T-126
 
 ## Finding
 

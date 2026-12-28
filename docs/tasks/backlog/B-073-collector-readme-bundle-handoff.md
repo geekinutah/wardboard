@@ -2,9 +2,9 @@
 
 **Priority:** P2
 **Area:** collector docs
-**State:** candidate
+**State:** accepted
 **Found:** 2026-10-31, while contracting T-099
-**Promoted to:** —
+**Promoted to:** T-130
 
 ## Finding
 

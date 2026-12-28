@@ -129,3 +129,10 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-123 | Machine-wide Docker smoke slot pool and signal cleanup | — (test infrastructure, off-roadmap) | done | 1 | none |
 | T-124 | Automated ledger, evidence, and active-scope overlap check | — (agent infra, off-roadmap) | done | 1 | none |
 | T-125 | Per-worker e2e server isolation and Playwright project filtering | — (test infrastructure, off-roadmap) | done | 1 | none |
+| T-126 | Remove mouse-wheel zoom and allow vertical canvas scrolling | — (backlog: B-110, B-036) | in progress | 0 | desktop/phone scroll & zoom feel |
+| T-127 | Harden PDF parser against infinite loops, DoS, PII error leaks, and column extraction bugs | — (backlog: B-082, B-083, B-084) | in progress | 0 | none |
+| T-128 | Harden backup/restore atomicity, JPEG sanitizer, and photoRef integrity | — (backlog: B-086, B-087) | in progress | 0 | none |
+| T-129 | Align needsApproval list-slot detection with diffBoards | — (backlog: B-091) | in progress | 0 | none |
+| T-130 | Fix directory-v2 missing portraits, SPA/resume race, layout messages, and collector hardening | — (backlog: B-089, B-080, B-060, B-073) | in progress | 0 | live directory run tracked under B-079 |
+| T-131 | Fix async TOCTOU races, shutdown cleanup, and unbounded/symlink reads in photo-collection/job.ts | — (backlog: B-090) | in progress | 0 | none |
+| T-132 | Fix stale Current after import, PhotoBundleSection failures/cleanup race, DndSurface remote-edit crash, and Phone /settings navigation | — (backlog: B-092, B-093, B-094, B-095) | in progress | 0 | iPhone Settings navigation one-handed check |

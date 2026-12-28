@@ -65,7 +65,7 @@ observation / review finding
 | B-033 | P2 | design tokens | candidate | summary page copy grammar: singular forms for collapsed row and divergence heading |
 | B-034 | P2 | web sync | candidate | overlapping setShowNeedsApproval calls can all resolve ok on one empty-requestId settings broadcast |
 | B-035 | P2 | web shell | candidate | A collaborator's new proposal tab can wrap the header and shift the board mid-drag |
-| B-036 | P2 | web canvas / phone layout | candidate | The canvas viewport blocks page scrolling on phones |
+| B-036 | P2 | web canvas / phone layout | accepted | The canvas viewport blocks page scrolling on phones |
 | B-037 | P3 | web shell / search | candidate | Desktop editing UX polish from T-077 |
 | B-038 | P1 | web e2e | resolved | Concurrent e2e specs mutate the shared fixture proposal `Spring adjustments` |
 | B-039 | P3 | web presentation / core model | candidate | Presentation footer lacks ward name and baseline date (Board model has no capture time) |
@@ -102,29 +102,29 @@ observation / review finding
 | B-070 | P1 | import | resolved | The import creates duplicate bishopric seats under the Aaronic Priesthood |
 | B-071 | P2 | import | declined | A report-conflict seat stays vacant even after the conflict is resolved |
 | B-072 | P2 | web import review | resolved | The import review's discarded-fields list doesn't mention gender |
-| B-073 | P2 | collector docs | candidate | Collector README still says bundle import is not available |
+| B-073 | P2 | collector docs | accepted | Collector README still says bundle import is not available |
 | B-074 | P3 | web e2e | candidate | Start-proposal e2e matches the Current radio as a substring |
 | B-075 | P3 | web gui capture | resolved | Shared gui:capture leaves tags from earlier scenarios on later phone shots |
 | B-076 | P3 | web phone changes | candidate | A late phone Changes detail can leave the open proposal on "net only" |
 | B-077 | P3 | web phone shell | candidate | The Current read-only bar stays above every phone tab |
 | B-078 | P3 | web e2e | resolved | The accepted-mode e2e waits for someone else to broadcast boards |
 | B-079 | P1 | tools/collector | candidate | The live directory does not match the directory-v1 selectors |
-| B-080 | P2 | tools/collector | candidate | An unsupported directory layout is reported as one message |
+| B-080 | P2 | tools/collector | accepted | An unsupported directory layout is reported as one message |
 | B-081 | P3 | web phone shell | candidate | The account role label is clipped on the phone Settings screenshots |
-| B-082 | P0 | importer | candidate | PDF parser infinite loops, zip-bomb decompression, and cyclic object-tree DoS |
-| B-083 | P1 | importer / privacy | candidate | PDF parser error messages leak raw row text and document title |
-| B-084 | P1 | importer | candidate | PDF column/cell extraction bugs (`BT...ET` x-jumps, index-based org cells, midpoint cutoffs, wrap/CMap limits) |
+| B-082 | P0 | importer | accepted | PDF parser infinite loops, zip-bomb decompression, and cyclic object-tree DoS |
+| B-083 | P1 | importer / privacy | accepted | PDF parser error messages leak raw row text and document title |
+| B-084 | P1 | importer | accepted | PDF column/cell extraction bugs (`BT...ET` x-jumps, index-based org cells, midpoint cutoffs, wrap/CMap limits) |
 | B-085 | P1 | importer / server | candidate | In-import namesakes silently merged; ambiguous return clears `removedDate` without confirmation |
-| B-086 | P1 | server / backup | candidate | Backup/restore atomicity, stale-photo retention, post-commit WS race, ~3× RAM spike, and silent deploy integrity check |
-| B-087 | P1 | server / photos | candidate | JPEG sanitizer skips everything after first `SOS`; `updateMember` accepts nonexistent `photoRef` and rejects `null` |
+| B-086 | P1 | server / backup | accepted | Backup/restore atomicity, stale-photo retention, post-commit WS race, ~3× RAM spike, and silent deploy integrity check |
+| B-087 | P1 | server / photos | accepted | JPEG sanitizer skips everything after first `SOS`; `updateMember` accepts nonexistent `photoRef` and rejects `null` |
 | B-088 | P1 | tools/collector / server | candidate | Photo collection has no runnable Settings entry point and needs a portable own-computer / hosted-provider path |
-| B-089 | P1 | tools/collector | candidate | `directory-v2` drops members without portraits; `collectHousehold` races SPA navigation and uses positional `--resume` |
-| B-090 | P1 | server / photo-collection | candidate | Async TOCTOU races, unhandled shutdown cleanup, and unbounded/symlink reads in `photo-collection/job.ts` |
-| B-091 | P1 | core rules | candidate | `needsApproval` falsely blocks acceptance when a flagged member returns to a different slot of the same list |
-| B-092 | P1 | web sync | candidate | `useCurrentBoard` serves a permanently stale Current board after an LCR import |
-| B-093 | P1 | web photos | candidate | `PhotoBundleSection` ignores `assignPhoto` failures and races server cleanup |
-| B-094 | P1 | web dnd | candidate | `DndSurface` throws uncaught error on remote edit during `DropDialog` and ignores `readOnly` mid-drag |
-| B-095 | P1 | web phone | candidate | No navigation to `/settings` anywhere in the Phone UI |
+| B-089 | P1 | tools/collector | accepted | `directory-v2` drops members without portraits; `collectHousehold` races SPA navigation and uses positional `--resume` |
+| B-090 | P1 | server / photo-collection | accepted | Async TOCTOU races, unhandled shutdown cleanup, and unbounded/symlink reads in `photo-collection/job.ts` |
+| B-091 | P1 | core rules | accepted | `needsApproval` falsely blocks acceptance when a flagged member returns to a different slot of the same list |
+| B-092 | P1 | web sync | accepted | `useCurrentBoard` serves a permanently stale Current board after an LCR import |
+| B-093 | P1 | web photos | accepted | `PhotoBundleSection` ignores `assignPhoto` failures and races server cleanup |
+| B-094 | P1 | web dnd | accepted | `DndSurface` throws uncaught error on remote edit during `DropDialog` and ignores `readOnly` mid-drag |
+| B-095 | P1 | web phone | accepted | No navigation to `/settings` anywhere in the Phone UI |
 | B-096 | P1 | docs / docker | candidate | `README.md` Docker quick-start crashes on unset admin login; `operator-prompt.md` and `SPEC.md` omit required `Member List` PDF |
 | B-097 | P2 | core / web perf | candidate | Quadratic/cubic search and dugout bottlenecks; per-frame `BoardShell` pan/zoom re-renders |
 | B-098 | P2 | core rules / derive | candidate | Core domain edge cases: cross-ID `wardOverview` counts, custom `presidency_aligned` cascade, `classifyCallingGender`, nested groups, EQ summary grouping |
@@ -139,4 +139,4 @@ observation / review finding
 | B-107 | P2 | docker / ci / docs | accepted | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |
 | B-108 | P3 | web shell | candidate | Dismissing PersonPanel on org-tile click shifts canvas layout and can drop double-click |
 | B-109 | P3 | tooling / test | candidate | ensure-playwright lock test can hang without --test-timeout if a regression skips install() |
-| B-110 | P1 | web canvas | candidate | Remove mouse-wheel zooming so scrolling works normally |
+| B-110 | P1 | web canvas | accepted | Remove mouse-wheel zooming so scrolling works normally |
