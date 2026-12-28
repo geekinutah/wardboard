@@ -148,4 +148,4 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-142 | Tooling, scripts, Docker/docs cleanup, server job.test.ts flakes, and e2e stability | — (backlog: B-003, B-006, B-009, B-013, B-017, B-020, B-052, B-053, B-067, B-074, B-107, B-109, B-114, B-115) | done | 2 | none |
 | T-143 | Core fixture ward gender metadata, Sunday School secretary cascade, distinct-ID helper, and non-zero seeded proposal diff | — (backlog: B-019, B-021, B-058, B-106) | done | 1 | none |
 | T-144 | Final web route code-splitting (`BoardShell`/`PhoneApp`/`SettingsRoute`) and phone capture/test cleanups | — (backlog: B-105, B-116) | done | 1 | none |
-| T-145 | OIDC config, migration 005, session store, and invite-link access | 9 — Hosted OIDC sign-in | in progress | 0 | none |
+| T-145 | OIDC config, migration 005, session store, and invite-link access | 9 — Hosted OIDC sign-in | done | 1 | none |
