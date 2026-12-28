@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -111,8 +112,20 @@ describe('isSafeResetPath for data/dev-empty', () => {
   it('reset guard also accepts data/dev-empty only', () => {
     expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty'))).toBe(true);
     expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev'))).toBe(true);
-    expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty-x'))).toBe(false);
-    expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty', '..', 'dev-other'))).toBe(false);
-    expect(isSafeResetPath(path.join(repoRoot, 'data'))).toBe(false);
+
+    const outsideTemp = path.join(os.tmpdir(), '..', 'elsewhere');
+    expect(isSafeResetPath(path.join(outsideTemp, 'data', 'dev-empty-x'))).toBe(false);
+    expect(isSafeResetPath(path.join(outsideTemp, 'data', 'dev-empty', '..', 'dev-other'))).toBe(false);
+    expect(isSafeResetPath(path.join(outsideTemp, 'data'))).toBe(false);
+
+    const resolvedTemp = fs.realpathSync(os.tmpdir());
+    const resolvedRepo = fs.realpathSync(repoRoot);
+    const repoInsideTemp =
+      resolvedRepo === resolvedTemp || resolvedRepo.startsWith(`${resolvedTemp}${path.sep}`);
+    if (!repoInsideTemp) {
+      expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty-x'))).toBe(false);
+      expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty', '..', 'dev-other'))).toBe(false);
+      expect(isSafeResetPath(path.join(repoRoot, 'data'))).toBe(false);
+    }
   });
 });

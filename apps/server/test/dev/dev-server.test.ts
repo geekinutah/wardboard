@@ -1,9 +1,11 @@
+import fs from 'node:fs';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { FIXTURE_MEMBER_NAMES } from '@wardboard/core/fixtures';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isSafeResetPath, parseDevPort, seedFixtureDataDir, startDevServer } from '../../dev/index.ts';
+import { parseDevDataDir } from '../../dev/dev-server.ts';
 import { databasePath, migrate, openDatabase } from '../../src/db/index.ts';
 import type { CollectOptions } from '../../src/photo-collection/index.ts';
 import { openStore, type Store } from '../../src/store/index.ts';
@@ -131,15 +133,25 @@ describe('isSafeResetPath', () => {
     expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev'))).toBe(true);
     expect(isSafeResetPath(path.join(os.tmpdir(), 'x'))).toBe(true);
 
-    // Unsafe: the repo itself, its data dir, the filesystem root, the temp
-    // dir itself (not strictly inside), a path escaping the temp dir through
-    // `..`, and a sibling of data/dev (prefix match without a separator).
-    expect(isSafeResetPath(repoRoot)).toBe(false);
-    expect(isSafeResetPath(path.join(repoRoot, 'data'))).toBe(false);
+    // Unsafe paths guaranteed to lie outside the OS temp dir regardless of where
+    // the checkout itself lives: filesystem root, the temp dir itself (not
+    // strictly inside), and paths outside the temp dir via `..`.
+    const outsideTemp = path.join(os.tmpdir(), '..', 'elsewhere');
     expect(isSafeResetPath('/')).toBe(false);
     expect(isSafeResetPath(os.tmpdir())).toBe(false);
-    expect(isSafeResetPath(path.join(os.tmpdir(), '..', 'elsewhere'))).toBe(false);
-    expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-other'))).toBe(false);
+    expect(isSafeResetPath(outsideTemp)).toBe(false);
+    expect(isSafeResetPath(path.join(outsideTemp, 'data'))).toBe(false);
+    expect(isSafeResetPath(path.join(outsideTemp, 'data', 'dev-other'))).toBe(false);
+
+    const resolvedTemp = fs.realpathSync(os.tmpdir());
+    const resolvedRepo = fs.realpathSync(repoRoot);
+    const repoInsideTemp =
+      resolvedRepo === resolvedTemp || resolvedRepo.startsWith(`${resolvedTemp}${path.sep}`);
+    if (!repoInsideTemp) {
+      expect(isSafeResetPath(repoRoot)).toBe(false);
+      expect(isSafeResetPath(path.join(repoRoot, 'data'))).toBe(false);
+      expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-other'))).toBe(false);
+    }
 
     // startDevServer with reset on an unsafe path throws and deletes nothing:
     // the temp dir itself is not *strictly inside* the temp dir, so it is unsafe.
@@ -149,6 +161,24 @@ describe('isSafeResetPath', () => {
     await expect(startDevServer({ dataDir: unsafeDir, port: 0, webDir, reset: true })).rejects.toThrow();
     await access(unsafeDir);
     await access(child);
+  });
+
+  it('reset guard stays valid even when TMPDIR encloses the checkout', () => {
+    const previousTmpdir = process.env['TMPDIR'];
+    const enclosing = path.dirname(repoRoot);
+    process.env['TMPDIR'] = enclosing;
+    try {
+      expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev'))).toBe(true);
+      expect(isSafeResetPath(path.join(repoRoot, 'data', 'dev-empty'))).toBe(true);
+      expect(isSafeResetPath(enclosing)).toBe(false);
+      expect(isSafeResetPath(path.join(enclosing, '..', 'wardboard-outside-tmp'))).toBe(false);
+    } finally {
+      if (previousTmpdir === undefined) {
+        delete process.env['TMPDIR'];
+      } else {
+        process.env['TMPDIR'] = previousTmpdir;
+      }
+    }
   });
 });
 
@@ -161,6 +191,21 @@ describe('parseDevPort', () => {
     expect(() => parseDevPort('0')).toThrow();
     expect(() => parseDevPort('70000')).toThrow();
     expect(() => parseDevPort('abc')).toThrow();
+  });
+});
+
+describe('parseDevDataDir', () => {
+  it('WARDBOARD_DEV_DATA_DIR defaults to repo data/dev or data/dev-empty and accepts absolute overrides', () => {
+    expect(parseDevDataDir(undefined, false)).toBe(path.join(repoRoot, 'data', 'dev'));
+    expect(parseDevDataDir(undefined, true)).toBe(path.join(repoRoot, 'data', 'dev-empty'));
+
+    const external = path.join(os.tmpdir(), 'wardboard-dev-override');
+    expect(parseDevDataDir(external, false)).toBe(path.resolve(external));
+    expect(parseDevDataDir(external, true)).toBe(path.resolve(external));
+
+    expect(() => parseDevDataDir('relative/dev-dir', false)).toThrow(/WARDBOARD_DEV_DATA_DIR/);
+    expect(() => parseDevDataDir('', false)).toThrow(/WARDBOARD_DEV_DATA_DIR/);
+    expect(() => parseDevDataDir('   ', true)).toThrow(/WARDBOARD_DEV_DATA_DIR/);
   });
 });
 

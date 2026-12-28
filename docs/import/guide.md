@@ -19,13 +19,15 @@ Do not paste credentials into WardBoard, a collector, or a chat.
 
 Directory portraits are optional. An Admin opens Settings and uses **Collect from the directory**. The sign-in window opens on the computer running WardBoard. A phone does not show that window. Another computer does not show that window either. The Admin signs in there, then presses **Continue** in Settings. Sign-in includes MFA when the site asks for it. WardBoard never asks for a password. Settings shows progress while the collection runs.
 
+On a native server running on your own computer, enable Settings collection with `WARDBOARD_ENABLE_PHOTO_COLLECTOR=1` and a `WARDBOARD_DATA_DIR` outside any Git checkout (for `pnpm dev`, set `WARDBOARD_DEV_DATA_DIR` to an absolute folder outside the Git checkout). In Docker or on a hosted server, Settings reports that server-side collection is unavailable; run the command-line collector on your own computer below and upload the bundle with **Import an existing bundle**.
+
 Review opens without choosing files. First photos apply immediately. An existing portrait is replaced one photo at a time. Cancel, a failed run, and a finished import remove the temporary collection files.
 
 An Editor does not see **Collect from the directory**. Both roles can still open **Import an existing bundle**, select `manifest.json` and the portrait files, and review.
 
 Command-line fallback
 
-Use this when Settings cannot open the window: the server has no collector, or the data directory is inside a Git checkout. From the repository root:
+Use this when WardBoard runs in Docker or on a hosted provider, or when Settings cannot open the window (for example, `WARDBOARD_ENABLE_PHOTO_COLLECTOR=1` is not set or the data directory is inside a Git checkout). Run the collector on your own computer from the repository root (or invoke its `wardboard-collector` bin directly via `pnpm exec wardboard-collector --staging ~/wardboard-staging`):
 
 pnpm --filter @wardboard/collector run collect -- --staging ~/wardboard-staging
 
@@ -140,7 +142,7 @@ An unresolved decision is `409` `{"error":"unresolved"}` and writes nothing. The
 
 Success is `200` with `replaced`, `importVersion`, `importedAt`, `matched`, `created`, and `removed`.
 
-The sample keys in the command are not names from the fictional PDFs. Replace `returning-key`, `member-id`, and `category-key` with values from the preview before you post. Use `"youth"` instead of `"adult"` when that is the category you mean. Posting the sample keys unchanged does not replace Current.
+The sample keys in the command are not names from the fictional PDFs. Replace `returning-key`, `member-id`, and `category-key` with values from the preview before you post. Use `"youth"` instead of `"adult"` when that is the category you mean, and `"F"` instead of `"M"` when that is the gender you mean (omit `gender` when the key is not in `needsGender`). Posting the sample keys unchanged does not replace Current.
 
 ```sh
 #!/bin/sh
@@ -169,7 +171,7 @@ writeFileSync(
     expectedVersion: Number(process.env.EXPECTED_VERSION),
     resolutions: {
       'returning-key': { action: 'match', memberId: 'member-id', confirmReturn: true },
-      'category-key': { action: 'new', category: 'adult' },
+      'category-key': { action: 'new', category: 'adult', gender: 'M' },
     },
   }),
 );

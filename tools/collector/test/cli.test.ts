@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve as resolvePath } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CANARIES, FIXTURE_NAMES, startDirectoryServer, type DirectoryServer } from './support/directory-server.ts';
 import { bundleDir, rawFixtureConfig, removeTemp, tempStaging, workDir } from './support/run.ts';
@@ -161,5 +161,46 @@ describe('collect CLI', () => {
     expect(existsSync(join(dir, 'repo', 'staging'))).toBe(false);
     expect(existsSync(workDir(dir))).toBe(false);
     expect(server.requests).toEqual([]);
+  });
+
+  it('declares an executable wardboard-collector bin entry that runs cleanly', async () => {
+    const pkgPath = new URL('../package.json', import.meta.url).pathname;
+    const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as { bin?: Record<string, string> };
+    expect(pkg.bin?.['wardboard-collector']).toBe('./src/cli.ts');
+
+    const binPath = resolvePath(pkgPath, '..', pkg.bin?.['wardboard-collector'] ?? '');
+    const source = await readFile(binPath, 'utf8');
+    expect(source.startsWith('#!/usr/bin/env node\n')).toBe(true);
+    await expect(access(binPath, constants.X_OK)).resolves.toBeUndefined();
+
+    const configDir = await staging();
+    const dir = await staging();
+    const config = await writeConfig(configDir);
+    const run = await new Promise<CliRun>((resolve, reject) => {
+      const child = spawn(binPath, ['--staging', dir, '--config', config, '--headless'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let prompted = false;
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+        if (!prompted && stdout.includes(SIGN_IN)) {
+          prompted = true;
+          child.stdin.write('\n');
+        }
+      });
+      child.stderr.on('data', (chunk: string) => (stderr += chunk));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        resolve({ code, stdout, stderr });
+      });
+    });
+
+    expect(run.stderr).toBe('');
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain(`Done. 8 portraits, 2 missing, 1 failed, 2 household images skipped. Bundle: ${bundleDir(dir)}`);
   });
 });

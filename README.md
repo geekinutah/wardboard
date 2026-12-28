@@ -37,10 +37,11 @@ The whole app — server and built web client — runs in one container ([`docke
 
 ```sh
 WARDBOARD_BASE_URL=http://localhost \
+  WARDBOARD_INITIAL_ADMIN_LOGIN=<your-tailscale-login> \
   docker compose -f docker/compose.yaml up -d --build
 ```
 
-`WARDBOARD_BASE_URL` is required (the app's URL as the outside sees it; it has no default), and `WARDBOARD_PORT` defaults to 8080. `docker compose -f docker/compose.yaml down` stops it; add `-v` to also delete the data volume.
+`WARDBOARD_BASE_URL` (the app's URL as the outside sees it) and `WARDBOARD_INITIAL_ADMIN_LOGIN` (the first Admin's Tailscale login) are required (neither has a default), and `WARDBOARD_PORT` defaults to 8080. `docker compose -f docker/compose.yaml down` stops it; add `-v` to also delete the data volume.
 
 To build the image and run the end-to-end smoke test (health check, web shell, non-root user, `/data` persistence across a restart, no real fixtures in the image):
 
@@ -56,7 +57,7 @@ For poking around without Docker:
 pnpm dev
 ```
 
-This builds the web client, starts the server on `http://127.0.0.1:5180` (override the port with `WARDBOARD_DEV_PORT`), and prints the URL to open. Data lives in the gitignored `data/dev/` directory and is seeded once with the fictional fixture ward; later runs reuse it. `pnpm dev -- --reset` wipes and reseeds that directory.
+This builds the web client, starts the server on `http://127.0.0.1:5180` (override the port with `WARDBOARD_DEV_PORT`), and prints the URL to open. Data lives in the gitignored `data/dev/` directory (override with `WARDBOARD_DEV_DATA_DIR`, e.g. an absolute folder outside the Git checkout when testing Settings photo collection) and is seeded once with the fictional fixture ward; later runs reuse it. `pnpm dev -- --reset` wipes and reseeds that directory.
 
 `pnpm dev -- --empty` uses its own `data/dev-empty/` directory instead, which is never seeded: it has no Current, so opening it shows the first-import workflow. Import the fictional reports in `fixtures/lcr-reports/` to build a ward from the ground up. `pnpm dev -- --empty --reset` wipes that directory to start over.
 

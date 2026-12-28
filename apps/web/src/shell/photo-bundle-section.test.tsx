@@ -1097,4 +1097,60 @@ describe('PhotoBundleSection', () => {
     // Must not proceed to second assignment after unmount
     expect(updateMemberSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('collector_unavailable (503) renders own-computer and bundle-import guidance alongside Import an existing bundle', async () => {
+    const setup = setupClient();
+    const { schedule } = holdSchedule();
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const parts = requestParts(input, init);
+      if (parts.method === 'GET' && parts.url === COLLECTION) {
+        return jsonResponse(503, { error: 'collector_unavailable' });
+      }
+      throw new Error(`unexpected ${parts.method} ${parts.url}`);
+    });
+    render(
+      <SyncProvider client={setup.client}>
+        <PhotoBundleSection fetchImpl={fetchImpl} schedule={schedule} />
+      </SyncProvider>,
+    );
+    deliverHello(setup.socket, ADMIN, null, setup.client);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Directory collection is not available on this server.');
+    expect(alert).toHaveTextContent(/own computer/i);
+    expect(alert).toHaveTextContent(/Import an existing bundle/);
+    expect(screen.getByRole('button', { name: 'Import an existing bundle' })).toBeInTheDocument();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it('collector_unavailable (503) on POST renders own-computer and bundle-import guidance alongside Import an existing bundle', async () => {
+    const user = userEvent.setup();
+    const setup = setupClient();
+    const { schedule } = holdSchedule();
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const parts = requestParts(input, init);
+      if (parts.method === 'GET' && parts.url === COLLECTION) {
+        return jsonResponse(200, { status: 'idle', progress: '' });
+      }
+      if (parts.method === 'POST' && parts.url === COLLECTION) {
+        return jsonResponse(503, { error: 'collector_unavailable' });
+      }
+      throw new Error(`unexpected ${parts.method} ${parts.url}`);
+    });
+    render(
+      <SyncProvider client={setup.client}>
+        <PhotoBundleSection fetchImpl={fetchImpl} schedule={schedule} />
+      </SyncProvider>,
+    );
+    deliverHello(setup.socket, ADMIN, null, setup.client);
+
+    await user.click(await screen.findByRole('button', { name: 'Collect from the directory' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Directory collection is not available on this server.');
+    expect(alert).toHaveTextContent(/Docker or on a hosted server/i);
+    expect(alert).toHaveTextContent(/own computer/i);
+    expect(alert).toHaveTextContent(/Import an existing bundle/);
+    expect(screen.getByRole('button', { name: 'Import an existing bundle' })).toBeInTheDocument();
+    expect(schedule).not.toHaveBeenCalled();
+  });
 });

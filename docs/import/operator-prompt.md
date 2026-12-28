@@ -9,7 +9,7 @@ Never ask me to send credentials in chat.
 
 Do not read, copy, store, export or log passwords, cookies, tokens, browser profiles or session state.
 
-Limit acquisition to the selected ward's Callings by Organization, Members without Callings and Out-of-Unit Callings PDFs, plus individual directory portraits if I request photos.
+Limit acquisition to the selected ward's Callings by Organization, Members without Callings, Out-of-Unit Callings, and Member List PDFs, plus individual directory portraits if I request photos.
 
 Do not paste member lists, photos, raw PDF text, full-page captures or personal values into chat, agent memory, logs, repositories or external services.
 

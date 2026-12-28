@@ -643,7 +643,14 @@ export function PhotoBundleSection({
           )}
           {error !== null && (
             <div role="alert" className="wb-photo-bundle-alert">
-              {error}
+              {error === UNAVAILABLE ? (
+                <>
+                  {UNAVAILABLE} If WardBoard runs in Docker or on a hosted server, run the directory collector on your
+                  own computer and use <strong>Import an existing bundle</strong> below.
+                </>
+              ) : (
+                error
+              )}
             </div>
           )}
           {(showCollect || showContinue || showCancel) && (

@@ -117,6 +117,19 @@ export function parseDevPort(raw: string | undefined): number {
 }
 
 /**
+ * `WARDBOARD_DEV_DATA_DIR` override as an absolute path.
+ * Unset (`undefined`) defaults to `<repo>/data/dev` (or `dev-empty` when `empty` is true);
+ * relative or blank values throw.
+ */
+export function parseDevDataDir(raw: string | undefined, empty: boolean): string {
+  if (raw === undefined) return path.join(repoRoot, 'data', empty ? 'dev-empty' : 'dev');
+  if (raw.trim().length === 0 || !path.isAbsolute(raw)) {
+    throw new Error(`WARDBOARD_DEV_DATA_DIR must be an absolute path (got "${raw}")`);
+  }
+  return path.resolve(raw);
+}
+
+/**
  * Starts a loopback-only dev server over `dataDir`, seeding the fictional
  * fixture ward when the data dir does not hold a Current board yet. With
  * `reset`, the data dir is wiped first — and only when `isSafeResetPath`
@@ -177,6 +190,14 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  let dataDir: string;
+  try {
+    dataDir = parseDevDataDir(process.env['WARDBOARD_DEV_DATA_DIR'], empty);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'WARDBOARD_DEV_DATA_DIR is invalid');
+    process.exit(1);
+  }
+
   const webDir = path.join(repoRoot, 'apps', 'web', 'dist');
   try {
     await access(path.join(webDir, 'index.html'));
@@ -188,7 +209,7 @@ async function main(): Promise<void> {
   let running: DevRunningServer;
   try {
     running = await startDevServer({
-      dataDir: path.join(repoRoot, 'data', empty ? 'dev-empty' : 'dev'),
+      dataDir,
       port,
       webDir,
       reset,

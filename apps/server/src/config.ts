@@ -15,6 +15,7 @@ export type Config = {
   host: string;
   webDir?: string;
   trustIdentityHeadersOnNonLoopback?: boolean;
+  enablePhotoCollector?: boolean;
   initialAdminLogin?: string;
 };
 
@@ -29,7 +30,7 @@ function normalizeBaseUrl(value: string): string | undefined {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
   if (url.hostname === '') return undefined;
-  return url.href.endsWith('/') ? url.href.slice(0, -1) : url.href;
+  return url.href.replace(/\/+$/, '');
 }
 
 function parsePort(value: string): number | undefined {
@@ -93,6 +94,16 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     }
   }
 
+  const enableCollectorRaw = env['WARDBOARD_ENABLE_PHOTO_COLLECTOR'];
+  let enablePhotoCollector = false;
+  if (enableCollectorRaw !== undefined) {
+    if (enableCollectorRaw === '1') {
+      enablePhotoCollector = true;
+    } else {
+      problems.push('WARDBOARD_ENABLE_PHOTO_COLLECTOR must be "1" if set');
+    }
+  }
+
   const initialRaw = env['WARDBOARD_INITIAL_ADMIN_LOGIN'];
   let initialAdminLogin: string | undefined;
   if (initialRaw !== undefined) {
@@ -107,7 +118,14 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
   if (problems.length > 0) throw new ConfigError(problems);
   if (dataDir === undefined || baseUrl === undefined) throw new ConfigError(problems);
 
-  let config: Config = { dataDir, baseUrl, port, host, trustIdentityHeadersOnNonLoopback };
+  let config: Config = {
+    dataDir,
+    baseUrl,
+    port,
+    host,
+    trustIdentityHeadersOnNonLoopback,
+    enablePhotoCollector,
+  };
   if (webDir !== undefined) config = { ...config, webDir };
   if (initialAdminLogin !== undefined) config = { ...config, initialAdminLogin };
   return config;
