@@ -26,19 +26,23 @@ import {
   deleteStoredTag,
   errorMessage,
   findCurrentId,
+  hasProposalNameConflict,
   insertTag,
   listProposalSummaries,
   MissingCurrentError,
   nextTabOrder,
+  NotEditableBoardError,
   readBoard,
   readBoardMeta,
   readCurrentRecord,
   readProposal,
   readShowNeedsApproval,
   readWard,
+  StaleBoardError,
   StaleCurrentError,
   renameStoredTag,
   replaceBoardContents,
+  replaceBoardWithVersion,
   replaceProposalBoard,
   withImmediateTransaction,
   writeCurrentReplacement,
@@ -50,19 +54,12 @@ import {
   writeProposalMeta,
   writeShowNeedsApproval,
 } from './persist.ts';
-import type { Store as BaseStore, StoreClock, StoreError, StoreResult } from './types.ts';
-
-export type Store = Omit<BaseStore, 'updateMemberProfile'> & {
-  /** Replaces name, note, tags, and/or photoRef (null clears photoRef) for one member. Unknown member is `not_found`; other failures are `invalid`. */
-  updateMemberProfile(
-    id: MemberId,
-    patch: { name?: string; note?: string | null; tagIds?: readonly TagId[]; photoRef?: string | null },
-  ): StoreResult<Ward>;
-};
+import type { Store, StoreClock, StoreError, StoreResult } from './types.ts';
 
 export type {
   CurrentRecord,
   ProposalSummary,
+  Store,
   StoreClock,
   StoreError,
   StoreResult,
@@ -185,77 +182,97 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
     },
 
     createProposal(input, ids: IdGenerator) {
-      const source = resolveSource(db, input.source);
-      if (!source.ok) return source;
-      const id = ids();
       const at = stampOf(clock);
-      const ward = readWard(db);
-      const copiedBoard = copyBoard(source.board, `${id}-board`, 'proposal', 0);
-      // SPEC §6: duplicating never copies approvals. A proposal started from
-      // Current still snapshots Current, approvals included.
-      const workingBoard =
-        input.source.kind === 'proposal' ? dropAllApprovals(copiedBoard, ward) : copiedBoard;
-      const validated = createProposal(
-        {
-          id: proposalId(id),
-          name: input.name,
-          rationale: input.rationale,
-          status: 'draft',
-          accepted: null,
-          baseline: copyBoard(source.baseline, `${id}-baseline`, 'baseline', 0),
-          board: workingBoard,
-          tabOrder: nextTabOrder(db),
-          createdAt: at,
-          updatedAt: at,
-        },
-        ward,
-      );
-      if (!validated.ok) return invalidResult(validated.errors);
+      let createdId: ProposalId;
       try {
-        withImmediateTransaction(db, () => {
+        createdId = withImmediateTransaction(db, () => {
+          const source = resolveSource(db, input.source);
+          if (!source.ok) throw new Refusal(source.error);
+          const id = ids();
+          const ward = readWard(db);
+          const copiedBoard = copyBoard(source.board, `${id}-board`, 'proposal', 0);
+          // SPEC §6: duplicating never copies approvals. A proposal started from
+          // Current still snapshots Current, approvals included.
+          const workingBoard =
+            input.source.kind === 'proposal' ? dropAllApprovals(copiedBoard, ward) : copiedBoard;
+          const validated = createProposal(
+            {
+              id: proposalId(id),
+              name: input.name,
+              rationale: input.rationale,
+              status: 'draft',
+              accepted: null,
+              baseline: copyBoard(source.baseline, `${id}-baseline`, 'baseline', 0),
+              board: workingBoard,
+              tabOrder: nextTabOrder(db),
+              createdAt: at,
+              updatedAt: at,
+            },
+            ward,
+          );
+          if (!validated.ok) {
+            throw new Refusal({ code: 'invalid', message: invalidMessage(validated.errors) });
+          }
+          if (hasProposalNameConflict(db, validated.value.name)) {
+            throw new Refusal({
+              code: 'conflict',
+              message: `a proposal named "${validated.value.name}" already exists`,
+            });
+          }
           writeProposal(db, validated.value);
+          return validated.value.id;
         });
       } catch (error: unknown) {
+        if (error instanceof Refusal) return fail(error.failure);
         return invalid(errorMessage(error));
       }
-      const loaded = readProposal(db, validated.value.id);
+      const loaded = readProposal(db, createdId);
       if (loaded === null) {
-        throw new Error(`proposal ${validated.value.id} missing after insert`);
+        throw new Error(`proposal ${createdId} missing after insert`);
       }
       return ok(loaded);
     },
 
-    // Existence, then editability, then version, then payload kind, then validation.
+    // Existence, then editability, then version, then payload kind, then validation — all inside BEGIN IMMEDIATE.
     commitBoard(next, expectedVersion) {
-      const meta = readBoardMeta(db, next.id);
-      if (meta === null) {
-        return fail({ code: 'not_found', message: `board ${next.id} does not exist` });
-      }
-      if (meta.kind !== 'proposal' || meta.status === 'accepted') {
-        const reason =
-          meta.status === 'accepted'
-            ? 'accepted proposals cannot be edited'
-            : `board ${next.id} is ${meta.kind} and cannot be edited`;
-        return fail({ code: 'not_editable', message: reason });
-      }
-      if (meta.version !== expectedVersion) {
-        return fail({
-          code: 'stale',
-          message: `board ${next.id} version is ${String(meta.version)}, expected ${String(expectedVersion)}`,
-          currentVersion: meta.version,
-        });
-      }
-      if (next.kind !== 'proposal') {
-        return fail({ code: 'not_editable', message: `commit payload kind is ${next.kind}` });
-      }
-      const validated = createBoard({ ...next, version: expectedVersion + 1 }, readWard(db));
-      if (!validated.ok) return invalidResult(validated.errors);
       const stamp = stampOf(clock);
       try {
         withImmediateTransaction(db, () => {
+          const meta = readBoardMeta(db, next.id);
+          if (meta === null) {
+            throw new Refusal({ code: 'not_found', message: `board ${next.id} does not exist` });
+          }
+          if (meta.kind !== 'proposal' || meta.status === 'accepted') {
+            const reason =
+              meta.status === 'accepted'
+                ? 'accepted proposals cannot be edited'
+                : `board ${next.id} is ${meta.kind} and cannot be edited`;
+            throw new Refusal({ code: 'not_editable', message: reason });
+          }
+          if (meta.version !== expectedVersion) {
+            throw new Refusal({
+              code: 'stale',
+              message: `board ${next.id} version is ${String(meta.version)}, expected ${String(expectedVersion)}`,
+              currentVersion: meta.version,
+            });
+          }
+          if (next.kind !== 'proposal') {
+            throw new Refusal({ code: 'not_editable', message: `commit payload kind is ${next.kind}` });
+          }
+          const validated = createBoard({ ...next, version: expectedVersion + 1 }, readWard(db));
+          if (!validated.ok) {
+            throw new Refusal({ code: 'invalid', message: invalidMessage(validated.errors) });
+          }
           replaceProposalBoard(db, validated.value, expectedVersion, stamp);
         });
       } catch (error: unknown) {
+        if (error instanceof Refusal) return fail(error.failure);
+        if (error instanceof StaleBoardError) {
+          return fail({ code: 'stale', message: error.message, currentVersion: error.currentVersion });
+        }
+        if (error instanceof NotEditableBoardError) {
+          return fail({ code: 'not_editable', message: error.message });
+        }
         return invalid(errorMessage(error));
       }
       const loaded = readBoard(db, next.id, readWard(db));
@@ -282,6 +299,12 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
           );
           if (!validated.ok) {
             throw new Refusal({ code: 'invalid', message: invalidMessage(validated.errors) });
+          }
+          if (hasProposalNameConflict(db, validated.value.name, id)) {
+            throw new Refusal({
+              code: 'conflict',
+              message: `a proposal named "${validated.value.name}" already exists`,
+            });
           }
           writeProposalMeta(db, id, validated.value.name, validated.value.rationale, stamp);
         });
@@ -348,15 +371,12 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
           if (stored === undefined) {
             throw new Refusal({ code: 'not_found', message: `member ${id} does not exist` });
           }
-          const tags = patch.tagIds === undefined ? null : stored.tagIds;
-          if (patch.photoRef === undefined) {
-            writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp);
-          } else if (patch.photoRef === null) {
-            writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp);
-            db.prepare('UPDATE members SET photo_ref = NULL WHERE id = ?').run(stored.id);
-          } else {
-            writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp, patch.photoRef);
-          }
+          const tagsChanged =
+            patch.tagIds !== undefined ||
+            patch.addTagIds !== undefined ||
+            patch.removeTagIds !== undefined;
+          const tags = tagsChanged ? stored.tagIds : null;
+          writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp, patch.photoRef);
         });
       } catch (error: unknown) {
         if (error instanceof Refusal) return fail(error.failure);
@@ -477,7 +497,7 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
               replaceBoardContents(db, after);
               continue;
             }
-            replaceProposalBoard(db, { ...after, version: before.version + 1 }, before.version, stamp);
+            replaceBoardWithVersion(db, { ...after, version: before.version + 1 }, before.version, stamp);
             changedIds.push(before.id);
           }
           deleteStoredTag(db, id);
@@ -553,10 +573,23 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
 function applyMemberProfile(
   ward: Ward,
   id: MemberId,
-  patch: { name?: string; note?: string | null; tagIds?: readonly TagId[]; photoRef?: string | null },
+  patch: {
+    name?: string;
+    note?: string | null;
+    tagIds?: readonly TagId[];
+    addTagIds?: readonly TagId[];
+    removeTagIds?: readonly TagId[];
+    photoRef?: string | null;
+  },
 ): StoreResult<Ward> {
   if (ward.members[id] === undefined) {
     return fail({ code: 'not_found', message: `member ${id} does not exist` });
+  }
+  if (
+    patch.tagIds !== undefined &&
+    (patch.addTagIds !== undefined || patch.removeTagIds !== undefined)
+  ) {
+    return invalid('cannot combine tagIds with addTagIds or removeTagIds');
   }
   let next = ward;
   if (patch.name !== undefined || patch.note !== undefined || patch.photoRef !== undefined) {
@@ -581,6 +614,28 @@ function applyMemberProfile(
   }
   if (patch.tagIds !== undefined) {
     const tagged = setMemberTags(next, id, patch.tagIds);
+    if (!tagged.ok) {
+      if (tagged.error.code === 'not_found' && next.members[id] === undefined) {
+        return fail({ code: 'not_found', message: tagged.error.message });
+      }
+      return invalid(tagged.error.message);
+    }
+    next = tagged.value;
+  } else if (patch.addTagIds !== undefined || patch.removeTagIds !== undefined) {
+    const current = next.members[id];
+    if (current === undefined) {
+      return fail({ code: 'not_found', message: `member ${id} does not exist` });
+    }
+    const removeSet = new Set(patch.removeTagIds ?? []);
+    const merged: TagId[] = current.tagIds.filter((existing) => !removeSet.has(existing));
+    const seen = new Set(merged);
+    for (const added of patch.addTagIds ?? []) {
+      if (!seen.has(added)) {
+        seen.add(added);
+        merged.push(added);
+      }
+    }
+    const tagged = setMemberTags(next, id, merged);
     if (!tagged.ok) {
       if (tagged.error.code === 'not_found' && next.members[id] === undefined) {
         return fail({ code: 'not_found', message: tagged.error.message });

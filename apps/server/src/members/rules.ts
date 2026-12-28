@@ -7,6 +7,8 @@ export type MemberProfilePatch = {
   readonly name?: string;
   readonly note?: string | null;
   readonly tagIds?: readonly string[];
+  readonly addTagIds?: readonly string[];
+  readonly removeTagIds?: readonly string[];
   readonly photoRef?: string | null;
 };
 
@@ -18,7 +20,7 @@ const NAME_MAX = 100;
 const NOTE_MAX = 280;
 const TAG_NAME_MAX = 40;
 const TAG_IDS_MAX = 20;
-const PATCH_KEYS = new Set(['name', 'note', 'tagIds', 'photoRef']);
+const PATCH_KEYS = new Set(['name', 'note', 'tagIds', 'addTagIds', 'removeTagIds', 'photoRef']);
 const PHOTO_REF_PATTERN = /^[0-9a-f]{64}\.(jpg|png)$/;
 const PHOTO_REF_MESSAGE =
   'photoRef must be a 64-character lowercase sha256 hex with a jpg or png extension';
@@ -85,11 +87,26 @@ function parsePhotoRef(value: unknown): ParseResult<string | null> {
 export function parseMemberPatch(value: unknown): ParseResult<MemberProfilePatch> {
   if (!isRecord(value)) return fail('patch must be an object');
   const keys = Object.keys(value);
-  if (keys.length === 0) return fail('patch must include name, note, tagIds, or photoRef');
+  if (keys.length === 0) {
+    return fail('patch must include name, note, tagIds, addTagIds, removeTagIds, or photoRef');
+  }
   for (const key of keys) {
     if (!PATCH_KEYS.has(key)) return fail('patch has an unknown key');
   }
-  const patch: { name?: string; note?: string | null; tagIds?: readonly string[]; photoRef?: string | null } = {};
+  if (
+    Object.hasOwn(value, 'tagIds') &&
+    (Object.hasOwn(value, 'addTagIds') || Object.hasOwn(value, 'removeTagIds'))
+  ) {
+    return fail('patch cannot combine tagIds with addTagIds or removeTagIds');
+  }
+  const patch: {
+    name?: string;
+    note?: string | null;
+    tagIds?: readonly string[];
+    addTagIds?: readonly string[];
+    removeTagIds?: readonly string[];
+    photoRef?: string | null;
+  } = {};
   if (Object.hasOwn(value, 'name')) {
     const name = parseMemberName(value.name);
     if (!name.ok) return name;
@@ -104,6 +121,22 @@ export function parseMemberPatch(value: unknown): ParseResult<MemberProfilePatch
     const tagIds = parseTagIds(value.tagIds);
     if (!tagIds.ok) return tagIds;
     patch.tagIds = tagIds.value;
+  }
+  if (Object.hasOwn(value, 'addTagIds')) {
+    const addTagIds = parseTagIds(value.addTagIds);
+    if (!addTagIds.ok) return addTagIds;
+    patch.addTagIds = addTagIds.value;
+  }
+  if (Object.hasOwn(value, 'removeTagIds')) {
+    const removeTagIds = parseTagIds(value.removeTagIds);
+    if (!removeTagIds.ok) return removeTagIds;
+    patch.removeTagIds = removeTagIds.value;
+  }
+  if (patch.addTagIds !== undefined && patch.removeTagIds !== undefined) {
+    const removed = new Set(patch.removeTagIds);
+    if (patch.addTagIds.some((id) => removed.has(id))) {
+      return fail('addTagIds and removeTagIds must not overlap');
+    }
   }
   if (Object.hasOwn(value, 'photoRef')) {
     const photoRef = parsePhotoRef(value.photoRef);

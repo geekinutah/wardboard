@@ -451,4 +451,84 @@ describe('schema', () => {
       ],
     ).toBe(1);
   });
+
+  it('migration 004: removed_date accepts valid leap day 2024-02-29 and rejects impossible calendar dates', () => {
+    const db = migratedDb();
+    db.prepare(
+      `INSERT INTO members (id, name, category, removed_date, created_at, updated_at)
+       VALUES ('m-leap', 'Leap Example', 'adult', '2024-02-29', ?, ?)`,
+    ).run(NOW, NOW);
+    expect(db.prepare("SELECT removed_date FROM members WHERE id = 'm-leap'").get()?.['removed_date']).toBe(
+      '2024-02-29',
+    );
+
+    for (const badDate of ['2026-02-31', '2026-02-29', '2026-13-01']) {
+      expect(() => {
+        db.prepare(
+          `INSERT INTO members (id, name, category, removed_date, created_at, updated_at)
+           VALUES (?, 'Bad Date', 'adult', ?, ?, ?)`,
+        ).run(`m-${badDate}`, badDate, NOW, NOW);
+      }, `insert ${badDate}`).toThrow(/CHECK constraint failed|valid calendar date/i);
+
+      expect(() => {
+        db.prepare(`UPDATE members SET removed_date = ? WHERE id = 'm-leap'`).run(badDate);
+      }, `update ${badDate}`).toThrow(/CHECK constraint failed|valid calendar date/i);
+    }
+    expect(db.prepare("SELECT removed_date FROM members WHERE id = 'm-leap'").get()?.['removed_date']).toBe(
+      '2024-02-29',
+    );
+  });
+
+  it('migration 004: baseline_board_id must reference a board with kind = baseline', () => {
+    const db = migratedDb();
+    insertCurrent(db, 'current');
+    insertBaseline(db, 'baseline-ok');
+    insertProposal(db, 'proposal-ok', 'baseline-ok');
+
+    expect(() => {
+      insertProposal(db, 'proposal-points-current', 'current');
+    }).toThrow(/baseline/i);
+
+    expect(() => {
+      insertProposal(db, 'proposal-points-proposal', 'proposal-ok');
+    }).toThrow(/baseline/i);
+
+    expect(() => {
+      db.prepare(`UPDATE boards SET baseline_board_id = 'current' WHERE id = 'proposal-ok'`).run();
+    }).toThrow(/baseline/i);
+
+    expect(() => {
+      db.prepare(`UPDATE boards SET kind = 'current', import_version = 'v' WHERE id = 'baseline-ok'`).run();
+    }).toThrow(/baseline|UNIQUE/i);
+  });
+
+  it('migration 004: oversight rows are unique per board and target group', () => {
+    const db = migratedDb();
+    insertMember(db, 'member-ada', 'Ada Example');
+    insertUser(db, 'user-ada');
+    insertTag(db, 'tag-weekday', 'Weekday');
+    insertCurrent(db, 'current');
+    const structure = insertStructure(db, 'current', 'member-ada', 'user-ada', 'tag-weekday');
+
+    // Duplicate target_board_group_id on the same board must fail
+    expect(() => {
+      db.prepare(
+        `INSERT INTO oversight (id, board_id, overseer, target_board_group_id, fixed)
+         VALUES ('oversight-dup-bg', 'current', 'first_counselor', 'current-group', 0)`,
+      ).run();
+    }).toThrow(/UNIQUE constraint failed/i);
+
+    // First calling_group target succeeds; duplicate target_calling_group_id on same board fails
+    db.prepare(
+      `INSERT INTO oversight (id, board_id, overseer, target_calling_group_id, fixed)
+       VALUES ('oversight-cg-1', 'current', 'bishop', ?, 1)`,
+    ).run(structure.callingGroupId);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO oversight (id, board_id, overseer, target_calling_group_id, fixed)
+         VALUES ('oversight-cg-2', 'current', 'second_counselor', ?, 0)`,
+      ).run(structure.callingGroupId);
+    }).toThrow(/UNIQUE constraint failed/i);
+  });
 });

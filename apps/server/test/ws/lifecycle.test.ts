@@ -804,4 +804,31 @@ describe('proposal lifecycle channel', () => {
     expect(session.store.loadProposal(summary.id)?.status).toBe('draft');
     expect(session.store.loadProposal(summary.id)?.accepted).toBeNull();
   });
+
+  it('createProposal and updateProposal reject duplicate proposal names with conflict', async () => {
+    const session = await startAdmin(seedDraftProposals(2));
+    const [first, second] = session.store.listProposals();
+    if (first === undefined || second === undefined) throw new Error('missing proposals');
+    const ws = await openSocket(session);
+    const inbox = new Inbox(ws);
+
+    send(ws, {
+      type: 'createProposal',
+      requestId: 'dup-create',
+      name: `  ${first.name.toUpperCase()}  `,
+      rationale: null,
+      source: { kind: 'current' },
+    });
+    expectRejected(await nextRecord(inbox), 'dup-create', 'conflict');
+
+    send(ws, {
+      type: 'updateProposal',
+      requestId: 'dup-rename',
+      proposalId: second.id,
+      name: first.name.toLowerCase(),
+      rationale: null,
+    });
+    expectRejected(await nextRecord(inbox), 'dup-rename', 'conflict');
+    expect(session.store.loadProposal(second.id)?.name).toBe(second.name);
+  });
 });

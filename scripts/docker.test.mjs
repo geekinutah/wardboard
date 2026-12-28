@@ -90,6 +90,25 @@ describe('docker/Dockerfile', () => {
     assert.match(text, /^\s*VOLUME\s+\/data\b/m, 'missing VOLUME /data');
     assert.match(text, /WARDBOARD_DATA_DIR=\/data/, 'WARDBOARD_DATA_DIR must default to /data');
   });
+
+  it('Dockerfile installs workspace deps before COPY . ., prunes pnpm store, and reads WARDBOARD_PORT in HEALTHCHECK', () => {
+    const text = read('docker/Dockerfile');
+
+    const installIdx = text.indexOf('RUN pnpm install --frozen-lockfile');
+    const copyAllIdx = text.indexOf('COPY . .');
+    assert.notEqual(installIdx, -1, 'build stage must run pnpm install --frozen-lockfile');
+    assert.notEqual(copyAllIdx, -1, 'build stage must COPY . .');
+    assert.ok(
+      installIdx < copyAllIdx,
+      'build stage must copy workspace manifests and run pnpm install --frozen-lockfile BEFORE COPY . . for layer caching',
+    );
+    assert.match(text, /\/root\/\.local\/share\/pnpm/, 'runtime stage must prune /root/.local/share/pnpm store bloat');
+    assert.match(
+      text,
+      /HEALTHCHECK[\s\S]*process\.env\.WARDBOARD_PORT/,
+      'HEALTHCHECK must read process.env.WARDBOARD_PORT instead of hard-coding port 8080',
+    );
+  });
 });
 
 describe('docker/compose.yaml', () => {
@@ -108,6 +127,15 @@ describe('docker/compose.yaml', () => {
     assert.match(text, /wardboard-data:\s*\/data/, 'wardboard-data must be mounted at /data');
     assert.match(text, /^\s*restart:\s*unless-stopped\s*$/m, 'restart policy must be unless-stopped');
   });
+
+  it('compose enables container runtime hardening (cap_drop, no-new-privileges, read_only, tmpfs)', () => {
+    const text = read('docker/compose.yaml');
+
+    assert.match(text, /cap_drop:[\s\S]*-\s*ALL\b/, 'compose must drop ALL capabilities');
+    assert.match(text, /security_opt:[\s\S]*no-new-privileges:true/, 'compose must enable no-new-privileges:true');
+    assert.match(text, /^\s*read_only:\s*true\s*$/m, 'compose must set read_only: true');
+    assert.match(text, /tmpfs:[\s\S]*-\s*\/tmp\b/, 'compose must mount /tmp as tmpfs');
+  });
 });
 
 describe('.dockerignore', () => {
@@ -117,7 +145,20 @@ describe('.dockerignore', () => {
       .map((line) => line.trim())
       .filter((line) => line !== '' && !line.startsWith('#'));
 
-    for (const required of ['node_modules', '**/node_modules', 'fixtures/', 'data/', '.env', 'apps/web/dist', 'docs/']) {
+    for (const required of [
+      'node_modules',
+      '**/node_modules',
+      'fixtures/',
+      'data/',
+      '.env',
+      '**/.env',
+      '**/.env.*',
+      '**/.DS_Store',
+      'staging/',
+      'coverage/',
+      'apps/web/dist',
+      'docs/',
+    ]) {
       assert.ok(entries.includes(required), `.dockerignore must list ${required}`);
     }
   });

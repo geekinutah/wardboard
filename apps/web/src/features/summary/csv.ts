@@ -16,12 +16,18 @@ import {
  * pure, unit-tested seam; the download button only wraps it in a Blob.
  */
 
-/** RFC 4180: quote a field when it contains a comma, double quote, or newline. */
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+/**
+ * RFC 4180 escaping plus CWE-1236 spreadsheet formula neutralization: prefix
+ * leading `=`, `+`, `-`, `@`, `\t`, or `\r` with a single quote before quoting.
+ */
 export function csvField(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replaceAll('"', '""')}"`;
+  const safe = FORMULA_PREFIX.test(value) ? `'${value}` : value;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replaceAll('"', '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 function csvLine(section: string, who: string, what: string): string {

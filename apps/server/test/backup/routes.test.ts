@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { watch } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { sequentialIds } from '@wardboard/core';
 import { buildFixtureWard } from '@wardboard/core/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAccess, type Access, type User } from '../../src/access/index.ts';
-import { databasePath, migrate, openDatabase } from '../../src/db/index.ts';
+import { databasePath, migrate, migrations, openDatabase } from '../../src/db/index.ts';
 import type { PhotoCollector } from '../../src/photo-collection/index.ts';
 import {
   MAX_BACKUP_BYTES,
@@ -350,7 +351,8 @@ describe('backup routes', () => {
     );
     expect(dry.status).toBe(200);
     const body = asRecord(JSON.parse(dry.body.toString('utf8')) as unknown);
-    expect(body.summary).toMatchObject({ schemaVersion: 3, hasCurrent: false, photos: 0 });
+    const latestSchemaVersion = migrations.reduce((highest, migration) => Math.max(highest, migration.id), 0);
+    expect(body.summary).toMatchObject({ schemaVersion: latestSchemaVersion, hasCurrent: false, photos: 0 });
   });
 
   it('restore with foreign or missing Origin → 403 and nothing changes', async () => {
@@ -510,7 +512,37 @@ describe('backup routes', () => {
 
   it('concurrent restore?mode=apply requests return 409 restore_in_progress cleanly without corrupting state', async () => {
     const archive = await archiveWithMarker();
-    const { server, db } = await startAdmin();
+    const { server, dataDir, db } = await startAdmin();
+
+    const restoreUploadCreated = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        watcher.close();
+        resolve();
+      };
+      const isRestoreUpload = (name: string): boolean =>
+        name.startsWith('.restore-') && name.endsWith('.upload');
+      const watcher = watch(dataDir, (_event, filename) => {
+        if (typeof filename === 'string' && isRestoreUpload(filename)) {
+          done();
+          return;
+        }
+        void readdir(dataDir).then((names) => {
+          if (names.some(isRestoreUpload)) done();
+        }, () => undefined);
+      });
+      watcher.on('error', (error) => {
+        if (settled) return;
+        settled = true;
+        watcher.close();
+        reject(error);
+      });
+      void readdir(dataDir).then((names) => {
+        if (names.some(isRestoreUpload)) done();
+      }, reject);
+    });
 
     let releaseFirstBody: (() => void) | undefined;
     const firstStarted = new Promise<void>((resolve) => {
@@ -546,8 +578,8 @@ describe('backup routes', () => {
       });
     });
 
-    // Wait briefly for the first request headers + first chunk to arrive and acquire the lock
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Wait event-driven for the first request to acquire the lock and create its .restore-*.upload file
+    await restoreUploadCreated;
 
     const second = await call(
       server.port,
@@ -634,5 +666,10 @@ describe('backup routes', () => {
     expect(await dotFiles(dataDir)).toEqual([]);
     const photoNames = await readdir(path.join(dataDir, 'photos'));
     expect(photoNames).toEqual([keptPhoto]);
+  });
+
+  it('uses no sleep timers in backup route tests', async () => {
+    const source = await readFile(import.meta.filename, 'utf8');
+    expect(source).not.toMatch(/\bsetTimeout\s*\(/);
   });
 });

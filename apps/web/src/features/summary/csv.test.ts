@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildBoard, buildProposal, buildWard, type OrgSpec } from './fixtures.ts';
-import { summaryCsv, summaryFilename } from './csv.ts';
+import { csvField, summaryCsv, summaryFilename } from './csv.ts';
 
 describe('summaryCsv', () => {
   it('exact rows, order, and RFC 4180 escaping for comma/quote names', () => {
@@ -153,5 +153,23 @@ describe('summaryFilename', () => {
     expect(summaryFilename('')).toBe('summary.csv');
     expect(summaryFilename('Météo')).toBe('M-t-o.csv');
     expect(summaryFilename('  ')).toBe('  .csv');
+  });
+});
+
+describe('csvField formula neutralization', () => {
+  it('prefixes leading =, +, -, @, tab, and CR with a single quote while preserving RFC 4180 quoting', () => {
+    expect(csvField('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)");
+    expect(csvField('+1+2')).toBe("'+1+2");
+    expect(csvField('-42')).toBe("'-42");
+    expect(csvField('@SUM(1,2)')).toBe('"\'@SUM(1,2)"');
+    expect(csvField('\t=cmd')).toBe("'\t=cmd");
+    expect(csvField('\r=cmd')).toBe('"\'\r=cmd"');
+    expect(csvField('-1,234')).toBe('"\'-1,234"');
+    expect(csvField('=HYPERLINK("http://x.example","go")')).toBe(
+      '"\'=HYPERLINK(""http://x.example"",""go"")"',
+    );
+    expect(csvField('Ann, Alpha')).toBe('"Ann, Alpha"');
+    expect(csvField('Mid=Sign')).toBe('Mid=Sign');
+    expect(csvField('')).toBe('');
   });
 });

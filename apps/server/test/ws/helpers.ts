@@ -68,6 +68,8 @@ export async function startSession(options: {
   identity: Identity | null;
   initialAdminLogin?: string;
   seed?: (store: Store, db: DatabaseSync) => void;
+  wsHeartbeatIntervalMs?: number;
+  wsMaxBufferedBytes?: number;
 }): Promise<Session> {
   const parent = await mkdtemp(path.join(tmpdir(), 'wardboard-t024-'));
   directories.push(parent);
@@ -94,6 +96,12 @@ export async function startSession(options: {
     identityProvider: fixtureIdentityProvider(options.identity),
     clock: fixedClock,
     ids: countingIds('id'),
+    ...(options.wsHeartbeatIntervalMs !== undefined
+      ? { wsHeartbeatIntervalMs: options.wsHeartbeatIntervalMs }
+      : {}),
+    ...(options.wsMaxBufferedBytes !== undefined
+      ? { wsMaxBufferedBytes: options.wsMaxBufferedBytes }
+      : {}),
   };
   const server = await startServer(config, startOptions);
   servers.push(server);

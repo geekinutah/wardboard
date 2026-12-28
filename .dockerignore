@@ -8,6 +8,11 @@ apps/web/gui-artifacts
 data/
 *.sqlite*
 .env
+**/.env
+**/.env.*
+**/.DS_Store
+staging/
+coverage/
 fixtures/
 **/fixtures/
 docs/

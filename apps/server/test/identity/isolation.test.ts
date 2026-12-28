@@ -1,6 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import * as serverIndex from '../../src/index.ts';
+import * as identityModule from '../../src/identity/index.ts';
 
 async function findTsFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -41,5 +44,24 @@ describe('identity header isolation', () => {
 
     expect(violatingFiles, 'Files outside src/identity/ containing tailscale-user').toEqual([]);
     expect(insideCount, 'At least one file in src/identity/ must contain tailscale-user').toBeGreaterThan(0);
+  });
+
+  it('does not export a mutable authenticatedIdentities WeakMap from identity or server index', () => {
+    expect('authenticatedIdentities' in identityModule).toBe(false);
+    expect('authenticatedIdentities' in serverIndex).toBe(false);
+    expect(Object.values(identityModule).some((value) => value instanceof WeakMap)).toBe(false);
+    expect(Object.values(serverIndex).some((value) => value instanceof WeakMap)).toBe(false);
+
+    const req = {} as IncomingMessage;
+    expect(identityModule.getAuthenticatedIdentity(req)).toBeUndefined();
+    const provider = identityModule.fixtureIdentityProvider({
+      login: 'reader@example.test',
+      displayName: 'Reader',
+    });
+    expect(identityModule.authenticate(provider, req).ok).toBe(true);
+    expect(identityModule.getAuthenticatedIdentity(req)).toEqual({
+      login: 'reader@example.test',
+      displayName: 'Reader',
+    });
   });
 });

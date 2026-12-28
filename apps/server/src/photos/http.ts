@@ -110,6 +110,7 @@ export function readUpload(req: IncomingMessage, max: number): Promise<UploadRes
       req.off('data', onData);
       req.off('end', onEnd);
       req.off('error', onError);
+      req.off('close', onClose);
     };
 
     const finish = (result: UploadResult): void => {
@@ -124,6 +125,7 @@ export function readUpload(req: IncomingMessage, max: number): Promise<UploadRes
       received += buf.byteLength;
       if (received > max) {
         req.pause();
+        chunks.length = 0;
         finish({ ok: false, code: 'too_large' });
         return;
       }
@@ -137,13 +139,23 @@ export function readUpload(req: IncomingMessage, max: number): Promise<UploadRes
     const onError = (error: unknown): void => {
       if (settled) return;
       settled = true;
+      chunks.length = 0;
       stop();
       reject(error instanceof Error ? error : new Error('upload failed'));
+    };
+
+    const onClose = (): void => {
+      if (settled || req.complete) return;
+      settled = true;
+      chunks.length = 0;
+      stop();
+      reject(new Error('upload aborted before completion'));
     };
 
     req.on('data', onData);
     req.on('end', onEnd);
     req.on('error', onError);
+    req.on('close', onClose);
   });
 }
 

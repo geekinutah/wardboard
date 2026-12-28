@@ -444,10 +444,14 @@ describe('member profile channel', () => {
     const senderAck = sender.inbox.next();
     const senderWard = sender.inbox.next();
     const senderCommitted = sender.inbox.next();
+    const senderBoards = sender.inbox.next();
     const peerWard = peer.inbox.next();
     const peerCommitted = peer.inbox.next();
+    const peerBoards = peer.inbox.next();
     const otherWard = other.inbox.next();
+    const otherBoards = other.inbox.next();
     const idleWard = idle.inbox.next();
+    const idleBoards = idle.inbox.next();
     send(sender.ws, {
       type: 'setNeedsApproval',
       requestId: 'flag-cy',
@@ -473,6 +477,11 @@ describe('member profile channel', () => {
       });
       expect(asRecord(message.board).approvals).toEqual([]);
       expect(asRecord(asRecord(message.board).placements)[positionId]).toBe(cy.id);
+    }
+    for (const body of [await senderBoards, await peerBoards, await otherBoards, await idleBoards]) {
+      const message = asRecord(body);
+      expect(message.type).toBe('boards');
+      expect(message.proposals).toEqual(session.store.listProposals());
     }
 
     const otherFollow = other.inbox.next();
@@ -620,5 +629,56 @@ describe('member profile channel', () => {
     expect(ws.readyState).toBe(Socket.OPEN);
     expect(session.store.loadWard().members[cy.id]?.name).toBe('Cy Mockup');
     expect(session.store.loadSettings()).toEqual({ showNeedsApproval: false });
+  });
+
+  it('concurrent updateMember addTagIds/removeTagIds preserves both editors tag changes', async () => {
+    const session = await startAdmin(seedDraftProposals(1));
+    const ada = memberNamed(session.store.loadWard(), 'Ada Fictional');
+    const musical = tagNamed(session.store.loadWard(), 'Musical');
+    const spanish = tagNamed(session.store.loadWard(), 'Spanish speaker');
+    const editorA = await openInbox(session);
+    const editorB = await openInbox(session);
+
+    // Clear Ada's tags first
+    const clearAck = editorA.inbox.next();
+    const clearWardA = editorA.inbox.next();
+    const clearWardB = editorB.inbox.next();
+    send(editorA.ws, {
+      type: 'updateMember',
+      requestId: 'clear-tags',
+      memberId: ada.id,
+      patch: { tagIds: [] },
+    });
+    expect(asRecord(await clearAck)).toEqual({ type: 'memberUpdated', requestId: 'clear-tags' });
+    await clearWardA;
+    await clearWardB;
+
+    // Both editors concurrently add distinct tags without seeing each other's edit first
+    const a1 = editorA.inbox.next();
+    const a2 = editorA.inbox.next();
+    const a3 = editorA.inbox.next();
+    const b1 = editorB.inbox.next();
+    const b2 = editorB.inbox.next();
+    const b3 = editorB.inbox.next();
+    send(editorA.ws, {
+      type: 'updateMember',
+      requestId: 'add-musical',
+      memberId: ada.id,
+      patch: { addTagIds: [musical.id] },
+    });
+    send(editorB.ws, {
+      type: 'updateMember',
+      requestId: 'add-spanish',
+      memberId: ada.id,
+      patch: { addTagIds: [spanish.id] },
+    });
+
+    const aMsgs = [asRecord(await a1), asRecord(await a2), asRecord(await a3)];
+    const bMsgs = [asRecord(await b1), asRecord(await b2), asRecord(await b3)];
+    expect(aMsgs.some((m) => m.type === 'memberUpdated' && m.requestId === 'add-musical')).toBe(true);
+    expect(bMsgs.some((m) => m.type === 'memberUpdated' && m.requestId === 'add-spanish')).toBe(true);
+
+    const finalTags = session.store.loadWard().members[ada.id]?.tagIds ?? [];
+    expect([...finalTags].sort()).toEqual([musical.id, spanish.id].sort());
   });
 });

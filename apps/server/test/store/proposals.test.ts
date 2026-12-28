@@ -364,6 +364,41 @@ describe('proposals', () => {
       },
     ]);
   });
+
+  it('rejects duplicate proposal names on create and rename (case-insensitive trimmed)', () => {
+    const { store } = openTempStore();
+    const { ward, current } = buildFixtureWard();
+    take(store.initialize({ ward, current, importVersion: 'dup-names' }));
+    const ids = sequentialIds('dup');
+
+    const alpha = take(
+      store.createProposal({ name: 'Spring Plan', rationale: null, source: { kind: 'current' } }, ids),
+    );
+    const beta = take(
+      store.createProposal({ name: 'Fall Plan', rationale: null, source: { kind: 'current' } }, ids),
+    );
+
+    const dupCreate = store.createProposal(
+      { name: '  spring plan  ', rationale: 'collision', source: { kind: 'current' } },
+      ids,
+    );
+    expect(dupCreate.ok).toBe(false);
+    if (dupCreate.ok) expect.fail('expected duplicate refusal');
+    expect(dupCreate.error.code).toBe('conflict');
+
+    const dupRename = store.updateProposalMeta(beta.id, { name: 'SPRING PLAN', rationale: null });
+    expect(dupRename.ok).toBe(false);
+    if (dupRename.ok) expect.fail('expected duplicate refusal');
+    expect(dupRename.error.code).toBe('conflict');
+    expect(store.loadProposal(beta.id)?.name).toBe('Fall Plan');
+
+    // Renaming a proposal to its own name (different case or rationale update) is allowed
+    const selfUpdate = take(
+      store.updateProposalMeta(alpha.id, { name: 'spring plan', rationale: 'Updated rationale' }),
+    );
+    expect(selfUpdate.name).toBe('spring plan');
+    expect(selfUpdate.rationale).toBe('Updated rationale');
+  });
 });
 
 function buildAcceptedShape(current: Board, ward: Ward): Proposal {

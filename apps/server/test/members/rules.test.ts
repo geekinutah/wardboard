@@ -99,4 +99,19 @@ describe('member profile input rules', () => {
     expect(parseTagIds(['a', 1]).ok).toBe(false);
     expect(parseTagIds('a').ok).toBe(false);
   });
+
+  it('patch accepts addTagIds and removeTagIds deltas and rejects conflicting combinations', () => {
+    expect(parseMemberPatch({ addTagIds: ['t-1'] })).toEqual({ ok: true, value: { addTagIds: ['t-1'] } });
+    expect(parseMemberPatch({ removeTagIds: ['t-2'] })).toEqual({ ok: true, value: { removeTagIds: ['t-2'] } });
+    expect(parseMemberPatch({ addTagIds: ['t-1'], removeTagIds: ['t-2'] })).toEqual({
+      ok: true,
+      value: { addTagIds: ['t-1'], removeTagIds: ['t-2'] },
+    });
+
+    expect(parseMemberPatch({ tagIds: ['t-1'], addTagIds: ['t-2'] }).ok).toBe(false);
+    expect(parseMemberPatch({ tagIds: ['t-1'], removeTagIds: ['t-2'] }).ok).toBe(false);
+    expect(parseMemberPatch({ addTagIds: ['t-1'], removeTagIds: ['t-1'] }).ok).toBe(false);
+    expect(parseMemberPatch({ addTagIds: ['t-1', 't-1'] }).ok).toBe(false);
+    expect(parseMemberPatch({ removeTagIds: [''] }).ok).toBe(false);
+  });
 });

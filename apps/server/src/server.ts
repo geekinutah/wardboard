@@ -24,6 +24,8 @@ export type StartServerOptions = {
   maxBackupBytes?: number;
   log?: (line: string) => void;
   photoCollector?: PhotoCollector;
+  wsHeartbeatIntervalMs?: number;
+  wsMaxBufferedBytes?: number;
 };
 
 function parseIpv6(host: string): number[] | null {
@@ -75,11 +77,25 @@ export function isLoopbackHost(host: string): boolean {
   return false;
 }
 
+const CSP_HEADER =
+  "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'";
+
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'content-security-policy': CSP_HEADER,
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
+
 /** A complete HTTP/1.1 response for a raw (upgrade) socket that then closes. */
 function rawJsonResponse(statusLine: string, body: string, noStore: boolean): string {
   return (
     `HTTP/1.1 ${statusLine}\r\n` +
     'Content-Type: application/json\r\n' +
+    'X-Content-Type-Options: nosniff\r\n' +
+    'X-Frame-Options: DENY\r\n' +
+    'Referrer-Policy: no-referrer\r\n' +
+    `Content-Security-Policy: ${CSP_HEADER}\r\n` +
     (noStore ? 'Cache-Control: no-store\r\n' : '') +
     'Connection: close\r\n' +
     `Content-Length: ${String(Buffer.byteLength(body))}\r\n\r\n` +
@@ -96,6 +112,7 @@ export type RunningServer = {
 
 const JSON_HEADERS: Readonly<Record<string, string>> = {
   'content-type': 'application/json',
+  'cache-control': 'no-store',
 };
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -189,6 +206,7 @@ function writeResponse(
 ): void {
   const payload = typeof body === 'string' ? Buffer.from(body) : body;
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     ...headers,
     'content-length': String(payload.byteLength),
     'x-content-type-options': 'nosniff',
@@ -212,7 +230,12 @@ function writeJson(
 
 async function sendFile(res: ServerResponse, method: string, filePath: string, typePath: string): Promise<void> {
   const body = await readFile(filePath);
-  writeResponse(res, 200, body, { 'content-type': contentTypeFor(typePath) }, method);
+  const contentType = contentTypeFor(typePath);
+  const headers: Record<string, string> = { 'content-type': contentType };
+  if (contentType === 'text/html; charset=utf-8' || contentType === 'application/json') {
+    headers['cache-control'] = 'no-store';
+  }
+  writeResponse(res, 200, body, headers, method);
 }
 
 function requestPath(url: string): string {
@@ -279,6 +302,9 @@ async function handleRequest(
   photoCollection: ReturnType<typeof createPhotoCollection>,
 ): Promise<void> {
   const method = req.method ?? 'GET';
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    res.setHeader(name, value);
+  }
   if (req.url === undefined) {
     writeJson(res, 400, '{"error":"bad_request"}', method);
     return;
@@ -449,7 +475,19 @@ export async function startServer(
       ...(log === undefined ? {} : { log }),
     });
     let listenOrigin = '';
-    channel = createOperationChannel({ store, access, photos, clock, ids });
+    channel = createOperationChannel({
+      store,
+      access,
+      photos,
+      clock,
+      ids,
+      ...(options?.wsHeartbeatIntervalMs !== undefined
+        ? { heartbeatIntervalMs: options.wsHeartbeatIntervalMs }
+        : {}),
+      ...(options?.wsMaxBufferedBytes !== undefined
+        ? { maxBufferedBytes: options.wsMaxBufferedBytes }
+        : {}),
+    });
     const operationChannel = channel;
 
     server = createServer((req, res) => {

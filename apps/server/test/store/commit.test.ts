@@ -299,4 +299,52 @@ describe('commitBoard', () => {
     expect(store.loadBoard(board.id)).toEqual(board);
     expect(boardCounts(db)).toEqual(counts);
   });
+
+  it('concurrent version race inside commitBoard returns typed stale and refuses accepted overwrite', () => {
+    const { db, store } = openTempStore();
+    const { ward, current } = buildFixtureWard();
+    take(store.initialize({ ward, current, importVersion: 'commit-race' }));
+    const { board } = draftFromCurrent(store);
+    const organ = placementByTitle(board, 'Organist');
+    const moved = moveToDugout(
+      board,
+      { ward: store.loadWard(), ids: sequentialIds('mv-race') },
+      { memberId: organ.memberId, from: organ.positionId },
+    );
+    if (!moved.ok) expect.fail(moved.error.message);
+
+    // Simulate a version bump landing right before replaceProposalBoard updates boards.version
+    db.exec(`
+      CREATE TEMP TRIGGER simulate_version_race
+      BEFORE DELETE ON board_groups
+      WHEN OLD.board_id = '${board.id}'
+      BEGIN
+        UPDATE boards SET version = version + 1 WHERE id = OLD.board_id AND version = 0;
+      END;
+    `);
+
+    const raced = store.commitBoard(moved.board, 0);
+    expect(raced.ok).toBe(false);
+    if (raced.ok) expect.fail('expected stale');
+    expect(raced.error.code).toBe('stale');
+    if (raced.error.code !== 'stale') expect.fail('expected stale');
+    expect(raced.error.currentVersion).toBe(1);
+    db.exec('DROP TRIGGER simulate_version_race');
+
+    // Simulate a status flip to accepted landing right before replaceProposalBoard updates boards
+    db.exec(`
+      CREATE TEMP TRIGGER simulate_accepted_race
+      BEFORE DELETE ON board_groups
+      WHEN OLD.board_id = '${board.id}'
+      BEGIN
+        UPDATE boards SET status = 'accepted' WHERE id = OLD.board_id AND status = 'draft';
+      END;
+    `);
+
+    const acceptedRace = store.commitBoard(moved.board, 0);
+    expect(acceptedRace.ok).toBe(false);
+    if (acceptedRace.ok) expect.fail('expected not_editable');
+    expect(acceptedRace.error.code).toBe('not_editable');
+    db.exec('DROP TRIGGER simulate_accepted_race');
+  });
 });

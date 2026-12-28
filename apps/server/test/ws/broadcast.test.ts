@@ -1,6 +1,8 @@
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ADMIN,
+  BASE_URL,
   Inbox,
   asRecord,
   cleanup,
@@ -10,6 +12,7 @@ import {
   requireBoard,
   seedDraftProposals,
   startAdmin,
+  startSession,
   subscribe,
   vacantPosition,
 } from './helpers.ts';
@@ -251,5 +254,108 @@ describe('operation channel broadcast', () => {
     const committed = asRecord(await onB);
     expect(committed).toMatchObject({ type: 'committed', boardId: boardB.boardId, version: 1, requestId: 'now-b' });
     expect(watcher.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('heartbeat reaps unresponsive sockets while keeping pong-responding clients open', async () => {
+    const session = await startSession({
+      identity: ADMIN,
+      initialAdminLogin: ADMIN.login,
+      seed: seedDraftProposals(1),
+      wsHeartbeatIntervalMs: 30,
+    });
+    const url = `${session.server.url.replace('http://', 'ws://')}/api/ws`;
+    const origin = new URL(BASE_URL).origin;
+
+    const healthy = await openSocket(session);
+    const silent = await new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(url, { headers: { origin }, autoPong: false });
+      socket.once('open', () => {
+        resolve(socket);
+      });
+      socket.once('error', reject);
+    });
+
+    const silentClosed = await Promise.race([
+      new Promise<boolean>((resolve) => {
+        silent.once('close', () => {
+          resolve(true);
+        });
+      }),
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          resolve(false);
+        }, 500);
+      }),
+    ]);
+    try {
+      expect(silentClosed).toBe(true);
+      expect(healthy.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      silent.terminate();
+      healthy.terminate();
+    }
+  });
+
+  it('drops slow clients whose bufferedAmount exceeds maxBufferedBytes while healthy clients stay connected', async () => {
+    const session = await startSession({
+      identity: ADMIN,
+      initialAdminLogin: ADMIN.login,
+      seed: seedDraftProposals(1),
+      wsMaxBufferedBytes: 64 * 1024,
+    });
+    const summary = session.store.listProposals()[0];
+    if (summary === undefined) throw new Error('missing proposal');
+    const group = Object.values(requireBoard(session.store, summary.boardId).boardGroups)[0];
+    if (group === undefined) throw new Error('missing board group');
+
+    const healthy = await openSocket(session);
+    const healthyInbox = new Inbox(healthy);
+    const slow = await openSocket(session);
+    const slowInbox = new Inbox(slow);
+    await subscribe(healthy, healthyInbox, summary.boardId);
+    await subscribe(slow, slowInbox, summary.boardId);
+
+    // Pause reads on the slow client so the kernel + server send buffers fill past 64 KiB
+    // while the healthy client actively drains every committed frame.
+    slow.pause();
+
+    const closedPromise = new Promise<boolean>((resolve) => {
+      slow.once('close', () => {
+        resolve(true);
+      });
+    });
+
+    const totalCommits = 200;
+    for (let index = 0; index < totalCommits; index += 1) {
+      const pending = healthyInbox.next();
+      healthy.send(
+        opMessage({
+          requestId: `backpressure-${String(index)}`,
+          boardId: summary.boardId,
+          baseVersion: index,
+          kind: 'renameGroup',
+          request: { target: { kind: 'boardGroup', id: group.id }, name: `Name ${String(index)}` },
+        }),
+      );
+      expect(asRecord(await pending).type).toBe('committed');
+    }
+
+    // Resume the paused client so any pending server FIN/RST is delivered to Node.
+    slow.resume();
+    const slowClosed = await Promise.race([
+      closedPromise,
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          resolve(false);
+        }, 500);
+      }),
+    ]);
+    try {
+      expect(slowClosed).toBe(true);
+      expect(healthy.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      slow.terminate();
+      healthy.terminate();
+    }
   });
 });

@@ -16,9 +16,17 @@ export function migrate(
   clock: Clock = () => new Date(),
 ): void {
   assertStrictlyIncreasing(migrations);
-  db.exec(CREATE_SCHEMA_MIGRATIONS);
+  let applied: Set<number>;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(CREATE_SCHEMA_MIGRATIONS);
+    applied = readAppliedIds(db);
+    db.exec('COMMIT');
+  } catch (error: unknown) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 
-  const applied = readAppliedIds(db);
   const known = new Set(migrations.map((migration) => migration.id));
   const unknown = [...applied].filter((id) => !known.has(id)).sort((left, right) => left - right);
   if (unknown.length > 0) {
@@ -59,8 +67,12 @@ function readAppliedIds(db: DatabaseSync): Set<number> {
 }
 
 function applyMigration(db: DatabaseSync, migration: Migration, clock: Clock): void {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    if (db.prepare('SELECT 1 FROM schema_migrations WHERE id = ?').get(migration.id) !== undefined) {
+      db.exec('COMMIT');
+      return;
+    }
     db.exec(migration.up);
     db.prepare('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)').run(
       migration.id,

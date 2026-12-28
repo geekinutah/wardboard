@@ -71,6 +71,23 @@ export class StaleCurrentError extends Error {
   }
 }
 
+export class StaleBoardError extends Error {
+  readonly currentVersion: number;
+
+  constructor(id: string, currentVersion: number, expectedVersion: number) {
+    super(`board ${id} version is ${String(currentVersion)}, expected ${String(expectedVersion)}`);
+    this.name = 'StaleBoardError';
+    this.currentVersion = currentVersion;
+  }
+}
+
+export class NotEditableBoardError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotEditableBoardError';
+  }
+}
+
 export class MissingCurrentError extends Error {
   constructor() {
     super('a current board does not exist');
@@ -462,7 +479,54 @@ export function writeProposal(db: DatabaseSync, proposal: Proposal): void {
   insertBoardContents(db, proposal.board);
 }
 
+export function hasProposalNameConflict(
+  db: DatabaseSync,
+  name: string,
+  excludeProposalId?: string,
+): boolean {
+  const normalized = name.trim().toLowerCase();
+  const rows =
+    excludeProposalId === undefined
+      ? db.prepare('SELECT name FROM boards WHERE proposal_id IS NOT NULL').all()
+      : db
+          .prepare('SELECT name FROM boards WHERE proposal_id IS NOT NULL AND proposal_id <> ?')
+          .all(excludeProposalId);
+  return rows.some((row) => text(row, 'name').trim().toLowerCase() === normalized);
+}
+
 export function replaceProposalBoard(
+  db: DatabaseSync,
+  board: Board,
+  previousVersion: number,
+  updatedAt: string,
+): void {
+  deleteBoardContents(db, board.id);
+  insertBoardContents(db, board);
+  const result = db
+    .prepare(
+      `UPDATE boards
+       SET version = ?, updated_at = ?
+       WHERE id = ? AND version = ? AND status = 'draft' AND kind = 'proposal'`,
+    )
+    .run(board.version, updatedAt, board.id, previousVersion);
+  if (changesOf(result) !== 1) {
+    const meta = readBoardMeta(db, board.id);
+    if (meta !== null && (meta.kind !== 'proposal' || meta.status !== 'draft')) {
+      const reason =
+        meta.status === 'accepted'
+          ? 'accepted proposals cannot be edited'
+          : `board ${board.id} is ${meta.kind} and cannot be edited`;
+      throw new NotEditableBoardError(reason);
+    }
+    if (meta !== null && meta.version !== previousVersion) {
+      throw new StaleBoardError(board.id, meta.version, previousVersion);
+    }
+    throw new Error(`board ${board.id} changed before it could be committed`);
+  }
+}
+
+/** Replaces a non-baseline board (Current, Draft, or Accepted) during ward-wide tag deletion. */
+export function replaceBoardWithVersion(
   db: DatabaseSync,
   board: Board,
   previousVersion: number,
@@ -474,6 +538,10 @@ export function replaceProposalBoard(
     .prepare('UPDATE boards SET version = ?, updated_at = ? WHERE id = ? AND version = ?')
     .run(board.version, updatedAt, board.id, previousVersion);
   if (changesOf(result) !== 1) {
+    const meta = readBoardMeta(db, board.id);
+    if (meta !== null && meta.version !== previousVersion) {
+      throw new StaleBoardError(board.id, meta.version, previousVersion);
+    }
     throw new Error(`board ${board.id} changed before it could be committed`);
   }
 }
@@ -515,9 +583,9 @@ export function writeMemberProfile(
   note: string | null,
   tagIds: readonly string[] | null,
   updatedAt: string,
-  photoRef?: string,
+  photoRef?: string | null,
 ): void {
-  // Omit photo_ref unless this patch sets it. A note-only update must not null the column.
+  // Omit photo_ref unless this patch explicitly sets or clears it. A note-only update must not null the column.
   const result =
     photoRef === undefined
       ? db.prepare('UPDATE members SET name = ?, note = ?, updated_at = ? WHERE id = ?').run(name, note, updatedAt, id)

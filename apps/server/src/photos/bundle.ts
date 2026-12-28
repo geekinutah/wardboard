@@ -41,6 +41,8 @@ export interface PhotoBundleResponse {
 
 const FILE_PATTERN = /^[0-9a-f]{64}\.(?:jpg|png)$/;
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const MAX_PORTRAITS = 500;
+const MAX_MISSING = 2000;
 
 function isObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -76,7 +78,7 @@ function validateAndSanitize(body: unknown): ValidatedBundle | null {
   if (!Number.isInteger(manifest.skippedHousehold) || (manifest.skippedHousehold as number) < 0) return null;
 
   if (!Array.isArray(manifest.missing) || !Array.isArray(manifest.portraits)) return null;
-  if (manifest.portraits.length > 500) return null;
+  if (manifest.portraits.length > MAX_PORTRAITS || manifest.missing.length > MAX_MISSING) return null;
 
   for (const item of manifest.missing) {
     if (!isObject(item)) return null;

@@ -29,6 +29,8 @@ import type { Store } from '../store/index.ts';
 import { prepareOperation } from './operations.ts';
 
 const MAX_PAYLOAD = 262144;
+export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 
 type Connection = {
   ws: WebSocket;
@@ -36,6 +38,7 @@ type Connection = {
   identity: Identity;
   subscription: BoardId | null;
   open: boolean;
+  alive: boolean;
 };
 
 export type OperationChannel = {
@@ -121,8 +124,12 @@ export function createOperationChannel(deps: {
   photos: PhotoStore;
   clock: () => Date;
   ids: () => string;
+  heartbeatIntervalMs?: number;
+  maxBufferedBytes?: number;
 }): OperationChannel {
   const { store, access, photos, clock, ids } = deps;
+  const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+  const maxBufferedBytes = deps.maxBufferedBytes ?? MAX_BUFFERED_BYTES;
   const connections = new Set<Connection>();
   const wss = new WebSocketServer({
     noServer: true,
@@ -130,6 +137,41 @@ export function createOperationChannel(deps: {
     perMessageDeflate: false,
   });
   wss.on('error', () => undefined);
+
+  function dropConnection(connection: Connection): void {
+    connection.open = false;
+    connection.subscription = null;
+    connections.delete(connection);
+    connection.ws.terminate();
+  }
+
+  function sendPayload(connection: Connection, payload: string): void {
+    if (!connection.open || connection.ws.readyState !== WebSocket.OPEN) return;
+    if (connection.ws.bufferedAmount > maxBufferedBytes) {
+      dropConnection(connection);
+      return;
+    }
+    connection.ws.send(payload);
+    if (connection.ws.bufferedAmount > maxBufferedBytes) {
+      dropConnection(connection);
+    }
+  }
+
+  const heartbeatTimer =
+    heartbeatIntervalMs > 0
+      ? setInterval(() => {
+          for (const connection of [...connections]) {
+            if (!connection.open || connection.ws.readyState !== WebSocket.OPEN) continue;
+            if (!connection.alive) {
+              dropConnection(connection);
+              continue;
+            }
+            connection.alive = false;
+            connection.ws.ping();
+          }
+        }, heartbeatIntervalMs)
+      : undefined;
+  heartbeatTimer?.unref();
 
   function workingProposal(id: BoardId): Proposal | null {
     for (const summary of store.listProposals()) {
@@ -162,9 +204,9 @@ export function createOperationChannel(deps: {
       requestId,
       by: login,
     });
-    for (const connection of connections) {
-      if (connection.subscription === board.id && connection.ws.readyState === WebSocket.OPEN) {
-        connection.ws.send(payload);
+    for (const connection of [...connections]) {
+      if (connection.subscription === board.id) {
+        sendPayload(connection, payload);
       }
     }
   }
@@ -192,18 +234,14 @@ export function createOperationChannel(deps: {
 
   function broadcastBoards(): void {
     const payload = JSON.stringify(boardsMessage());
-    for (const connection of connections) {
-      if (connection.open && connection.ws.readyState === WebSocket.OPEN) {
-        connection.ws.send(payload);
-      }
+    for (const connection of [...connections]) {
+      sendPayload(connection, payload);
     }
   }
 
   function broadcastOpen(payload: string): void {
-    for (const connection of connections) {
-      if (connection.open && connection.ws.readyState === WebSocket.OPEN) {
-        connection.ws.send(payload);
-      }
+    for (const connection of [...connections]) {
+      sendPayload(connection, payload);
     }
   }
 
@@ -225,9 +263,9 @@ export function createOperationChannel(deps: {
 
   function broadcastProposal(id: BoardId, detail: ProposalDetail): void {
     const payload = JSON.stringify({ type: 'proposalChanged', boardId: id, proposal: detail });
-    for (const connection of connections) {
-      if (connection.open && connection.subscription === id && connection.ws.readyState === WebSocket.OPEN) {
-        connection.ws.send(payload);
+    for (const connection of [...connections]) {
+      if (connection.subscription === id) {
+        sendPayload(connection, payload);
       }
     }
   }
@@ -558,12 +596,23 @@ export function createOperationChannel(deps: {
     name?: string;
     note?: string | null;
     tagIds?: TagId[];
+    addTagIds?: TagId[];
+    removeTagIds?: TagId[];
     photoRef?: string | null;
   } {
-    const next: { name?: string; note?: string | null; tagIds?: TagId[]; photoRef?: string | null } = {};
+    const next: {
+      name?: string;
+      note?: string | null;
+      tagIds?: TagId[];
+      addTagIds?: TagId[];
+      removeTagIds?: TagId[];
+      photoRef?: string | null;
+    } = {};
     if (patch.name !== undefined) next.name = patch.name;
     if (patch.note !== undefined) next.note = patch.note;
     if (patch.tagIds !== undefined) next.tagIds = patch.tagIds.map((id) => tagId(id));
+    if (patch.addTagIds !== undefined) next.addTagIds = patch.addTagIds.map((id) => tagId(id));
+    if (patch.removeTagIds !== undefined) next.removeTagIds = patch.removeTagIds.map((id) => tagId(id));
     if (patch.photoRef !== undefined) next.photoRef = patch.photoRef;
     return next;
   }
@@ -743,6 +792,9 @@ export function createOperationChannel(deps: {
     for (const board of updated.value.boards) {
       broadcast(board, message.requestId, actor.login);
     }
+    if (message.value || updated.value.boards.length > 0) {
+      broadcastBoards();
+    }
   }
 
   function whoami(connection: Connection, message: Record<string, unknown>, actor: User): void {
@@ -862,13 +914,13 @@ export function createOperationChannel(deps: {
       if (!resolved.ok || resolved.user.role !== 'admin') continue;
       admins.push(candidate);
     }
-    const frame = {
+    const payload = JSON.stringify({
       type: 'access',
       requestId: '',
       users: access.listUsers(),
       invitations: access.listInvitations(),
-    };
-    for (const adminConnection of admins) sendJson(adminConnection.ws, frame);
+    });
+    for (const adminConnection of admins) sendPayload(adminConnection, payload);
   }
 
   function closeRevokedUser(userId: string): void {
@@ -1142,12 +1194,17 @@ export function createOperationChannel(deps: {
     handleUpgrade(req, socket, head, user, identity) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         ws.on('error', () => undefined);
-        const connection: Connection = { ws, user, identity, subscription: null, open: true };
+        const connection: Connection = { ws, user, identity, subscription: null, open: true, alive: true };
         connections.add(connection);
+        ws.on('pong', () => {
+          connection.alive = true;
+        });
         ws.on('close', () => {
+          connection.open = false;
           connections.delete(connection);
         });
         ws.on('message', (data, isBinary) => {
+          connection.alive = true;
           try {
             onMessage(connection, data, isBinary);
           } catch {
@@ -1168,6 +1225,7 @@ export function createOperationChannel(deps: {
     },
     publishImport,
     terminate() {
+      if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
       for (const socket of [...wss.clients]) {
         socket.terminate();
       }

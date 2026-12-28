@@ -478,5 +478,24 @@ describe('POST /api/photos/bundle', () => {
     res = await call(started.server.port, 'POST', '/api/photos/bundle', { origin: BASE_ORIGIN }, JSON.stringify(corruptPayload));
     expect(res.status).toBe(400);
     expect(await storedNames(started.dataDir)).toHaveLength(0);
+
+    // 7. Excessive manifest.missing entries (> 2000) rejected
+    const tooManyMissing = {
+      manifest: {
+        format: 'wardboard-photo-bundle',
+        version: 1,
+        layoutVersion: '2026.1',
+        portraits: [],
+        missing: Array.from({ length: 2001 }, (_item, index) => ({
+          name: `Missing ${String(index)}`,
+          reason: 'none' as const,
+        })),
+        skippedHousehold: 0,
+      },
+      files: {},
+    };
+    res = await call(started.server.port, 'POST', '/api/photos/bundle', { origin: BASE_ORIGIN }, JSON.stringify(tooManyMissing));
+    expect(res.status).toBe(400);
+    expect(res.body.toString('utf8')).toBe('{"error":"invalid_bundle"}');
   });
 });

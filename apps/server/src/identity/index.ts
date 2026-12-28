@@ -13,7 +13,7 @@ export interface IdentityProvider {
   identify(req: IncomingMessage): IdentityResult;
 }
 
-export const authenticatedIdentities = new WeakMap<IncomingMessage, Identity>();
+const authenticatedIdentities = new WeakMap<IncomingMessage, Identity>();
 
 export function getAuthenticatedIdentity(req: IncomingMessage): Identity | undefined {
   return authenticatedIdentities.get(req);

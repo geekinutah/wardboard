@@ -12,6 +12,14 @@ services:
       # Required, no default: the app's URL as the host/tailnet sees it.
       WARDBOARD_BASE_URL: ${WARDBOARD_BASE_URL}
       WARDBOARD_INITIAL_ADMIN_LOGIN: ${WARDBOARD_INITIAL_ADMIN_LOGIN}
+      WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK: "1"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     volumes:
       # Named volume rather than a host bind mount: SQLite WAL locking stays
       # on the Docker engine's filesystem.

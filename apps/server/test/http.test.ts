@@ -1,4 +1,5 @@
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -259,5 +260,67 @@ describe('startServer', () => {
     await running.close();
 
     await expect(fetch(`${running.url}/api/health`)).rejects.toThrow();
+  });
+
+  it('sets defense-in-depth security headers on HTML, JSON, and raw WS upgrade rejections', async () => {
+    const parent = await makeTemp('wardboard-sec-headers-');
+    const webDir = path.join(parent, 'web');
+    await mkdir(webDir, { recursive: true });
+    await writeFile(path.join(webDir, 'index.html'), '<p>WardBoard</p>');
+    const running = await start(loopbackConfig(path.join(parent, 'data'), webDir), testIdentity);
+
+    const expectedCsp =
+      "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'";
+
+    const html = await fetch(`${running.url}/`);
+    expect(html.status).toBe(200);
+    expect(html.headers.get('content-security-policy')).toBe(expectedCsp);
+    expect(html.headers.get('x-frame-options')).toBe('DENY');
+    expect(html.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(html.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(html.headers.get('cache-control')).toBe('no-store');
+
+    const health = await fetch(`${running.url}/api/health`);
+    expect(health.status).toBe(200);
+    expect(health.headers.get('content-security-policy')).toBe(expectedCsp);
+    expect(health.headers.get('x-frame-options')).toBe('DENY');
+    expect(health.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(health.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(health.headers.get('cache-control')).toBe('no-store');
+
+    const notFound = await fetch(`${running.url}/api/nope`);
+    expect(notFound.status).toBe(404);
+    expect(notFound.headers.get('content-security-policy')).toBe(expectedCsp);
+    expect(notFound.headers.get('x-frame-options')).toBe('DENY');
+    expect(notFound.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(notFound.headers.get('cache-control')).toBe('no-store');
+
+    // Raw WS upgrade rejection (403 bad Origin) must also carry X-Content-Type-Options: nosniff
+    const rawUpgrade = await new Promise<string>((resolve, reject) => {
+      const socket = connect(running.port, '127.0.0.1', () => {
+        socket.write(
+          'GET /api/ws HTTP/1.1\r\n' +
+            `Host: 127.0.0.1:${String(running.port)}\r\n` +
+            'Upgrade: websocket\r\n' +
+            'Connection: Upgrade\r\n' +
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+            'Sec-WebSocket-Version: 13\r\n' +
+            'Origin: https://evil.example\r\n\r\n',
+        );
+      });
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      socket.on('end', () => {
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+      socket.on('error', reject);
+    });
+    expect(rawUpgrade).toContain('HTTP/1.1 403 Forbidden');
+    expect(rawUpgrade.toLowerCase()).toContain('x-content-type-options: nosniff');
+    expect(rawUpgrade.toLowerCase()).toContain('x-frame-options: deny');
+    expect(rawUpgrade.toLowerCase()).toContain('referrer-policy: no-referrer');
+    expect(rawUpgrade.toLowerCase()).toContain('cache-control: no-store');
   });
 });

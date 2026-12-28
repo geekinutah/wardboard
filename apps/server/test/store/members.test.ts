@@ -182,6 +182,34 @@ describe('member profile store', () => {
     expect(store.loadWard()).toEqual(before);
   });
 
+  it('addTagIds and removeTagIds merge atomically without clobbering concurrent tag edits', () => {
+    const { store } = openTempStore();
+    const { ward, current } = buildFixtureWard();
+    take(store.initialize({ ward, current, importVersion: 'tag-delta' }));
+    const ada = memberNamed(ward, 'Ada Fictional');
+    const musical = tagNamed(ward, 'Musical');
+    const spanish = tagNamed(ward, 'Spanish speaker');
+
+    take(store.updateMemberProfile(ada.id, { tagIds: [] }));
+    expect(store.loadWard().members[ada.id]?.tagIds).toEqual([]);
+
+    // Two concurrent editors each add a different tag via addTagIds
+    take(store.updateMemberProfile(ada.id, { addTagIds: [musical.id] }));
+    const afterBoth = take(store.updateMemberProfile(ada.id, { addTagIds: [spanish.id] }));
+    expect(afterBoth.members[ada.id]?.tagIds).toEqual([musical.id, spanish.id]);
+
+    // Adding an already-present tag is idempotent; removing one preserves the other
+    const afterRemove = take(
+      store.updateMemberProfile(ada.id, { addTagIds: [spanish.id], removeTagIds: [musical.id] }),
+    );
+    expect(afterRemove.members[ada.id]?.tagIds).toEqual([spanish.id]);
+
+    // Unknown tag in addTagIds is rejected as invalid without mutating state
+    const badAdd = store.updateMemberProfile(ada.id, { addTagIds: [tagId('missing-tag')] });
+    expect(refusal(badAdd).code).toBe('invalid');
+    expect(store.loadWard().members[ada.id]?.tagIds).toEqual([spanish.id]);
+  });
+
   it('edits a removed member', () => {
     const { store } = openTempStore();
     const { ward, current } = buildFixtureWard();

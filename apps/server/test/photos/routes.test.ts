@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { request as httpRequest, type ClientRequest, type IncomingHttpHeaders } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { request as httpRequest, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 import { connect } from 'node:net';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,7 @@ import {
   type RunningServer,
 } from '../../src/index.ts';
 import { includesAscii, jpegOfSize, metadataJpeg, metadataPng, minimalJpeg } from './fixtures.ts';
+import { readUpload } from '../../src/photos/http.ts';
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const BASE_ORIGIN = 'http://wardboard.example';
@@ -532,5 +534,19 @@ describe('photo routes', () => {
     expect(headerValue(deleteItem.headers, 'allow')).toBe('GET, HEAD');
     expect(postItem.status).toBe(405);
     expect(headerValue(postItem.headers, 'allow')).toBe('GET, HEAD');
+  });
+
+  it('readUpload rejects cleanly when the request emits premature close before end', async () => {
+    const fakeReq = Object.assign(new EventEmitter(), {
+      headers: {},
+      complete: false,
+      pause: () => undefined,
+    }) as unknown as IncomingMessage;
+
+    const pending = readUpload(fakeReq, 1024);
+    fakeReq.emit('data', Buffer.from('partial-body'));
+    fakeReq.emit('close');
+
+    await expect(pending).rejects.toThrow(/aborted|closed/i);
   });
 });
