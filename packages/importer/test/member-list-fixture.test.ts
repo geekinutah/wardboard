@@ -257,14 +257,30 @@ describe('T-113: Member List fixture', () => {
     const report = parseWithoutCallingsReport(extractPdf(loadFixture('members-without-callings.pdf')));
     assert.ok(report.candidates.length > 0);
     const wrong: string[] = [];
+    const wrongGender: string[] = [];
     for (const candidate of report.candidates) {
       // A namesake has more than one row; one of them must be this candidate.
-      const categories = rows.filter((row) => row.name === candidate.name).map((row) => categoryForAge(Number(row.age)));
+      const matching = rows.filter((row) => row.name === candidate.name);
+      const categories = matching.map((row) => categoryForAge(Number(row.age)));
       if (!categories.includes(candidate.category)) {
         wrong.push(`${candidate.name}: ${candidate.category} vs ${categories.join(', ') || 'missing'}`);
       }
+      const sameCategory = matching.filter((row) => categoryForAge(Number(row.age)) === candidate.category);
+      if (!sameCategory.some((row) => row.gender === candidate.gender)) {
+        wrongGender.push(`${candidate.name}: ${candidate.gender}`);
+      }
     }
     assert.deepEqual(wrong, []);
+    assert.deepEqual(wrongGender, []);
+  });
+
+  it('rows outside the other fixtures are under-11 children', () => {
+    const { rows } = readMemberList();
+    const { people } = fixturePeople();
+    const outsideNonChild = rows
+      .filter((row) => !people.has(personKey(row.name, row.age)) && Number(row.age) >= 11)
+      .map((row) => personKey(row.name, row.age));
+    assert.deepEqual(outsideNonChild, []);
   });
 
   it('birth dates agree with ages', () => {

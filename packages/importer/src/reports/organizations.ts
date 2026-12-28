@@ -1,5 +1,11 @@
 import type { PdfDocument, PdfRow } from '../pdf/index.ts';
-import { columnBoundary, joinColumnItems } from './column-utils.ts';
+import {
+  columnBoundary,
+  extractUnitNameFromText,
+  joinColumnItems,
+  pageFurnitureBounds,
+  parseReportDateText,
+} from './column-utils.ts';
 
 export type OrganizationsReportErrorCode = 'WRONG_REPORT' | 'COUNT_MISMATCH' | 'UNRECOGNIZED_LAYOUT';
 
@@ -45,58 +51,13 @@ export interface ReportPosition {
   readonly occupant: string | null;
 }
 
-const MONTH_MAP: Readonly<Record<string, string>> = {
-  jan: '01',
-  january: '01',
-  feb: '02',
-  february: '02',
-  mar: '03',
-  march: '03',
-  apr: '04',
-  april: '04',
-  may: '05',
-  jun: '06',
-  june: '06',
-  jul: '07',
-  july: '07',
-  aug: '08',
-  august: '08',
-  sep: '09',
-  september: '09',
-  oct: '10',
-  october: '10',
-  nov: '11',
-  november: '11',
-  dec: '12',
-  december: '12',
-};
-
-function parseFooterDate(text: string): string | null {
-  const trimmed = text.trim();
-  // Format: D Mon YYYY (e.g. 25 Oct 2026)
-  const dMonYear = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(trimmed);
-  if (dMonYear?.[1] && dMonYear[2] && dMonYear[3]) {
-    const month = MONTH_MAP[dMonYear[2].toLowerCase()];
-    if (month) {
-      return `${dMonYear[3]}-${month}-${dMonYear[1].padStart(2, '0')}`;
-    }
-  }
-
-  // Format: Month D, YYYY (e.g. October 25, 2026)
-  const monthDYear = /^([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/.exec(trimmed);
-  if (monthDYear?.[1] && monthDYear[2] && monthDYear[3]) {
-    const month = MONTH_MAP[monthDYear[1].toLowerCase()];
-    if (month) {
-      return `${monthDYear[3]}-${month}-${monthDYear[2].padStart(2, '0')}`;
-    }
-  }
-
-  return null;
-}
-
 interface PageRowEntry {
   readonly page: number;
   readonly row: PdfRow;
+}
+
+function isNoCallingsRow(row: PdfRow): boolean {
+  return row.items.length === 1 && row.items[0]?.text.trim() === 'No Callings';
 }
 
 function isFootnoteRow(row: PdfRow): boolean {
@@ -137,7 +98,13 @@ function isCountRow(row: PdfRow): boolean {
 }
 
 function isHeadingRow(row: PdfRow, callingMarginX: number): boolean {
-  if (isCallingTableHeader(row) || isRosterTableHeader(row) || isCountRow(row) || isFootnoteRow(row)) {
+  if (
+    isCallingTableHeader(row) ||
+    isRosterTableHeader(row) ||
+    isCountRow(row) ||
+    isFootnoteRow(row) ||
+    isNoCallingsRow(row)
+  ) {
     return false;
   }
   const first = row.items[0];
@@ -173,6 +140,7 @@ function callingColumnBounds(row: PdfRow): CallingColumnBounds | null {
 
 interface ActiveCallingTable {
   readonly type: 'calling';
+  readonly tableIndex: number;
   readonly groupName: string;
   readonly positions: ReportPosition[];
   bounds: CallingColumnBounds;
@@ -181,6 +149,7 @@ interface ActiveCallingTable {
 
 interface ActiveRosterTable {
   readonly type: 'roster';
+  readonly tableIndex: number;
   readonly groupName: string;
   rowCount: number;
 }
@@ -204,12 +173,13 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
   }
 
   // 2. Unit name and report date from page 1 furniture
+  const p1Bounds = pageFurnitureBounds(p1);
   let unitName: string | null = null;
   for (const item of p1.items) {
-    if (item.y < 30) {
-      const match = /^(.+?) \(\d+\)$/.exec(item.text);
-      if (match?.[1] && !/Stake \(\d+\)$/.test(item.text)) {
-        unitName = match[1].trim();
+    if (item.y < p1Bounds.headerMaxY) {
+      const candidate = extractUnitNameFromText(item.text);
+      if (candidate) {
+        unitName = candidate;
         break;
       }
     }
@@ -220,8 +190,8 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
 
   let reportDate: string | null = null;
   for (const item of p1.items) {
-    if (item.y > 775) {
-      const parsed = parseFooterDate(item.text);
+    if (item.y > p1Bounds.footerMinY) {
+      const parsed = parseReportDateText(item.text);
       if (parsed) {
         reportDate = parsed;
         break;
@@ -235,8 +205,9 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
   // Collect non-furniture rows
   const nonFurnitureRows: PageRowEntry[] = [];
   for (const page of doc.pages) {
+    const bounds = pageFurnitureBounds(page);
     for (const row of page.rows) {
-      if (row.y < 30 || row.y > 775) continue;
+      if (row.y < bounds.headerMaxY || row.y > bounds.footerMinY) continue;
       nonFurnitureRows.push({ page: page.pageNumber, row });
     }
   }
@@ -255,6 +226,7 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
   let currentOrg: MutableOrganization | null = null;
   let pendingGroupName: string | null = null;
   let activeTable: ActiveTable | null = null;
+  let tableIndex = 0;
 
   for (let i = 0; i < nonFurnitureRows.length; i++) {
     const entry = nonFurnitureRows[i];
@@ -262,6 +234,13 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
     const { page, row } = entry;
 
     if (isFootnoteRow(row)) {
+      continue;
+    }
+
+    if (isNoCallingsRow(row)) {
+      if (activeTable === null) {
+        pendingGroupName = null;
+      }
       continue;
     }
 
@@ -274,11 +253,11 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
         }
         const expectedCount = parseInt(match[1], 10);
         if (activeTable.rowCount !== expectedCount) {
-          const targetName = activeTable.type === 'calling' ? activeTable.groupName : 'member roster';
+          const tableKind = activeTable.type === 'calling' ? 'calling table' : 'member roster table';
           throw new OrganizationsReportError(
             'COUNT_MISMATCH',
             page,
-            `Count mismatch in ${targetName}: expected ${String(expectedCount)}, got ${String(activeTable.rowCount)}`,
+            `Count mismatch in ${tableKind} #${String(activeTable.tableIndex)} on page ${String(page)}: expected ${String(expectedCount)}, got ${String(activeTable.rowCount)}`,
           );
         }
 
@@ -374,7 +353,14 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
       const isBold = firstItem.bold;
 
       if (nextRow && isRosterTableHeader(nextRow)) {
-        // Starts a member-roster section (dropped)
+        // Member-roster section headings (bold or ending in " Members") are dropped.
+        // A non-bold organization heading immediately preceding a roster table still starts that organization.
+        if (isBold || headingText.endsWith(' Members')) {
+          continue;
+        }
+        currentOrg = { name: headingText, groups: [] };
+        organizations.push(currentOrg);
+        pendingGroupName = null;
         continue;
       } else if (!isBold) {
         // Starts a new organization
@@ -401,8 +387,10 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
       }
       const groupName = pendingGroupName ?? currentOrg.name;
       pendingGroupName = null;
+      tableIndex += 1;
       activeTable = {
         type: 'calling',
+        tableIndex,
         groupName,
         positions: [],
         bounds,
@@ -412,8 +400,10 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
     }
 
     if (isRosterTableHeader(row)) {
+      tableIndex += 1;
       activeTable = {
         type: 'roster',
+        tableIndex,
         groupName: 'member roster',
         rowCount: 0,
       };

@@ -1,5 +1,10 @@
 import type { PdfDocument, PdfPage, PdfRow, PdfTextItem } from '../pdf/index.ts';
-import { columnBoundary, joinColumnItems } from './column-utils.ts';
+import {
+  columnBoundary,
+  extractReportDateIn,
+  extractUnitNameFromText,
+  joinColumnItems,
+} from './column-utils.ts';
 import { categoryForAge, type MemberCategory, type MemberGender } from './without-callings.ts';
 
 export interface MemberListEntry {
@@ -40,33 +45,6 @@ export class MemberListReportError extends Error {
 
 const HEADINGS = ['Name', 'Gender', 'Age', 'Birth Date', 'Phone Number', 'Email'] as const;
 
-const MONTHS: Readonly<Record<string, string>> = {
-  january: '01',
-  jan: '01',
-  february: '02',
-  feb: '02',
-  march: '03',
-  mar: '03',
-  april: '04',
-  apr: '04',
-  may: '05',
-  june: '06',
-  jun: '06',
-  july: '07',
-  jul: '07',
-  august: '08',
-  aug: '08',
-  september: '09',
-  sep: '09',
-  sept: '09',
-  october: '10',
-  oct: '10',
-  november: '11',
-  nov: '11',
-  december: '12',
-  dec: '12',
-};
-
 interface HeaderLayout {
   readonly row: PdfRow;
   readonly nameEnd: number;
@@ -84,21 +62,6 @@ function ageError(page: number): MemberListReportError {
     page,
     `Invalid age in the Age column on page ${String(page)}`,
   );
-}
-
-function isoDateIn(text: string): string | null {
-  for (const match of text.matchAll(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/g)) {
-    const dayText = match[1];
-    const monthText = match[2];
-    const yearText = match[3];
-    if (!dayText || !monthText || !yearText) continue;
-    const month = MONTHS[monthText.toLowerCase()];
-    if (!month) continue;
-    const day = Number(dayText);
-    if (!Number.isInteger(day) || day < 1 || day > 31) continue;
-    return `${yearText}-${month}-${String(day).padStart(2, '0')}`;
-  }
-  return null;
 }
 
 function pageItems(page: PdfPage): readonly PdfTextItem[] {
@@ -154,10 +117,8 @@ function hasTitle(page: PdfPage, headerY: number): boolean {
 function findUnitName(page: PdfPage, headerY: number): string | null {
   for (const item of pageItems(page)) {
     if (item.y >= headerY) continue;
-    const match = /^(.+?)\s+\(\d+\)$/.exec(item.text.trim());
-    const name = match?.[1]?.trim();
-    if (!name || name.endsWith('Stake')) continue;
-    return name;
+    const name = extractUnitNameFromText(item.text);
+    if (name) return name;
   }
   return null;
 }
@@ -167,7 +128,7 @@ function findReportDate(doc: PdfDocument): string | null {
     for (const row of page.rows) {
       for (const item of row.items) {
         if (!item.text.includes('For Church Use Only')) continue;
-        const iso = isoDateIn(item.text);
+        const iso = extractReportDateIn(item.text);
         if (iso) return iso;
       }
     }
@@ -238,6 +199,18 @@ export function parseMemberList(doc: PdfDocument): MemberListReport {
     const isLast = index === doc.pages.length - 1;
     const header = index === 0 ? header1 : findHeader(page);
     if (!header) {
+      // Allow a Count-only final page when Count: N spills past the last table page without a repeated header.
+      if (isLast && index > 0) {
+        const nonFooter = page.rows.filter((row) => !isFooter(row));
+        if (nonFooter.length === 1 && nonFooter[0]) {
+          const count = readCount(nonFooter[0], page.pageNumber);
+          if (count !== null && listedCount === null) {
+            listedCount = count;
+            countPage = page.pageNumber;
+            continue;
+          }
+        }
+      }
       throw layoutError(page.pageNumber, `Missing column headings on page ${String(page.pageNumber)}`);
     }
     let closed = false;

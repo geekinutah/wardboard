@@ -438,4 +438,37 @@ describe('T-111: Member List parser', () => {
     }
     assert.equal(/\d/.test(stripped), false, stripped.match(/\d+/)?.[0] ?? 'digit');
   });
+
+  it('handles a Count-only final page and Month D, YYYY footer dates', () => {
+    const base = builtMemberList([{ name: 'Ashby, Ella', gender: 'F', age: '48' }], 1);
+    const p1 = base.pages[0];
+    assert.ok(p1);
+    // Remove Count: 1 from page 1, keep footer with Month D, YYYY format
+    const p1Rows = p1.rows
+      .filter((r) => !r.items.some((it) => it.text.startsWith('Count:')))
+      .map((r) =>
+        r.items.some((it) => it.text.includes('For Church Use Only'))
+          ? rowOf(r.y, [textItem('October 25, 2026     For Church Use Only © 2026', 156, r.y)])
+          : r,
+      );
+    const p2Count = textItem('Count: 1', COLUMN_X.name, 60, true);
+    const p2Footer = textItem('October 25, 2026     For Church Use Only © 2026', 156, 763);
+    const p2: PdfPage = {
+      pageNumber: 2,
+      width: 612,
+      height: 792,
+      items: [p2Count, p2Footer],
+      rows: [rowOf(60, [p2Count]), rowOf(763, [p2Footer])],
+    };
+    const multi: PdfDocument = {
+      title: null,
+      pageCount: 2,
+      pages: [{ ...p1, rows: p1Rows, items: p1Rows.flatMap((r) => r.items) }, p2],
+    };
+
+    const report = parseMemberList(multi);
+    assert.equal(report.listedCount, 1);
+    assert.equal(report.reportDate, '2026-10-25');
+    assert.deepEqual(report.entries, [{ name: 'Ashby, Ella', category: 'adult', gender: 'F' }]);
+  });
 });

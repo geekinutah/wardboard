@@ -1,5 +1,11 @@
-import type { PdfDocument, PdfTextItem } from '../pdf/index.ts';
-import { columnBoundary, joinColumnItems } from './column-utils.ts';
+import type { PdfDocument, PdfRow, PdfTextItem } from '../pdf/index.ts';
+import {
+  columnBoundary,
+  extractUnitNameFromText,
+  joinColumnItems,
+  pageFurnitureBounds,
+  parseReportDateText,
+} from './column-utils.ts';
 
 export type OutOfUnitReportErrorCode =
   | 'WRONG_REPORT'
@@ -52,32 +58,12 @@ const EXPECTED_COLUMNS: Record<OutOfUnitSection, readonly string[]> = {
   'living-outside-unit': ['Calling', 'Name', 'Sustained'],
 };
 
-const MONTH_MAP: Record<string, string> = {
-  jan: '01', january: '01',
-  feb: '02', february: '02',
-  mar: '03', march: '03',
-  apr: '04', april: '04',
-  may: '05',
-  jun: '06', june: '06',
-  jul: '07', july: '07',
-  aug: '08', august: '08',
-  sep: '09', september: '09',
-  oct: '10', october: '10',
-  nov: '11', november: '11',
-  dec: '12', december: '12',
-};
-
 function extractUnitName(items: readonly PdfTextItem[]): string | null {
   for (const item of items) {
     const text = item.text.trim();
     if (text === 'Out-of-Unit Callings') continue;
-    const match = text.match(/^(.+?)\s*\(\d+\)$/);
-    if (match && match[1]) {
-      const name = match[1].trim();
-      if (!name.endsWith('Stake')) {
-        return name;
-      }
-    }
+    const candidate = extractUnitNameFromText(text);
+    if (candidate) return candidate;
   }
   for (const item of items) {
     const text = item.text.trim();
@@ -92,29 +78,31 @@ function extractUnitName(items: readonly PdfTextItem[]): string | null {
 
 function extractReportDate(items: readonly PdfTextItem[]): string | null {
   for (const item of items) {
-    const text = item.text.trim();
-    // "25 Oct 2026" or "5 October 2026"
-    const dMonY = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
-    if (dMonY && dMonY[1] && dMonY[2] && dMonY[3]) {
-      const month = MONTH_MAP[dMonY[2].toLowerCase()];
-      if (month) {
-        const day = dMonY[1].padStart(2, '0');
-        const year = dMonY[3];
-        return `${year}-${month}-${day}`;
-      }
-    }
-    // "October 25, 2026" or "Oct 25, 2026"
-    const monDY = text.match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
-    if (monDY && monDY[1] && monDY[2] && monDY[3]) {
-      const month = MONTH_MAP[monDY[1].toLowerCase()];
-      if (month) {
-        const day = monDY[2].padStart(2, '0');
-        const year = monDY[3];
-        return `${year}-${month}-${day}`;
-      }
-    }
+    const parsed = parseReportDateText(item.text);
+    if (parsed !== null) return parsed;
   }
   return null;
+}
+
+function isSectionColumnHeader(row: PdfRow, section: OutOfUnitSection): boolean {
+  const expected = EXPECTED_COLUMNS[section];
+  const items = row.items;
+  return (
+    items.length === expected.length &&
+    items.every((it, idx) => it.bold && it.text.trim() === expected[idx])
+  );
+}
+
+function columnBoundariesFromHeader(items: readonly PdfTextItem[]): number[] {
+  const bounds: number[] = [];
+  for (let i = 0; i < items.length - 1; i++) {
+    const left = items[i];
+    const right = items[i + 1];
+    if (left && right) {
+      bounds.push(columnBoundary(left.x, right.x));
+    }
+  }
+  return bounds;
 }
 
 export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
@@ -131,8 +119,9 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
     throw new OutOfUnitReportError('UNRECOGNIZED_LAYOUT', 1, 'Document contains no pages');
   }
 
-  const headerItems = page1.rows.filter((r) => r.y < 30).flatMap((r) => r.items);
-  const footerItems = page1.rows.filter((r) => r.y > 770).flatMap((r) => r.items);
+  const p1Bounds = pageFurnitureBounds(page1);
+  const headerItems = page1.rows.filter((r) => r.y < p1Bounds.headerMaxY).flatMap((r) => r.items);
+  const footerItems = page1.rows.filter((r) => r.y > p1Bounds.footerMinY).flatMap((r) => r.items);
 
   const unitName = extractUnitName(headerItems);
   if (!unitName) {
@@ -155,7 +144,8 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
   let sectionRowCount = 0;
 
   for (const page of doc.pages) {
-    const bodyRows = page.rows.filter((r) => r.y >= 30 && r.y <= 770);
+    const bounds = pageFurnitureBounds(page);
+    const bodyRows = page.rows.filter((r) => r.y >= bounds.headerMaxY && r.y <= bounds.footerMinY);
 
     for (let rowIndex = 0; rowIndex < bodyRows.length; rowIndex++) {
       const row = bodyRows[rowIndex];
@@ -167,14 +157,7 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
       if (!rowText) continue;
 
       if (awaitingHeaderFor !== null) {
-        const expected = EXPECTED_COLUMNS[awaitingHeaderFor];
-        const items = row.items;
-        const allBold = items.length > 0 && items.every((it) => it.bold);
-        const matchesCols =
-          items.length === expected.length &&
-          items.every((it, idx) => it.text.trim() === expected[idx]);
-
-        if (!allBold || !matchesCols) {
+        if (!isSectionColumnHeader(row, awaitingHeaderFor)) {
           const title = currentSectionTitle ?? '';
           throw new OutOfUnitReportError(
             'UNRECOGNIZED_LAYOUT',
@@ -183,15 +166,7 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
           );
         }
 
-        boundaries = [];
-        for (let i = 0; i < items.length - 1; i++) {
-          const left = items[i];
-          const right = items[i + 1];
-          if (left && right) {
-            boundaries.push(columnBoundary(left.x, right.x));
-          }
-        }
-
+        boundaries = columnBoundariesFromHeader(row.items);
         currentSection = awaitingHeaderFor;
         awaitingHeaderFor = null;
         sectionRowCount = 0;
@@ -199,6 +174,12 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
       }
 
       if (currentSection !== null) {
+        if (isSectionColumnHeader(row, currentSection)) {
+          // Repeated column header on a continuation page — refresh boundaries and skip.
+          boundaries = columnBoundariesFromHeader(row.items);
+          continue;
+        }
+
         const countMatch = rowText.match(/^Count:\s*(\d+)$/);
         if (countMatch && countMatch[1]) {
           const expectedCount = parseInt(countMatch[1], 10);

@@ -250,7 +250,7 @@ describe('import plan and replace', () => {
       },
     ]);
     expect(record.board.version).toBe(1);
-    expect(record.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    expect(record.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
     expect(record.importedAt).toBe(IMPORTED_AT);
     expect(applied.matched).toBe(1);
     expect(applied.created).toBe(0);
@@ -897,7 +897,7 @@ describe('import plan and replace', () => {
     const before = snapshot(store);
     const first = planFor(store, imported);
     const duplicated = applyFor(store, imported, {}, 0, first.fingerprints);
-    expect(duplicated.plan.duplicates).toEqual(['organizations', 'without-callings', 'out-of-unit']);
+    expect(duplicated.plan.duplicates).toEqual(['organizations', 'without-callings', 'out-of-unit', 'member-list']);
     expect(duplicated.applied).toEqual({ ok: false, error: 'duplicate_report' });
     expect(snapshot(store)).toEqual(before);
 
@@ -914,6 +914,234 @@ describe('import plan and replace', () => {
     const duplicateFirst = applyFor(store, odd, {}, 0, oddPlan.fingerprints);
     expect(duplicateFirst.applied).toEqual({ ok: false, error: 'duplicate_report' });
     expect(snapshot(store)).toEqual(before);
+  });
+
+  it('ambiguous match to a removed member requires confirmReturn and surfaces in plan.returning (B-085)', () => {
+    const { store } = prepare({
+      members: [
+        person('mem-active', 'Pike, Ada', { note: 'active-note' }),
+        person('mem-removed', 'Pike, Ada', { removedDate: '2026-01-01', note: 'removed-note' }),
+      ],
+      groups: [bishopricWith(null)],
+    });
+    const imported = bundle({
+      organizations: [row('Bishopric', 'Bishopric', [{ title: 'Bishop', occupant: 'Pike, Ada' }])],
+    });
+
+    const plan = planFor(store, imported);
+    expect(plan.returning).toEqual([{ key: 'pike, ada', memberId: 'mem-removed' }]);
+
+    // Without confirmReturn: true, matching the removed namesake must be refused!
+    const refused = applyFor(store, imported, {
+      'pike, ada': { action: 'match', memberId: 'mem-removed' },
+    });
+    expect(refused.applied).toEqual({ ok: false, error: 'unresolved' });
+    expect(member(store.loadWard(), 'mem-removed').removedDate).toBe('2026-01-01');
+
+    // With confirmReturn: true, matching succeeds and clears removedDate.
+    const { ward, record } = commitFor(store, imported, {
+      'pike, ada': { action: 'match', memberId: 'mem-removed', confirmReturn: true },
+    });
+    expect(member(ward, 'mem-removed').removedDate).toBeNull();
+    expect(member(ward, 'mem-removed').note).toBe('removed-note');
+    expect(member(ward, 'mem-active').removedDate).toBe(REPORT_DATE);
+    expect(record.board.placements[positionId('pos-bishop')]).toBe(memberId('mem-removed'));
+  });
+
+  it('matches LCR calling titles and groups to seeded handbook seats without duplicates (B-054)', () => {
+    const { store } = prepare({
+      members: [
+        person('mem-b1', 'Holwood, Wade'),
+        person('mem-exec', 'Mockup, Eli'),
+        person('mem-eqp', 'Fictional, Max'),
+        person('mem-eqt1', 'Mockup, Quinn'),
+        person('mem-eqt2', 'Sample, Cal'),
+        person('mem-dqp', 'Imaginary, Ray'),
+        person('mem-dqa', 'Madeup, Ted'),
+        person('mem-gdt', 'Imaginary, Ezra'),
+        person('mem-tfh', 'Testwell, Hal'),
+      ],
+      groups: [
+        {
+          id: 'bg-bishopric',
+          name: 'Bishopric',
+          key: 'bishopric',
+          callingGroups: [
+            {
+              id: 'cg-bishopric',
+              name: 'Bishopric',
+              assignments: [
+                { id: 'as-fc', title: 'First Counselor', positions: [{ id: 'pos-fc', lineageId: 'lin-fc' }] },
+              ],
+            },
+            {
+              id: 'cg-support',
+              name: 'Clerks and Secretaries (support roles)',
+              assignments: [
+                { id: 'as-exec', title: 'Executive Secretary', positions: [{ id: 'pos-exec', lineageId: 'lin-exec' }] },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'bg-eq',
+          name: 'Elders Quorum',
+          key: 'elders_quorum',
+          callingGroups: [
+            {
+              id: 'cg-eq-pres',
+              name: 'Elders Quorum Presidency',
+              assignments: [
+                { id: 'as-eq-pres', title: 'President', positions: [{ id: 'pos-eq-pres', lineageId: 'lin-eq-pres' }] },
+              ],
+            },
+            {
+              id: 'cg-eq-inst',
+              name: 'Elders Quorum Instructors',
+              assignments: [
+                {
+                  id: 'as-eq-inst',
+                  title: 'Elders Quorum Instructor',
+                  type: 'list',
+                  positions: [{ id: 'pos-eq-inst-1', lineageId: 'lin-eq-inst-1' }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'bg-ap',
+          name: 'Young Men / Aaronic Priesthood',
+          key: 'aaronic_priesthood',
+          callingGroups: [
+            {
+              id: 'cg-dq',
+              name: 'Deacons Quorum',
+              assignments: [
+                { id: 'as-dq-pres', title: 'Deacons Quorum President', positions: [{ id: 'pos-dq-pres', lineageId: 'lin-dq-pres' }] },
+                { id: 'as-dq-adv', title: 'Deacons Quorum Adviser', positions: [{ id: 'pos-dq-adv', lineageId: 'lin-dq-adv' }] },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'bg-ss',
+          name: 'Sunday School',
+          key: 'sunday_school',
+          callingGroups: [
+            {
+              id: 'cg-gd',
+              name: 'Gospel Doctrine',
+              assignments: [
+                {
+                  id: 'as-gdt',
+                  title: 'Gospel Doctrine Teacher',
+                  type: 'list',
+                  positions: [{ id: 'pos-gdt', lineageId: 'lin-gdt' }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'bg-ww',
+          name: 'Ward-wide Callings',
+          key: 'ward_wide',
+          callingGroups: [
+            {
+              id: 'cg-tfh',
+              name: 'Temple and Family History',
+              assignments: [
+                {
+                  id: 'as-tfh',
+                  title: 'Temple and Family History Consultant',
+                  type: 'list',
+                  positions: [{ id: 'pos-tfh', lineageId: 'lin-tfh' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const imported = bundle({
+      organizations: [
+        row('Bishopric', 'Bishopric', [
+          { title: 'Bishopric First Counselor', occupant: 'Holwood, Wade' },
+          { title: 'Ward Executive Secretary', occupant: 'Mockup, Eli' },
+        ]),
+        {
+          name: 'Elders Quorum',
+          groups: [
+            { name: 'Elders Quorum Presidency', positions: [{ title: 'Elders Quorum President', occupant: 'Fictional, Max' }] },
+            {
+              name: 'Teachers',
+              positions: [
+                { title: 'Elders Quorum Teacher', occupant: 'Mockup, Quinn' },
+                { title: 'Elders Quorum Teacher', occupant: 'Sample, Cal' },
+              ],
+            },
+          ],
+        },
+        {
+          name: 'Aaronic Priesthood Quorums',
+          groups: [
+            { name: 'Deacons Quorum Presidency', positions: [{ title: 'Deacons Quorum President', occupant: 'Imaginary, Ray' }] },
+            { name: 'Deacons Quorum Adult Leaders', positions: [{ title: 'Deacons Quorum Adviser', occupant: 'Madeup, Ted' }] },
+          ],
+        },
+        row('Sunday School', 'Gospel Doctrine', [{ title: 'Sunday School Teacher', occupant: 'Imaginary, Ezra' }]),
+        row('Temple and Family History', 'Temple and Family History', [
+          { title: 'Ward Temple and Family History Consultant', occupant: 'Testwell, Hal' },
+        ]),
+      ],
+    });
+
+    const { plan, record } = commitFor(store, imported, {});
+    expect(record.board.placements[positionId('pos-fc')]).toBe(memberId('mem-b1'));
+    expect(record.board.placements[positionId('pos-exec')]).toBe(memberId('mem-exec'));
+    expect(record.board.placements[positionId('pos-eq-pres')]).toBe(memberId('mem-eqp'));
+    expect(record.board.placements[positionId('pos-dq-pres')]).toBe(memberId('mem-dqp'));
+    expect(record.board.placements[positionId('pos-dq-adv')]).toBe(memberId('mem-dqa'));
+    expect(record.board.placements[positionId('pos-gdt')]).toBe(memberId('mem-gdt'));
+    expect(record.board.placements[positionId('pos-tfh')]).toBe(memberId('mem-tfh'));
+
+    // No parallel duplicate assignments created for any of the aliased callings
+    expect(titled(record.board, 'Bishopric First Counselor')).toHaveLength(0);
+    expect(titled(record.board, 'Ward Executive Secretary')).toHaveLength(0);
+    expect(titled(record.board, 'Elders Quorum President')).toHaveLength(0);
+    expect(titled(record.board, 'Elders Quorum Teacher')).toHaveLength(0);
+    expect(titled(record.board, 'Sunday School Teacher')).toHaveLength(0);
+    expect(titled(record.board, 'Ward Temple and Family History Consultant')).toHaveLength(0);
+
+    // Elders Quorum Instructor list grew to 2 positions (1 matched + 1 appended) rather than duplicating
+    const eqInstPositions = positionsOf(record.board, 'as-eq-inst');
+    expect(eqInstPositions).toHaveLength(2);
+    expect(placedIds(record.board, eqInstPositions)).toEqual([memberId('mem-eqt1'), memberId('mem-eqt2')]);
+    expect(plan.matchedPositions).toBe(8);
+  });
+
+  it('preserves origin custom when an LCR row carries custom: true (B-055)', () => {
+    const { store } = prepare({
+      members: [person('mem-prep', 'Prep, Pat'), person('mem-std', 'Std, Sam')],
+      groups: [bishopricWith(null)],
+    });
+    const imported = bundle({
+      organizations: [
+        row('Temple and Family History', 'Temple and Family History', [
+          { title: 'Temple Prep Instructor', occupant: 'Prep, Pat', custom: true },
+          { title: 'Ward Temple and Family History Leader', occupant: 'Std, Sam', custom: false },
+        ]),
+      ],
+    });
+    const { record } = commitFor(store, imported, {});
+    const custom = titled(record.board, 'Temple Prep Instructor');
+    expect(custom).toHaveLength(1);
+    expect(custom[0]?.origin).toBe('custom');
+    const standard = titled(record.board, 'Ward Temple and Family History Leader');
+    expect(standard).toHaveLength(1);
+    expect(standard[0]?.origin).toBe('standard');
   });
 });
 

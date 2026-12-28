@@ -414,7 +414,10 @@ describe('T-057 identity reconciliation', () => {
         externalCallings: [],
         kind: 'ambiguous',
         reason: 'report_conflict',
-        candidates: [],
+        candidates: [
+          { memberId: 'exact', name: 'Stanley, Zed' },
+          { memberId: 'rev', name: 'Zed Stanley' },
+        ],
       },
     ]);
     expect(conflict.absent).toStrictEqual([
@@ -441,7 +444,7 @@ describe('T-057 identity reconciliation', () => {
         externalCallings: [],
         kind: 'ambiguous',
         reason: 'report_conflict',
-        candidates: [],
+        candidates: [{ memberId: 'ada', name: 'Ada Fictional' }],
       },
     ]);
     expect(splitCategory.absent).toStrictEqual([]);
@@ -459,12 +462,13 @@ describe('T-057 identity reconciliation', () => {
       {
         name: 'Kelley, Kaia',
         key: 'kelley, kaia',
-        category: 'youth',
-        gender: 'M',
+        category: null,
+        gender: null,
         sources: ['without-callings'],
         externalCallings: [],
-        kind: 'matched',
-        memberId: 'k',
+        kind: 'ambiguous',
+        reason: 'report_conflict',
+        candidates: [{ memberId: 'k', name: 'Kelley, Kaia' }],
       },
     ]);
 
@@ -801,5 +805,116 @@ describe('T-057 identity reconciliation', () => {
     } finally {
       consoleSpy.restore();
     }
+  });
+
+  it('normalizes curly apostrophes, en-dashes, comma spacing, and generational suffixes', () => {
+    expect(canonicalName('O\u2019Brien, Liam')).toBe("o'brien, liam");
+    expect(canonicalName("O'Brien, Liam")).toBe("o'brien, liam");
+    expect(canonicalName('Smith\u2013Jones, Ada')).toBe('smith-jones, ada');
+    expect(canonicalName('Smith,John')).toBe('smith, john');
+
+    const apostrophe = reconcile({
+      bundle: bundle({ occupants: ['O\u2019Brien, Liam', 'Smith\u2013Jones, Ada', 'Smith,John'] }),
+      members: [
+        { id: 'm-obrien', name: "O'Brien, Liam" },
+        { id: 'm-sj', name: 'Smith-Jones, Ada' },
+        { id: 'm-smith', name: 'Smith, John' },
+      ],
+    });
+    expect(apostrophe.decisions).toMatchObject([
+      { name: 'O\u2019Brien, Liam', kind: 'matched', memberId: 'm-obrien' },
+      { name: 'Smith\u2013Jones, Ada', kind: 'matched', memberId: 'm-sj' },
+      { name: 'Smith,John', kind: 'matched', memberId: 'm-smith' },
+    ]);
+
+    // Unrelated people sharing only a suffix must not falsely resemble each other.
+    const unrelatedSuffix = reconcile({
+      bundle: bundle({ occupants: ['Smith, John Jr.', 'Clark, Ray III', 'Adams, Leo Sr.'] }),
+      members: [
+        { id: 'm-bob', name: 'Smith, Bob Jr.' },
+        { id: 'm-dan', name: 'Clark, Dan III' },
+        { id: 'm-max', name: 'Adams, Max Sr.' },
+      ],
+    });
+    expect(unrelatedSuffix.decisions.map((d) => d.kind)).toStrictEqual(['new', 'new', 'new']);
+    expect(unrelatedSuffix.absent.map((m) => m.memberId)).toStrictEqual(['m-bob', 'm-dan', 'm-max']);
+
+    // Reversed name with suffix still resembles the comma-form name, and father/son never silently merge.
+    const reversedSuffix = reconcile({
+      bundle: bundle({ occupants: ['John Smith Jr.'] }),
+      members: [{ id: 'm-father', name: 'Smith, John' }],
+    });
+    expect(reversedSuffix.decisions[0]).toMatchObject({
+      kind: 'ambiguous',
+      reason: 'resembles',
+      candidates: [{ memberId: 'm-father', name: 'Smith, John' }],
+    });
+
+    const fatherSon = reconcile({
+      bundle: bundle({ occupants: ['Smith, John Jr.'] }),
+      members: [{ id: 'm-father', name: 'Smith, John' }],
+    });
+    expect(fatherSon.decisions[0]).toMatchObject({
+      kind: 'ambiguous',
+      reason: 'resembles',
+      candidates: [{ memberId: 'm-father', name: 'Smith, John' }],
+    });
+  });
+
+  it('detects member-list duplicates via reportFingerprint and duplicateKinds', () => {
+    const imported = bundle({ occupants: ['Stanley, Zed'] });
+    const memberListFp = reportFingerprint(imported.memberList);
+    expect(memberListFp).toMatch(/^[0-9a-f]{64}$/);
+
+    const duplicated = reconcile({
+      bundle: imported,
+      members: [],
+      previousFingerprints: { 'member-list': memberListFp },
+    });
+    expect(duplicated.duplicates).toStrictEqual(['member-list']);
+
+    const allFour = reconcile({
+      bundle: imported,
+      members: [],
+      previousFingerprints: {
+        organizations: reportFingerprint(imported.organizations),
+        'without-callings': reportFingerprint(imported.withoutCallings),
+        'out-of-unit': reportFingerprint(imported.outOfUnit),
+        'member-list': memberListFp,
+      },
+    });
+    expect(allFour.duplicates).toStrictEqual(['organizations', 'without-callings', 'out-of-unit', 'member-list']);
+  });
+
+  it('flags calling holders appearing twice in member-list as report_conflict with existing candidates', () => {
+    const imported = bundle({ occupants: ['Fairwell, Sage'] });
+    const withDupList: ImportBundle = {
+      ...imported,
+      memberList: {
+        ...imported.memberList,
+        listedCount: 2,
+        entries: [
+          { name: 'Fairwell, Sage', category: 'youth', gender: 'M' },
+          { name: 'Fairwell, Sage', category: 'youth', gender: 'M' },
+        ],
+      },
+    };
+    const result = reconcile({
+      bundle: withDupList,
+      members: [{ id: 'm-sage', name: 'Fairwell, Sage' }],
+    });
+    expect(result.decisions).toStrictEqual([
+      {
+        name: 'Fairwell, Sage',
+        key: 'fairwell, sage',
+        category: null,
+        gender: null,
+        sources: ['organizations'],
+        externalCallings: [],
+        kind: 'ambiguous',
+        reason: 'report_conflict',
+        candidates: [{ memberId: 'm-sage', name: 'Fairwell, Sage' }],
+      },
+    ]);
   });
 });

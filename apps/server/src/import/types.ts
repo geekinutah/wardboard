@@ -1,4 +1,4 @@
-import type { Board, BoardGroupKey, IdGenerator, Ward } from '@wardboard/core';
+import type { AssignmentOrigin, Board, BoardGroupKey, IdGenerator, Ward } from '@wardboard/core';
 import type { PersonDecision, ReportKind } from '@wardboard/importer';
 
 export type ImportResolution =
@@ -11,6 +11,7 @@ export type ImportFingerprints = {
   readonly organizations: string;
   readonly 'without-callings': string;
   readonly 'out-of-unit': string;
+  readonly 'member-list': string;
 };
 
 export type StructureRef =
@@ -38,6 +39,7 @@ export type PlannedCreation =
       readonly title: string;
       readonly organization: string;
       readonly type: 'single' | 'list';
+      readonly origin: AssignmentOrigin;
       readonly group: StructureRef;
       readonly order: number;
     }

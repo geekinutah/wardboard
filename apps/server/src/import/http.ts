@@ -1,6 +1,17 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { boardId } from '@wardboard/core';
-import { extractPdf, importReports, type ImportBundle } from '@wardboard/importer';
+import {
+  AllowListError,
+  extractPdf,
+  importReports,
+  MemberListReportError,
+  OrganizationsReportError,
+  OutOfUnitReportError,
+  PdfParseError,
+  ReconcileError,
+  WithoutCallingsReportError,
+  type ImportBundle,
+} from '@wardboard/importer';
 import type { Role } from '../access/index.ts';
 import type { Store } from '../store/index.ts';
 import type { OperationChannel } from '../ws/channel.ts';
@@ -12,7 +23,8 @@ import type { ImportFingerprints, ImportPlan, ImportResolution, ImportResolution
 const MAX_IMPORT_BYTES = 2_000_000;
 /** The four required LCR reports (SPEC §8, §15), each a base64 PDF. */
 const REPORT_KEYS = ['organizations', 'withoutCallings', 'outOfUnit', 'memberList'] as const;
-const FINGERPRINT_VERSION = /^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/;
+const FINGERPRINT_VERSION_3 = /^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/;
+const FINGERPRINT_VERSION_4 = /^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/;
 /** Id of the empty Current a first-import preview plans against. Never stored. */
 const PREVIEW_BOARD_ID = 'first-import-preview';
 
@@ -43,14 +55,22 @@ function sendJson(res: ServerResponse, status: number, body: string, extra?: Rea
   res.end(payload);
 }
 
-function sendTooLarge(req: IncomingMessage, res: ServerResponse): void {
-  const payload = Buffer.from('{"error":"too_large"}');
-  res.writeHead(413, {
+function sendRejected(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  body: string,
+  extra?: Readonly<Record<string, string>>,
+): void {
+  req.pause();
+  const payload = Buffer.from(body);
+  res.writeHead(status, {
     'content-type': 'application/json',
     'cache-control': 'no-store',
     'content-length': String(payload.byteLength),
     'x-content-type-options': 'nosniff',
     connection: 'close',
+    ...(extra ?? {}),
   });
   res.end(payload, () => {
     req.on('error', () => undefined);
@@ -58,9 +78,8 @@ function sendTooLarge(req: IncomingMessage, res: ServerResponse): void {
   });
 }
 
-function discard(req: IncomingMessage): void {
-  req.on('error', () => undefined);
-  req.resume();
+function sendTooLarge(req: IncomingMessage, res: ServerResponse): void {
+  sendRejected(req, res, 413, '{"error":"too_large"}');
 }
 
 function originAllowed(header: string | string[] | undefined, appOrigin: string, listenOrigin: string): boolean {
@@ -80,8 +99,9 @@ function asBuffer(chunk: unknown): Buffer {
   throw new TypeError('unexpected upload chunk');
 }
 
-function readBody(req: IncomingMessage, max: number): Promise<{ ok: true; bytes: Buffer } | { ok: false }> {
+export function readBody(req: IncomingMessage, max: number): Promise<{ ok: true; bytes: Buffer } | { ok: false }> {
   if (overDeclaredLength(req.headers['content-length'], max)) return Promise.resolve({ ok: false });
+  if (req.destroyed && !req.complete) return Promise.reject(new Error('upload aborted'));
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let received = 0;
@@ -90,12 +110,22 @@ function readBody(req: IncomingMessage, max: number): Promise<{ ok: true; bytes:
       req.off('data', onData);
       req.off('end', onEnd);
       req.off('error', onError);
+      req.off('close', onClose);
+      req.off('aborted', onAborted);
     };
     const finish = (result: { ok: true; bytes: Buffer } | { ok: false }): void => {
       if (settled) return;
       settled = true;
       stop();
+      chunks.length = 0;
       resolve(result);
+    };
+    const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      stop();
+      chunks.length = 0;
+      reject(error instanceof Error ? error : new Error('upload failed'));
     };
     const onData = (chunk: unknown): void => {
       const buf = asBuffer(chunk);
@@ -108,17 +138,25 @@ function readBody(req: IncomingMessage, max: number): Promise<{ ok: true; bytes:
       chunks.push(buf);
     };
     const onEnd = (): void => {
-      finish({ ok: true, bytes: Buffer.concat(chunks) });
+      const bytes = Buffer.concat(chunks);
+      finish({ ok: true, bytes });
     };
     const onError = (error: unknown): void => {
-      if (settled) return;
-      settled = true;
-      stop();
-      reject(error instanceof Error ? error : new Error('upload failed'));
+      fail(error);
+    };
+    const onClose = (): void => {
+      if (!req.complete) {
+        fail(new Error('upload aborted'));
+      }
+    };
+    const onAborted = (): void => {
+      fail(new Error('upload aborted'));
     };
     req.on('data', onData);
     req.on('end', onEnd);
     req.on('error', onError);
+    req.on('close', onClose);
+    req.on('aborted', onAborted);
   });
 }
 
@@ -154,14 +192,49 @@ function bundleFrom(value: Record<string, unknown>): ImportBundle | null {
   });
 }
 
-function previousFingerprints(importVersion: string): ImportFingerprints | undefined {
-  if (!FINGERPRINT_VERSION.test(importVersion)) return undefined;
-  const parts = importVersion.split('.');
-  const organizations = parts[0];
-  const withoutCallings = parts[1];
-  const outOfUnit = parts[2];
-  if (organizations === undefined || withoutCallings === undefined || outOfUnit === undefined) return undefined;
-  return { organizations, 'without-callings': withoutCallings, 'out-of-unit': outOfUnit };
+function previousFingerprints(importVersion: string): Partial<ImportFingerprints> | undefined {
+  if (FINGERPRINT_VERSION_4.test(importVersion)) {
+    const parts = importVersion.split('.');
+    const organizations = parts[0];
+    const withoutCallings = parts[1];
+    const outOfUnit = parts[2];
+    const memberList = parts[3];
+    if (
+      organizations === undefined ||
+      withoutCallings === undefined ||
+      outOfUnit === undefined ||
+      memberList === undefined
+    ) {
+      return undefined;
+    }
+    return {
+      organizations,
+      'without-callings': withoutCallings,
+      'out-of-unit': outOfUnit,
+      'member-list': memberList,
+    };
+  }
+  if (FINGERPRINT_VERSION_3.test(importVersion)) {
+    const parts = importVersion.split('.');
+    const organizations = parts[0];
+    const withoutCallings = parts[1];
+    const outOfUnit = parts[2];
+    if (organizations === undefined || withoutCallings === undefined || outOfUnit === undefined) return undefined;
+    return { organizations, 'without-callings': withoutCallings, 'out-of-unit': outOfUnit };
+  }
+  return undefined;
+}
+
+function isClientInputError(error: unknown): boolean {
+  return (
+    error instanceof PdfParseError ||
+    error instanceof OrganizationsReportError ||
+    error instanceof WithoutCallingsReportError ||
+    error instanceof OutOfUnitReportError ||
+    error instanceof MemberListReportError ||
+    error instanceof AllowListError ||
+    error instanceof ReconcileError
+  );
 }
 
 function versionOf(value: unknown): number | null {
@@ -222,8 +295,9 @@ function parseResolutions(value: unknown): ImportResolutions | null {
   return resolutions;
 }
 
-function previewJson(plan: ImportPlan): string {
+function previewJson(plan: ImportPlan, currentVersion: number | null): string {
   return JSON.stringify({
+    currentVersion,
     decisions: plan.decisions,
     absent: plan.absent,
     duplicates: plan.duplicates,
@@ -258,18 +332,28 @@ function refusal(error: 'duplicate_report' | 'inconsistent_reports' | 'unresolve
  * Plans the import against the stored Current, or against an empty Current with
  * the given id when the ward has none yet (the first import).
  */
-function planCurrent(store: Store, bundle: ImportBundle, firstBoardId: () => string): ImportPlan {
+function planCurrent(
+  store: Store,
+  bundle: ImportBundle,
+  firstBoardId: () => string,
+): { readonly plan: ImportPlan; readonly hasCurrent: boolean } {
   const current = store.loadCurrent();
   if (current === null) {
-    return planImport({ bundle, ward: store.loadWard(), current: emptyCurrentBoard(boardId(firstBoardId())) });
+    return {
+      plan: planImport({ bundle, ward: store.loadWard(), current: emptyCurrentBoard(boardId(firstBoardId())) }),
+      hasCurrent: false,
+    };
   }
   const previous = previousFingerprints(current.importVersion);
-  return planImport({
-    bundle,
-    ward: store.loadWard(),
-    current: current.board,
-    ...(previous === undefined ? {} : { previousFingerprints: previous }),
-  });
+  return {
+    plan: planImport({
+      bundle,
+      ward: store.loadWard(),
+      current: current.board,
+      ...(previous === undefined ? {} : { previousFingerprints: previous }),
+    }),
+    hasCurrent: true,
+  };
 }
 
 type Applied = Extract<ReturnType<typeof applyImport>, { ok: true }>;
@@ -310,26 +394,30 @@ export function initializeCurrent(store: Store, applied: Applied): Stored {
 
 export async function handleImportRequest(input: ImportHttpInput): Promise<void> {
   if (input.role !== 'admin') {
-    discard(input.req);
-    sendJson(input.res, 403, '{"error":"forbidden"}');
+    sendRejected(input.req, input.res, 403, '{"error":"forbidden"}');
     return;
   }
   if (input.method !== 'POST') {
-    discard(input.req);
-    sendJson(input.res, 405, '{"error":"method_not_allowed"}', { allow: 'POST' });
+    sendRejected(input.req, input.res, 405, '{"error":"method_not_allowed"}', { allow: 'POST' });
     return;
   }
   if (!originAllowed(input.req.headers.origin, input.appOrigin, input.listenOrigin)) {
-    discard(input.req);
-    sendJson(input.res, 403, '{"error":"forbidden"}');
+    sendRejected(input.req, input.res, 403, '{"error":"forbidden"}');
     return;
   }
   if (overDeclaredLength(input.req.headers['content-length'], MAX_IMPORT_BYTES)) {
-    discard(input.req);
-    sendJson(input.res, 413, '{"error":"too_large"}');
+    sendTooLarge(input.req, input.res);
     return;
   }
-  const upload = await readBody(input.req, MAX_IMPORT_BYTES);
+  let upload: { ok: true; bytes: Buffer } | { ok: false };
+  try {
+    upload = await readBody(input.req, MAX_IMPORT_BYTES);
+  } catch {
+    if (!input.res.headersSent && !input.res.writableEnded) {
+      input.res.destroy();
+    }
+    return;
+  }
   if (!upload.ok) {
     sendTooLarge(input.req, input.res);
     return;
@@ -358,9 +446,9 @@ export async function handleImportRequest(input: ImportHttpInput): Promise<void>
         sendJson(input.res, 400, '{"error":"bad_request"}');
         return;
       }
-      const plan = planCurrent(input.store, bundle, () => PREVIEW_BOARD_ID);
+      const { plan, hasCurrent } = planCurrent(input.store, bundle, () => PREVIEW_BOARD_ID);
       input.log?.(previewLog(plan));
-      sendJson(input.res, 200, previewJson(plan));
+      sendJson(input.res, 200, previewJson(plan, hasCurrent ? plan.currentVersion : null));
       return;
     }
 
@@ -379,12 +467,7 @@ export async function handleImportRequest(input: ImportHttpInput): Promise<void>
       sendJson(input.res, 400, '{"error":"bad_request"}');
       return;
     }
-    const first = input.store.loadCurrent() === null;
-    if (first && expectedVersion !== 0) {
-      sendJson(input.res, 409, refusal('stale', 0));
-      return;
-    }
-    const plan = planCurrent(input.store, bundle, input.ids);
+    const { plan, hasCurrent } = planCurrent(input.store, bundle, input.ids);
     const applied = applyImport({
       plan,
       resolutions,
@@ -400,13 +483,13 @@ export async function handleImportRequest(input: ImportHttpInput): Promise<void>
       );
       return;
     }
-    const stored = first ? initializeCurrent(input.store, applied) : replaceStored(input.store, applied, expectedVersion);
+    const stored = !hasCurrent ? initializeCurrent(input.store, applied) : replaceStored(input.store, applied, expectedVersion);
     if (!stored.ok) {
       if (stored.stale !== undefined) {
         sendJson(input.res, 409, refusal('stale', stored.stale));
         return;
       }
-      sendJson(input.res, 400, '{"error":"bad_request"}');
+      sendJson(input.res, 500, '{"error":"internal_error"}');
       return;
     }
     input.channel.publishImport();
@@ -425,7 +508,12 @@ export async function handleImportRequest(input: ImportHttpInput): Promise<void>
         removed: applied.removed,
       }),
     );
-  } catch {
-    if (!input.res.headersSent) sendJson(input.res, 400, '{"error":"bad_request"}');
+  } catch (error: unknown) {
+    if (input.res.headersSent) return;
+    if (isClientInputError(error)) {
+      sendJson(input.res, 400, '{"error":"bad_request"}');
+      return;
+    }
+    sendJson(input.res, 500, '{"error":"internal_error"}');
   }
 }

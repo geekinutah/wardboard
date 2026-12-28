@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ImportBundle } from '../allowlist/import.ts';
+import type { MemberListReport } from '../reports/member-list.ts';
 import type { OrganizationsReport } from '../reports/organizations.ts';
 import type { OutOfUnitReport, OutOfUnitSection } from '../reports/out-of-unit.ts';
 import type { MemberCategory, MemberGender, WithoutCallingsReport } from '../reports/without-callings.ts';
@@ -14,7 +15,7 @@ export class ReconcileError extends Error {
   }
 }
 
-export type ReportKind = 'organizations' | 'without-callings' | 'out-of-unit';
+export type ReportKind = 'organizations' | 'without-callings' | 'out-of-unit' | 'member-list';
 
 export interface ExternalCallingRef {
   readonly section: OutOfUnitSection;
@@ -46,9 +47,11 @@ export interface ReconcileResult {
   readonly inconsistentReports: boolean;
 }
 
-const REPORT_KINDS = ['organizations', 'without-callings', 'out-of-unit'] as const;
+const PERSON_REPORT_KINDS = ['organizations', 'without-callings', 'out-of-unit'] as const;
+const FINGERPRINT_REPORT_KINDS = ['organizations', 'without-callings', 'out-of-unit', 'member-list'] as const;
 
-const COMMA_NAME = /^(.+?), (.+)$/;
+const COMMA_NAME = /^(.+?),\s*(.+)$/;
+const TRAILING_SUFFIX = /(?:,\s*|\s+)(?:jr|sr|ii|iii|iv|v)\.?$/;
 
 interface NameParts {
   readonly last: string;
@@ -66,6 +69,7 @@ interface PersonDraft {
   readonly key: string;
   readonly categories: MemberCategory[];
   readonly genders: MemberGender[];
+  withoutCallingsCount: number;
   readonly sourceSet: Set<ReportKind>;
   readonly externalCallings: ExternalCallingRef[];
 }
@@ -75,13 +79,24 @@ interface MemberRef {
   readonly name: string;
 }
 
-/** NFKD, strip combining marks, English lowercase, collapse whitespace, trim. Comma form is kept as-is. */
+/**
+ * NFKD, strip combining marks, fold curly apostrophes and dashes, English lowercase,
+ * normalize comma spacing, collapse whitespace, trim. Comma form and suffixes stay intact.
+ */
 export function canonicalName(name: string): string {
-  return name.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('en').replace(/\s+/gu, ' ').trim();
+  return name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\u2018\u2019\u02BC]/gu, "'")
+    .replace(/[\u2010\u2011\u2013\u2014]/gu, '-')
+    .toLocaleLowerCase('en')
+    .replace(/\s*,\s*/gu, ', ')
+    .replace(/\s+/gu, ' ')
+    .trim();
 }
 
 export function reportFingerprint(
-  report: OrganizationsReport | WithoutCallingsReport | OutOfUnitReport,
+  report: OrganizationsReport | WithoutCallingsReport | OutOfUnitReport | MemberListReport,
 ): string {
   return createHash('sha256').update(JSON.stringify(report)).digest('hex');
 }
@@ -94,14 +109,28 @@ function requireKey(name: string): string {
   return key;
 }
 
+function stripTrailingSuffixes(text: string): string {
+  let current = text;
+  while (TRAILING_SUFFIX.test(current)) {
+    const next = current.replace(TRAILING_SUFFIX, '').trim();
+    if (next.length === 0 || next === current) break;
+    current = next;
+  }
+  return current;
+}
+
 function nameParts(key: string): NameParts {
-  const match = COMMA_NAME.exec(key);
+  const stripped = stripTrailingSuffixes(key);
+  const match = COMMA_NAME.exec(stripped);
   const last = match?.[1];
   const givenText = match?.[2];
   if (last !== undefined && givenText !== undefined && last.length > 0 && givenText.length > 0) {
-    return { last, given: new Set(givenText.split(' ')) };
+    return {
+      last: stripTrailingSuffixes(last),
+      given: new Set(stripTrailingSuffixes(givenText).split(' ').filter(Boolean)),
+    };
   }
-  const words = key.length === 0 ? [] : key.split(' ');
+  const words = stripped.length === 0 ? [] : stripped.split(' ');
   return { last: words[words.length - 1] ?? '', given: new Set(words.slice(0, -1)) };
 }
 
@@ -126,7 +155,13 @@ function memberRef(member: ExistingMember): MemberRef {
   return { memberId: member.id, name: member.name };
 }
 
-function isReportConflict(person: PersonDraft): boolean {
+function isReportConflict(person: PersonDraft, memberListDuplicates: ReadonlySet<string>): boolean {
+  if (person.withoutCallingsCount > 1) {
+    return true;
+  }
+  if (memberListDuplicates.has(person.key)) {
+    return true;
+  }
   if (new Set(person.categories).size > 1) {
     return true;
   }
@@ -136,8 +171,8 @@ function isReportConflict(person: PersonDraft): boolean {
   return person.sourceSet.has('organizations') && person.sourceSet.has('without-callings');
 }
 
-function categoryOf(person: PersonDraft): MemberCategory | null {
-  if (isReportConflict(person)) {
+function categoryOf(person: PersonDraft, conflict: boolean): MemberCategory | null {
+  if (conflict) {
     return null;
   }
   const categories = new Set(person.categories);
@@ -146,6 +181,20 @@ function categoryOf(person: PersonDraft): MemberCategory | null {
   }
   const [category] = categories;
   return category ?? null;
+}
+
+function memberListDuplicateKeys(imported: ImportBundle): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entry of imported.memberList.entries) {
+    const key = canonicalName(entry.name);
+    if (seen.has(key)) {
+      duplicates.add(key);
+    } else {
+      seen.add(key);
+    }
+  }
+  return duplicates;
 }
 
 /**
@@ -165,13 +214,17 @@ function memberListCategories(imported: ImportBundle): Map<string, MemberCategor
 /**
  * Settles an unknown category from the Member List. A Members without Callings age is kept;
  * if the Member List disagrees, the category becomes null so the review asks. A report
- * conflict stays null. The Member List never changes matching.
+ * conflict stays null.
  */
-function settledCategory(person: PersonDraft, listed: ReadonlyMap<string, MemberCategory | null>): MemberCategory | null {
-  const derived = categoryOf(person);
-  if (isReportConflict(person)) {
+function settledCategory(
+  person: PersonDraft,
+  listed: ReadonlyMap<string, MemberCategory | null>,
+  conflict: boolean,
+): MemberCategory | null {
+  if (conflict) {
     return null;
   }
+  const derived = categoryOf(person, conflict);
   const fromList = listed.get(person.key) ?? null;
   if (fromList === null) {
     return derived;
@@ -194,8 +247,9 @@ function memberListGenders(imported: ImportBundle): Map<string, MemberGender | n
 function settledGender(
   person: PersonDraft,
   listed: ReadonlyMap<string, MemberGender | null>,
+  conflict: boolean,
 ): MemberGender | null {
-  if (isReportConflict(person)) {
+  if (conflict) {
     return null;
   }
   const genders = new Set(person.genders);
@@ -211,7 +265,7 @@ function settledGender(
 }
 
 function sourcesOf(person: PersonDraft): ReportKind[] {
-  return REPORT_KINDS.filter((kind) => person.sourceSet.has(kind));
+  return PERSON_REPORT_KINDS.filter((kind) => person.sourceSet.has(kind));
 }
 
 function readMembers(members: readonly { readonly id: string; readonly name: string }[]): ExistingMember[] {
@@ -236,6 +290,7 @@ function readPeople(imported: ImportBundle): PersonDraft[] {
       key,
       categories: [],
       genders: [],
+      withoutCallingsCount: 0,
       sourceSet: new Set(),
       externalCallings: [],
     };
@@ -257,6 +312,7 @@ function readPeople(imported: ImportBundle): PersonDraft[] {
   for (const candidate of imported.withoutCallings.candidates) {
     const person = add(candidate.name);
     person.sourceSet.add('without-callings');
+    person.withoutCallingsCount += 1;
     person.categories.push(candidate.category);
     person.genders.push(candidate.gender);
   }
@@ -279,24 +335,26 @@ function decidePerson(
   similarIds: Set<string>,
   listedCategories: ReadonlyMap<string, MemberCategory | null>,
   listedGenders: ReadonlyMap<string, MemberGender | null>,
+  memberListDuplicates: ReadonlySet<string>,
 ): PersonDecision {
+  const conflict = isReportConflict(person, memberListDuplicates);
   const header = {
     name: person.name,
     key: person.key,
-    category: settledCategory(person, listedCategories),
-    gender: settledGender(person, listedGenders),
+    category: settledCategory(person, listedCategories, conflict),
+    gender: settledGender(person, listedGenders, conflict),
     sources: sourcesOf(person),
     externalCallings: person.externalCallings,
   };
-  if (isReportConflict(person)) {
-    return { ...header, kind: 'ambiguous', reason: 'report_conflict', candidates: [] };
-  }
   const exact = members.filter((member) => member.key === person.key);
   const similar = members.filter((member) => resembles(member.key, person.key) && !bundleKeys.has(member.key));
   for (const member of similar) {
     similarIds.add(member.id);
   }
   const candidates = [...exact, ...similar].map(memberRef);
+  if (conflict) {
+    return { ...header, kind: 'ambiguous', reason: 'report_conflict', candidates };
+  }
   if (exact.length >= 2) {
     return { ...header, kind: 'ambiguous', reason: 'namesake', candidates };
   }
@@ -337,8 +395,9 @@ function duplicateKinds(
     organizations: reportFingerprint(imported.organizations),
     'without-callings': reportFingerprint(imported.withoutCallings),
     'out-of-unit': reportFingerprint(imported.outOfUnit),
+    'member-list': reportFingerprint(imported.memberList),
   };
-  return REPORT_KINDS.filter((kind) => {
+  return FINGERPRINT_REPORT_KINDS.filter((kind) => {
     const prior = previous[kind];
     return prior !== undefined && prior === fingerprints[kind];
   });
@@ -400,11 +459,24 @@ export function reconcile(input: {
   const similarIds = new Set<string>();
   const listedCategories = memberListCategories(input.bundle);
   const listedGenders = memberListGenders(input.bundle);
+  const memberListDuplicates = memberListDuplicateKeys(input.bundle);
   const decisions: PersonDecision[] = [];
   for (const person of people) {
-    decisions.push(decidePerson(person, members, bundleKeys, similarIds, listedCategories, listedGenders));
+    decisions.push(
+      decidePerson(
+        person,
+        members,
+        bundleKeys,
+        similarIds,
+        listedCategories,
+        listedGenders,
+        memberListDuplicates,
+      ),
+    );
   }
-  const conflictKeys = people.filter(isReportConflict).map((person) => person.key);
+  const conflictKeys = people
+    .filter((person) => isReportConflict(person, memberListDuplicates))
+    .map((person) => person.key);
   const result: ReconcileResult = {
     decisions,
     absent: absentMembers(members, bundleKeys, similarIds, conflictKeys),

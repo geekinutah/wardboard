@@ -150,7 +150,9 @@ function choose(decision: PersonDecision, resolution: ImportResolution | undefin
 
   if (resolution?.action === 'match') {
     const listed = decision.candidates.some((candidate) => candidate.memberId === resolution.memberId);
-    if (!listed || memberOf(ward, resolution.memberId) === undefined) return null;
+    const stored = memberOf(ward, resolution.memberId);
+    if (!listed || stored === undefined) return null;
+    if (stored.removedDate !== null && resolution.confirmReturn !== true) return null;
     return { kind: 'existing', memberId: resolution.memberId, decision };
   }
   if (resolution?.action === 'new') {
@@ -300,7 +302,7 @@ export function applyImport(input: ApplyImportInput): ApplyImportResult {
         order: creation.order,
         enabled: true,
         prominent,
-        origin: 'standard',
+        origin: creation.origin,
         leadershipRole,
         genderRule: classifyCallingGender(creation.organization, creation.title),
         callingTagIds: [],
@@ -367,6 +369,7 @@ export function applyImport(input: ApplyImportInput): ApplyImportResult {
       input.plan.fingerprints.organizations,
       input.plan.fingerprints['without-callings'],
       input.plan.fingerprints['out-of-unit'],
+      input.plan.fingerprints['member-list'],
     ].join('.'),
     importedAt,
     matched: matchedIds.size,

@@ -256,4 +256,93 @@ describe('T-054: Members without Callings parser', () => {
 
     assert.deepEqual(report1, report2);
   });
+
+  it('skips Stake-first unit headers and preserves parenthesized ward names', () => {
+    const mk = (text: string, x: number, y: number, bold = false) => ({
+      text,
+      x,
+      y,
+      fontSize: 9,
+      fontName: bold ? 'LiberationSans-Bold' : 'LiberationSans',
+      bold,
+      italic: false,
+    });
+    const rows: PdfRow[] = [
+      { y: 12, items: [mk('Cedar Utah Stake (200002)', 35, 12)] },
+      { y: 22, items: [mk('Cedar (Spanish) Ward (100001)', 35, 22)] },
+      {
+        y: 50,
+        items: [
+          mk('Name', 35, 50, true),
+          mk('Gender', 180, 50, true),
+          mk('Age', 230, 50, true),
+          mk('Birth Date', 280, 50, true),
+        ],
+      },
+      {
+        y: 66,
+        items: [mk('Kelley, Kaia', 35, 66), mk('F', 180, 66), mk('30', 230, 66), mk('1 Jan 1996', 280, 66)],
+      },
+      { y: 82, items: [mk('Count: 1', 35, 82)] },
+      { y: 781.5, items: [mk('October 25, 2026', 35, 781.5)] },
+    ];
+    const doc: PdfDocument = {
+      title: 'Members without Callings',
+      pageCount: 1,
+      pages: [{ pageNumber: 1, width: 612, height: 792, items: rows.flatMap((r) => r.items), rows }],
+    };
+
+    const report = parseWithoutCallingsReport(doc);
+    assert.equal(report.unitName, 'Cedar (Spanish) Ward');
+    assert.equal(report.candidates.length, 1);
+  });
+
+  it('handles a Count-only final page and A4 page height (842pt)', () => {
+    const mk = (text: string, x: number, y: number, bold = false) => ({
+      text,
+      x,
+      y,
+      fontSize: 9,
+      fontName: bold ? 'LiberationSans-Bold' : 'LiberationSans',
+      bold,
+      italic: false,
+    });
+    const p1Rows: PdfRow[] = [
+      { y: 12, items: [mk('Cedar 14th Ward (100001)', 35, 12)] },
+      {
+        y: 50,
+        items: [
+          mk('Name', 35, 50, true),
+          mk('Gender', 180, 50, true),
+          mk('Age', 230, 50, true),
+          mk('Birth Date', 280, 50, true),
+        ],
+      },
+      // Body row at y=795 on A4 (842pt)
+      {
+        y: 795,
+        items: [mk('Kelley, Kaia', 35, 795), mk('F', 180, 795), mk('30', 230, 795), mk('1 Jan 1996', 280, 795)],
+      },
+      { y: 831, items: [mk('October 25, 2026', 35, 831)] },
+    ];
+    const p2Rows: PdfRow[] = [
+      { y: 12, items: [mk('Cedar 14th Ward (100001)', 35, 12)] },
+      // Count-only final page with no repeated table header
+      { y: 48, items: [mk('Count: 1', 35, 48)] },
+      { y: 831, items: [mk('October 25, 2026', 35, 831)] },
+    ];
+    const doc: PdfDocument = {
+      title: 'Members without Callings',
+      pageCount: 2,
+      pages: [
+        { pageNumber: 1, width: 595, height: 842, items: p1Rows.flatMap((r) => r.items), rows: p1Rows },
+        { pageNumber: 2, width: 595, height: 842, items: p2Rows.flatMap((r) => r.items), rows: p2Rows },
+      ],
+    };
+
+    const report = parseWithoutCallingsReport(doc);
+    assert.equal(report.listedCount, 1);
+    assert.deepEqual(report.candidates, [{ name: 'Kelley, Kaia', category: 'adult', gender: 'F' }]);
+    assert.equal(report.reportDate, '2026-10-25');
+  });
 });

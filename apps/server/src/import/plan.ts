@@ -1,5 +1,6 @@
 import {
   memberId,
+  type AssignmentOrigin,
   type AssignmentType,
   type Board,
   type BoardGroup,
@@ -42,6 +43,7 @@ type ReportRow = {
   readonly organization: string;
   readonly group: string;
   readonly title: string;
+  readonly custom: boolean;
   readonly occupant: string | null;
 };
 
@@ -51,6 +53,83 @@ type Slot = {
   readonly assignmentType: AssignmentType;
   readonly order: number;
 };
+
+const ORG_TITLE_PREFIXES = [
+  'bishopric',
+  'elders quorum',
+  'relief society',
+  'young women',
+  'primary',
+  'sunday school',
+  'priests quorum',
+  'teachers quorum',
+  'deacons quorum',
+] as const;
+
+const PRESIDENCY_OFFICES = [
+  'president',
+  'first counselor',
+  'second counselor',
+  'secretary',
+  'first assistant',
+  'second assistant',
+] as const;
+
+const BISHOPRIC_SUPPORT_GROUP = 'clerks and secretaries (support roles)';
+const BISHOPRIC_SUPPORT_TITLES = new Set([
+  'ward clerk',
+  'executive secretary',
+  'ward executive secretary',
+]);
+
+function groupAliases(boardKey: BoardGroupKey | undefined, canonicalGroup: string): readonly string[] {
+  switch (boardKey) {
+    case 'elders_quorum':
+      return canonicalGroup === 'teachers' ? ['elders quorum instructors'] : [];
+    case 'relief_society':
+      return canonicalGroup === 'teachers' ? ['relief society teachers'] : [];
+    case 'aaronic_priesthood':
+      if (canonicalGroup === 'priests quorum presidency' || canonicalGroup === 'priests quorum adult leaders') {
+        return ['priests quorum'];
+      }
+      if (canonicalGroup === 'teachers quorum presidency' || canonicalGroup === 'teachers quorum adult leaders') {
+        return ['teachers quorum'];
+      }
+      if (canonicalGroup === 'deacons quorum presidency' || canonicalGroup === 'deacons quorum adult leaders') {
+        return ['deacons quorum'];
+      }
+      return [];
+    default:
+      return [];
+  }
+}
+
+function titleAliases(canonicalGroup: string, canonicalTitle: string): readonly string[] {
+  const aliases: string[] = [];
+  for (const prefix of ORG_TITLE_PREFIXES) {
+    const lead = `${prefix} `;
+    if (!canonicalTitle.startsWith(lead)) continue;
+    const rest = canonicalTitle.slice(lead.length);
+    if ((PRESIDENCY_OFFICES as readonly string[]).includes(rest)) {
+      aliases.push(rest);
+    }
+  }
+  if (canonicalTitle === 'ward executive secretary') aliases.push('executive secretary');
+  if (canonicalTitle === 'elders quorum teacher') aliases.push('elders quorum instructor');
+  if (canonicalTitle === 'ward temple and family history consultant') {
+    aliases.push('temple and family history consultant');
+  }
+  if (canonicalTitle === 'sunday school teacher' && canonicalGroup === 'gospel doctrine') {
+    aliases.push('gospel doctrine teacher');
+  }
+  if (canonicalTitle === 'accompanist' && canonicalGroup === 'music') {
+    aliases.push('organist');
+  }
+  if (canonicalTitle === 'music leader' && canonicalGroup === 'music') {
+    aliases.push('chorister');
+  }
+  return aliases;
+}
 
 function mappedKey(canonical: string): BoardGroupKey | undefined {
   if (!Object.hasOwn(GROUP_KEYS, canonical)) return undefined;
@@ -81,7 +160,7 @@ function rootBoard(current: Board, calling: CallingGroup): BoardGroup | undefine
   return undefined;
 }
 
-function slotsByKey(current: Board): Map<string, Slot[]> {
+function slotsByBoardKey(current: Board): Map<string, Slot[]> {
   const grouped = new Map<string, Slot[]>();
   for (const position of Object.values(current.positions)) {
     const assignment = current.assignments[position.assignmentId];
@@ -91,7 +170,7 @@ function slotsByKey(current: Board): Map<string, Slot[]> {
     const boardGroup = rootBoard(current, calling);
     if (boardGroup === undefined) continue;
     const key = [
-      canonicalName(boardGroup.name),
+      boardGroup.id,
       canonicalName(calling.name),
       canonicalName(assignment.title),
     ].join('\u0000');
@@ -119,6 +198,7 @@ function reportRows(bundle: ImportBundle): ReportRow[] {
           organization: organization.name,
           group: group.name,
           title: position.title,
+          custom: position.custom,
           occupant: position.occupant,
         });
       }
@@ -127,8 +207,25 @@ function reportRows(bundle: ImportBundle): ReportRow[] {
   return rows;
 }
 
-function rowKey(row: ReportRow): string {
-  return [canonicalName(row.organization), canonicalName(row.group), canonicalName(row.title)].join('\u0000');
+function candidateSlotKeys(boardGroupId: string, boardKey: BoardGroupKey | undefined, row: ReportRow): string[] {
+  const canonicalGroup = canonicalName(row.group);
+  const canonicalTitle = canonicalName(row.title);
+  const groups = [canonicalGroup, ...groupAliases(boardKey, canonicalGroup)];
+  if (
+    boardKey === 'bishopric' &&
+    canonicalGroup === 'bishopric' &&
+    BISHOPRIC_SUPPORT_TITLES.has(canonicalTitle)
+  ) {
+    groups.push(BISHOPRIC_SUPPORT_GROUP);
+  }
+  const titles = [canonicalTitle, ...titleAliases(canonicalGroup, canonicalTitle)];
+  const keys: string[] = [];
+  for (const group of groups) {
+    for (const title of titles) {
+      keys.push([boardGroupId, group, title].join('\u0000'));
+    }
+  }
+  return keys;
 }
 
 const BISHOPRIC_ROLE_TITLE = {
@@ -188,28 +285,14 @@ export function planImport(input: {
     } else {
       needsCategory.push(decision.key);
       if (decision.gender === null) needsGender.push(decision.key);
-    }
-  }
-
-  const rows = reportRows(input.bundle);
-  // Aaronic bishopric rows are references. They are not matched or created as seats.
-  const seatRows = rows.filter((row) => bishopricReference(row.organization, row.group, row.title) === null);
-  const slots = slotsByKey(input.current);
-  const used = new Map<string, number>();
-  const taken = new Set<string>();
-  const matchedRows: { row: ReportRow; slot: Slot }[] = [];
-  const unmatched: ReportRow[] = [];
-  for (const row of seatRows) {
-    const key = rowKey(row);
-    const available = slots.get(key) ?? [];
-    const index = used.get(key) ?? 0;
-    const slot = available[index];
-    if (slot !== undefined) {
-      used.set(key, index + 1);
-      taken.add(slot.positionId);
-      matchedRows.push({ row, slot });
-    } else {
-      unmatched.push(row);
+      if (decision.reason !== 'report_conflict') {
+        for (const candidate of decision.candidates) {
+          const member = input.ward.members[memberId(candidate.memberId)];
+          if (member !== undefined && member.removedDate !== null) {
+            returning.push({ key: decision.key, memberId: candidate.memberId });
+          }
+        }
+      }
     }
   }
 
@@ -219,6 +302,48 @@ export function planImport(input: {
     if (group.key !== null && !initialByKey.has(group.key)) initialByKey.set(group.key, group.id);
     const name = canonicalName(group.name);
     if (!initialByName.has(name)) initialByName.set(name, group.id);
+  }
+
+  const existingBoardId = (organization: string): string | undefined => {
+    const canonical = canonicalName(organization);
+    const mapped = mappedKey(canonical);
+    if (mapped !== undefined) {
+      const byKey = initialByKey.get(mapped);
+      if (byKey !== undefined) return byKey;
+    }
+    return initialByName.get(canonical);
+  };
+
+  const rows = reportRows(input.bundle);
+  // Aaronic bishopric rows are references. They are not matched or created as seats.
+  const seatRows = rows.filter((row) => bishopricReference(row.organization, row.group, row.title) === null);
+  const slots = slotsByBoardKey(input.current);
+  const used = new Map<string, number>();
+  const taken = new Set<string>();
+  const matchedRows: { row: ReportRow; slot: Slot }[] = [];
+  const unmatched: ReportRow[] = [];
+  for (const row of seatRows) {
+    const boardGroupId = existingBoardId(row.organization);
+    let matchedSlot: { key: string; slot: Slot; nextIndex: number } | undefined;
+    if (boardGroupId !== undefined) {
+      const boardKey = mappedKey(canonicalName(row.organization));
+      for (const key of candidateSlotKeys(boardGroupId, boardKey, row)) {
+        const available = slots.get(key) ?? [];
+        const index = used.get(key) ?? 0;
+        const slot = available[index];
+        if (slot !== undefined) {
+          matchedSlot = { key, slot, nextIndex: index + 1 };
+          break;
+        }
+      }
+    }
+    if (matchedSlot !== undefined) {
+      used.set(matchedSlot.key, matchedSlot.nextIndex);
+      taken.add(matchedSlot.slot.positionId);
+      matchedRows.push({ row, slot: matchedSlot.slot });
+    } else {
+      unmatched.push(row);
+    }
   }
 
   const boardIdentity = (organization: string): string => {
@@ -238,9 +363,11 @@ export function planImport(input: {
     `${boardIdentity(row.organization)}\u0000${canonicalName(row.group)}\u0000${canonicalName(row.title)}`;
 
   const unmatchedCounts = new Map<string, number>();
+  const unmatchedCustom = new Map<string, boolean>();
   for (const row of unmatched) {
     const key = slotKey(row);
     unmatchedCounts.set(key, (unmatchedCounts.get(key) ?? 0) + 1);
+    if (row.custom) unmatchedCustom.set(key, true);
   }
 
   const callingByBoard = new Map<string, string>();
@@ -323,11 +450,30 @@ export function planImport(input: {
     return ref;
   };
 
-  const resolveCallingGroup = (boardRef: StructureRef, groupName: string): StructureRef => {
+  const resolveCallingGroup = (
+    boardRef: StructureRef,
+    organization: string,
+    groupName: string,
+    title: string,
+  ): StructureRef => {
     const canonical = canonicalName(groupName);
+    const boardKey = mappedKey(canonicalName(organization));
+    const canonicalTitle = canonicalName(title);
     if (boardRef.kind === 'existing') {
+      if (
+        boardKey === 'bishopric' &&
+        canonical === 'bishopric' &&
+        BISHOPRIC_SUPPORT_TITLES.has(canonicalTitle)
+      ) {
+        const supportId = callingByBoard.get(`${boardRef.id}\u0000${BISHOPRIC_SUPPORT_GROUP}`);
+        if (supportId !== undefined) return { kind: 'existing', id: supportId };
+      }
       const existing = callingByBoard.get(`${boardRef.id}\u0000${canonical}`);
       if (existing !== undefined) return { kind: 'existing', id: existing };
+      for (const alias of groupAliases(boardKey, canonical)) {
+        const aliased = callingByBoard.get(`${boardRef.id}\u0000${alias}`);
+        if (aliased !== undefined) return { kind: 'existing', id: aliased };
+      }
     }
     const key = `${refKey(boardRef)}\u0000${canonical}`;
     const created = createdCalling.get(key);
@@ -347,12 +493,19 @@ export function planImport(input: {
     return ref;
   };
 
-  const existingOfTitle = (callingRef: StructureRef, title: string): CallingAssignment[] => {
+  const existingOfTitle = (callingRef: StructureRef, groupName: string, title: string): CallingAssignment[] => {
     if (callingRef.kind !== 'existing') return [];
-    const canonical = canonicalName(title);
-    return Object.values(input.current.assignments).filter(
-      (assignment) => assignment.groupId === callingRef.id && canonicalName(assignment.title) === canonical,
+    const canonicalGroup = canonicalName(groupName);
+    const canonicalTitle = canonicalName(title);
+    const inGroup = Object.values(input.current.assignments).filter(
+      (assignment) => assignment.groupId === callingRef.id,
     );
+    const exact = inGroup.filter((assignment) => canonicalName(assignment.title) === canonicalTitle);
+    if (exact.length > 0) return exact;
+    const aliases = titleAliases(canonicalGroup, canonicalTitle);
+    if (aliases.length === 0) return [];
+    const aliasSet = new Set(aliases);
+    return inGroup.filter((assignment) => aliasSet.has(canonicalName(assignment.title)));
   };
 
   const pushPosition = (assignment: StructureRef, orderKey: string): StructureRef => {
@@ -368,6 +521,7 @@ export function planImport(input: {
     organization: string,
     title: string,
     type: AssignmentType,
+    origin: AssignmentOrigin,
   ): StructureRef => {
     const orders = assignmentOrders.get(refKey(callingRef)) ?? [];
     assignmentOrders.set(refKey(callingRef), orders);
@@ -378,6 +532,7 @@ export function planImport(input: {
       title,
       organization,
       type,
+      origin,
       group: callingRef,
       order: takeOrder(orders),
     });
@@ -409,13 +564,13 @@ export function planImport(input: {
   const unfamiliar: ImportPlan['unfamiliar'][number][] = [];
   for (const row of unmatched) {
     const boardRef = resolveBoardGroup(row.organization);
-    const callingRef = resolveCallingGroup(boardRef, row.group);
+    const callingRef = resolveCallingGroup(boardRef, row.organization, row.group, row.title);
     const key = slotKey(row);
     let assignment = createdLists.get(key);
     let assignmentType: AssignmentType = 'list';
     let position: StructureRef | undefined;
     if (assignment === undefined) {
-      const existing = existingOfTitle(callingRef, row.title);
+      const existing = existingOfTitle(callingRef, row.group, row.title);
       const existingList = existing.find((item) => item.type === 'list');
       if (existingList !== undefined) {
         const open = openPosition(existingList.id);
@@ -442,11 +597,12 @@ export function planImport(input: {
           break;
         }
         if (assignment === undefined) {
+          const origin: AssignmentOrigin = row.custom || unmatchedCustom.get(key) === true ? 'custom' : 'standard';
           if (singles.length > 0 || (unmatchedCounts.get(key) ?? 0) > 1) {
-            assignment = pushAssignment(callingRef, row.organization, row.title, 'list');
+            assignment = pushAssignment(callingRef, row.organization, row.title, 'list', origin);
             createdLists.set(key, assignment);
           } else {
-            assignment = pushAssignment(callingRef, row.organization, row.title, 'single');
+            assignment = pushAssignment(callingRef, row.organization, row.title, 'single', origin);
             assignmentType = 'single';
           }
         }
@@ -497,6 +653,7 @@ export function planImport(input: {
       organizations: reportFingerprint(input.bundle.organizations),
       'without-callings': reportFingerprint(input.bundle.withoutCallings),
       'out-of-unit': reportFingerprint(input.bundle.outOfUnit),
+      'member-list': reportFingerprint(input.bundle.memberList),
     },
     currentVersion: input.current.version,
     rows: plannedRows,

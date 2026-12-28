@@ -494,4 +494,138 @@ describe('T-055: Out-of-Unit Callings parser', () => {
 
     assert.deepEqual(report1, report2);
   });
+
+  it('skips repeated bold column headers on page 2+ across multi-page sections', () => {
+    const mk = (text: string, x: number, y: number, bold = false) => ({
+      text,
+      x,
+      y,
+      fontSize: 9,
+      fontName: bold ? 'LiberationSans-Bold' : 'LiberationSans',
+      bold,
+      italic: false,
+    });
+    const p1Rows = [
+      { y: 15, items: [mk('Cedar 14th Ward (100001)', 42, 15)] },
+      { y: 52, items: [mk('Stake Callings', 42, 52, true)] },
+      { y: 66, items: [mk('Calling', 44, 66, true), mk('Name', 206, 66, true), mk('Sustained', 342, 66, true)] },
+      { y: 80, items: [mk('Stake Clerk', 44, 80), mk('Melford, Leo', 206, 80), mk('1 Jan 2026', 342, 80)] },
+      { y: 777, items: [mk('25 Oct 2026', 42, 777)] },
+    ];
+    const p2Rows = [
+      { y: 15, items: [mk('Cedar 14th Ward (100001)', 42, 15)] },
+      // Repeated bold column header on page 2 for Stake Callings
+      { y: 42, items: [mk('Calling', 44, 42, true), mk('Name', 206, 42, true), mk('Sustained', 342, 42, true)] },
+      { y: 56, items: [mk('High Councilor', 44, 56), mk('Stanley, Zed', 206, 56), mk('2 Feb 2026', 342, 56)] },
+      { y: 70, items: [mk('Count: 2', 42, 70)] },
+      { y: 94, items: [mk('Serving outside of assigned unit', 42, 94, true)] },
+      {
+        y: 108,
+        items: [
+          mk('Serving in Unit', 44, 108, true),
+          mk('Calling', 180, 108, true),
+          mk('Name', 320, 108, true),
+          mk('Sustained', 450, 108, true),
+        ],
+      },
+      {
+        y: 122,
+        items: [
+          mk('Lakeview Stake', 44, 122),
+          mk('Temple Worker', 180, 122),
+          mk('Lynton, Piper', 320, 122),
+          mk('3 Mar 2026', 450, 122),
+        ],
+      },
+      { y: 777, items: [mk('25 Oct 2026', 42, 777)] },
+    ];
+    const p3Rows = [
+      { y: 15, items: [mk('Cedar 14th Ward (100001)', 42, 15)] },
+      // Repeated bold column header on page 3 for Serving outside of assigned unit
+      {
+        y: 42,
+        items: [
+          mk('Serving in Unit', 44, 42, true),
+          mk('Calling', 180, 42, true),
+          mk('Name', 320, 42, true),
+          mk('Sustained', 450, 42, true),
+        ],
+      },
+      {
+        y: 56,
+        items: [
+          mk('Cedar Peak Utah Temple', 44, 56),
+          mk('Ordinance Worker', 180, 56),
+          mk('Dalton, Lois', 320, 56),
+          mk('4 Apr 2026', 450, 56),
+        ],
+      },
+      { y: 70, items: [mk('Count: 2', 42, 70)] },
+      { y: 94, items: [mk('Living outside of Unit', 42, 94, true)] },
+      { y: 108, items: [mk('Calling', 44, 108, true), mk('Name', 206, 108, true), mk('Sustained', 342, 108, true)] },
+      { y: 122, items: [mk('Count: 0', 42, 122)] },
+      { y: 777, items: [mk('25 Oct 2026', 42, 777)] },
+    ];
+    const doc: PdfDocument = {
+      title: 'Out-of-Unit Callings',
+      pageCount: 3,
+      pages: [
+        { pageNumber: 1, width: 612, height: 792, items: p1Rows.flatMap((r) => r.items), rows: p1Rows },
+        { pageNumber: 2, width: 612, height: 792, items: p2Rows.flatMap((r) => r.items), rows: p2Rows },
+        { pageNumber: 3, width: 612, height: 792, items: p3Rows.flatMap((r) => r.items), rows: p3Rows },
+      ],
+    };
+
+    const report = parseOutOfUnitReport(doc);
+    assert.equal(report.externalCallings.length, 4);
+    assert.deepEqual(
+      report.externalCallings.map((r) => r.name),
+      ['Melford, Leo', 'Stanley, Zed', 'Lynton, Piper', 'Dalton, Lois'],
+    );
+  });
+
+  it('derives footer cutoff from page height for A4 pages (842pt)', () => {
+    const mk = (text: string, x: number, y: number, bold = false) => ({
+      text,
+      x,
+      y,
+      fontSize: 9,
+      fontName: bold ? 'LiberationSans-Bold' : 'LiberationSans',
+      bold,
+      italic: false,
+    });
+    const rows = [
+      { y: 15, items: [mk('Cedar 14th Ward (100001)', 42, 15)] },
+      { y: 52, items: [mk('Stake Callings', 42, 52, true)] },
+      { y: 66, items: [mk('Calling', 44, 66, true), mk('Name', 206, 66, true), mk('Sustained', 342, 66, true)] },
+      // Row at y=785 (above A4 footer, below US-Letter 770)
+      { y: 785, items: [mk('Stake Clerk', 44, 785), mk('Melford, Leo', 206, 785), mk('1 Jan 2026', 342, 785)] },
+      { y: 799, items: [mk('Count: 1', 42, 799)] },
+      { y: 805, items: [mk('Serving outside of assigned unit', 42, 805, true)] },
+      {
+        y: 810,
+        items: [
+          mk('Serving in Unit', 44, 810, true),
+          mk('Calling', 180, 810, true),
+          mk('Name', 320, 810, true),
+          mk('Sustained', 450, 810, true),
+        ],
+      },
+      { y: 813, items: [mk('Count: 0', 42, 813)] },
+      { y: 815, items: [mk('Living outside of Unit', 42, 815, true)] },
+      { y: 817, items: [mk('Calling', 44, 817, true), mk('Name', 206, 817, true), mk('Sustained', 342, 817, true)] },
+      { y: 819, items: [mk('Count: 0', 42, 819)] },
+      { y: 831, items: [mk('25 Oct 2026', 42, 831)] },
+    ];
+    const doc: PdfDocument = {
+      title: 'Out-of-Unit Callings',
+      pageCount: 1,
+      pages: [{ pageNumber: 1, width: 595, height: 842, items: rows.flatMap((r) => r.items), rows }],
+    };
+
+    const report = parseOutOfUnitReport(doc);
+    assert.equal(report.reportDate, '2026-10-25');
+    assert.equal(report.externalCallings.length, 1);
+    assert.equal(report.externalCallings[0]?.name, 'Melford, Leo');
+  });
 });

@@ -1,6 +1,7 @@
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
-import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAccess, type Access, type User } from '../../src/access/index.ts';
 import { databasePath, migrate, openDatabase } from '../../src/db/index.ts';
 import { applyImport, planImport } from '../../src/import/index.ts';
+import { handleImportRequest, readBody } from '../../src/import/http.ts';
+import type { OperationChannel } from '../../src/ws/channel.ts';
 import {
   fixtureIdentityProvider,
   openStore,
@@ -339,7 +342,7 @@ describe('import routes', () => {
     const saved = JSON.parse(first.body.toString('utf8')) as unknown;
     const savedRecord = asRecord(saved);
     expect(savedRecord.replaced).toBe(true);
-    expect(savedRecord.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    expect(savedRecord.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
     const version = openStore(started.db, importClock).loadCurrent()?.board.version;
     const secondBody = replaceBody(typeof version === 'number' ? version : 0, resolutions);
     const second = await call(
@@ -476,6 +479,7 @@ describe('import routes', () => {
     const decisions = parsed.decisions;
     if (!Array.isArray(decisions)) throw new Error('decisions missing');
     expect(decisions.some((decision) => asRecord(decision).name === 'Stanley, Zed')).toBe(true);
+    expect(parsed.currentVersion).toBe(0);
     expect(parsed.keptPositions).toEqual(expect.any(Number));
     expect(parsed.matchedPositions).toEqual(expect.any(Number));
     expect(Array.isArray(parsed.unfamiliar)).toBe(true);
@@ -603,16 +607,92 @@ describe('import routes', () => {
 
   it('an oversized body is refused', async () => {
     const started = await startAdmin();
-    const body = Buffer.alloc(2_000_001, 0x61);
-    const response = await call(
-      started.server.port,
-      'POST',
-      '/api/import/preview',
-      jsonHeaders(body, BASE_ORIGIN),
-      body,
-    );
-    expect(response.status).toBe(413);
-    expect(response.body.toString('utf8')).toBe('{"error":"too_large"}');
+    // 1. Declared oversized Content-Length is rejected immediately with connection: close without draining the body.
+    const declared = await new Promise<HttpResult>((resolve, reject) => {
+      let settled = false;
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: started.server.port,
+          path: '/api/import/preview',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': '2000001',
+            origin: BASE_ORIGIN,
+            connection: 'close',
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: unknown) => {
+            chunks.push(bufferChunk(chunk));
+          });
+          res.on('end', () => {
+            if (settled) return;
+            settled = true;
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) });
+          });
+          res.on('error', (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+      req.flushHeaders();
+    });
+    expect(declared.status).toBe(413);
+    expect(declared.body.toString('utf8')).toBe('{"error":"too_large"}');
+    expect(declared.headers.connection).toBe('close');
+
+    // 2. Chunked body exceeding MAX_IMPORT_BYTES is rejected mid-stream without draining indefinitely.
+    const payload = Buffer.alloc(2_000_001, 0x61);
+    const chunked = await new Promise<HttpResult>((resolve, reject) => {
+      let settled = false;
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: started.server.port,
+          path: '/api/import/preview',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: BASE_ORIGIN,
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: unknown) => {
+            chunks.push(bufferChunk(chunk));
+          });
+          res.on('end', () => {
+            if (settled) return;
+            settled = true;
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) });
+          });
+          res.on('error', (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+      req.write(payload);
+    });
+    expect(chunked.status).toBe(413);
+    expect(chunked.body.toString('utf8')).toBe('{"error":"too_large"}');
+    expect(chunked.headers.connection).toBe('close');
   });
 
   it('a bad pdf or bad json is refused', async () => {
@@ -663,5 +743,158 @@ describe('import routes', () => {
     );
     expect(urlResult.status).toBe(400);
     expect(urlResult.body.toString('utf8')).toBe('{"error":"bad_request"}');
+  });
+
+  it('settles cleanly on premature close, avoids draining oversized bodies, and maps unexpected DB errors to 500', async () => {
+    const makeRes = () => {
+      let status = 0;
+      let headers: Record<string, string> = {};
+      let body = '';
+      const res = {
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        writeHead(code: number, hdrs: Record<string, string>) {
+          status = code;
+          headers = hdrs;
+          this.headersSent = true;
+          return this;
+        },
+        end(chunk?: Buffer | string, cb?: () => void) {
+          if (chunk !== undefined) body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : chunk;
+          this.writableEnded = true;
+          cb?.();
+          return this;
+        },
+        destroy() {
+          this.destroyed = true;
+          return this;
+        },
+      };
+      return { res: res as unknown as ServerResponse, status: () => status, headers: () => headers, body: () => body };
+    };
+
+    const dummyChannel = { publishImport: vi.fn() } as unknown as OperationChannel;
+    const dummyStore = {
+      loadCurrent: () => {
+        throw new Error('SQLITE_IOERR: simulated disk failure');
+      },
+      loadWard: () => {
+        throw new Error('SQLITE_IOERR: simulated disk failure');
+      },
+    } as unknown as ReturnType<typeof openStore>;
+
+    // 1a. readBody() itself rejects on premature 'close' (!req.complete)
+    const directAbortReq = Object.assign(new EventEmitter(), {
+      headers: {},
+      complete: false,
+      destroyed: false,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      destroy: vi.fn(),
+    });
+    const directBody = readBody(directAbortReq as unknown as IncomingMessage, 1024);
+    directAbortReq.emit('data', Buffer.from('partial'));
+    directAbortReq.emit('close');
+    await expect(directBody).rejects.toThrow('upload aborted');
+
+    // 1b. Premature close (!req.complete) must settle handleImportRequest rather than hanging forever
+    const abortedReq = Object.assign(new EventEmitter(), {
+      headers: { origin: BASE_ORIGIN, 'content-type': 'application/json' },
+      complete: false,
+      destroyed: false,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      destroy: vi.fn(),
+    });
+    const abortRes = makeRes();
+    const pendingAbort = handleImportRequest({
+      req: abortedReq as unknown as IncomingMessage,
+      res: abortRes.res,
+      method: 'POST',
+      pathname: '/api/import/preview',
+      role: 'admin',
+      appOrigin: BASE_ORIGIN,
+      listenOrigin: BASE_ORIGIN,
+      store: dummyStore,
+      channel: dummyChannel,
+      clock: importClock,
+      ids: sequentialIds('abort'),
+    });
+    abortedReq.emit('data', Buffer.from('{"organizations":"ab'));
+    abortedReq.emit('close');
+    const outcome = await Promise.race([
+      pendingAbort.then(() => 'settled' as const),
+      new Promise<'hung'>((resolve) => {
+        setTimeout(() => {
+          resolve('hung');
+        }, 150);
+      }),
+    ]);
+    expect(outcome).toBe('settled');
+
+    // 2. Oversized declared body closes via req.destroy() instead of draining with req.resume()
+    const oversizedReq = Object.assign(new EventEmitter(), {
+      headers: { origin: BASE_ORIGIN, 'content-length': '50000000' },
+      complete: false,
+      destroyed: false,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      destroy: vi.fn(),
+    });
+    const oversizedRes = makeRes();
+    await handleImportRequest({
+      req: oversizedReq as unknown as IncomingMessage,
+      res: oversizedRes.res,
+      method: 'POST',
+      pathname: '/api/import/preview',
+      role: 'admin',
+      appOrigin: BASE_ORIGIN,
+      listenOrigin: BASE_ORIGIN,
+      store: dummyStore,
+      channel: dummyChannel,
+      clock: importClock,
+      ids: sequentialIds('big'),
+    });
+    expect(oversizedRes.status()).toBe(413);
+    expect(oversizedRes.body()).toBe('{"error":"too_large"}');
+    expect(oversizedRes.headers().connection).toBe('close');
+    expect(oversizedReq.destroy).toHaveBeenCalled();
+    expect(oversizedReq.resume).not.toHaveBeenCalled();
+
+    // 3. Unexpected internal/DB error returns 500 internal_error (not 400 bad_request)
+    const validPayload = previewBody();
+    const dbErrorReq = Object.assign(new EventEmitter(), {
+      headers: {
+        origin: BASE_ORIGIN,
+        'content-type': 'application/json',
+        'content-length': String(validPayload.byteLength),
+      },
+      complete: false,
+      destroyed: false,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      destroy: vi.fn(),
+    });
+    const dbErrorRes = makeRes();
+    const pendingDbErr = handleImportRequest({
+      req: dbErrorReq as unknown as IncomingMessage,
+      res: dbErrorRes.res,
+      method: 'POST',
+      pathname: '/api/import/preview',
+      role: 'admin',
+      appOrigin: BASE_ORIGIN,
+      listenOrigin: BASE_ORIGIN,
+      store: dummyStore,
+      channel: dummyChannel,
+      clock: importClock,
+      ids: sequentialIds('err'),
+    });
+    dbErrorReq.emit('data', validPayload);
+    dbErrorReq.complete = true;
+    dbErrorReq.emit('end');
+    await pendingDbErr;
+    expect(dbErrorRes.status()).toBe(500);
+    expect(dbErrorRes.body()).toBe('{"error":"internal_error"}');
   });
 });

@@ -1,5 +1,11 @@
 import type { PdfDocument, PdfPage, PdfRow } from '../pdf/index.ts';
-import { columnBoundary, joinColumnItems } from './column-utils.ts';
+import {
+  columnBoundary,
+  extractUnitNameFromText,
+  joinColumnItems,
+  pageFurnitureBounds,
+  parseReportDateText,
+} from './column-utils.ts';
 
 export type WithoutCallingsReportErrorCode = 'WRONG_REPORT' | 'COUNT_MISMATCH' | 'UNRECOGNIZED_LAYOUT';
 
@@ -53,59 +59,6 @@ export function categoryForAge(age: number): MemberCategory | 'excluded' {
   return 'excluded';
 }
 
-const MONTH_MAP: Readonly<Record<string, string>> = {
-  january: '01',
-  jan: '01',
-  february: '02',
-  feb: '02',
-  march: '03',
-  mar: '03',
-  april: '04',
-  apr: '04',
-  may: '05',
-  june: '06',
-  jun: '06',
-  july: '07',
-  jul: '07',
-  august: '08',
-  aug: '08',
-  september: '09',
-  sep: '09',
-  sept: '09',
-  october: '10',
-  oct: '10',
-  november: '11',
-  nov: '11',
-  december: '12',
-  dec: '12',
-};
-
-function parseReportDate(raw: string): string | null {
-  const trimmed = raw.trim();
-
-  // "Month D, YYYY" or "Mon D, YYYY"
-  const m1 = /^([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/.exec(trimmed);
-  if (m1 && m1[1] && m1[2] && m1[3]) {
-    const month = MONTH_MAP[m1[1].toLowerCase()];
-    if (!month) return null;
-    const day = parseInt(m1[2], 10);
-    if (day < 1 || day > 31) return null;
-    return `${m1[3]}-${month}-${String(day).padStart(2, '0')}`;
-  }
-
-  // "D Mon YYYY" or "D Month YYYY"
-  const m2 = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(trimmed);
-  if (m2 && m2[1] && m2[2] && m2[3]) {
-    const month = MONTH_MAP[m2[2].toLowerCase()];
-    if (!month) return null;
-    const day = parseInt(m2[1], 10);
-    if (day < 1 || day > 31) return null;
-    return `${m2[3]}-${month}-${String(day).padStart(2, '0')}`;
-  }
-
-  return null;
-}
-
 interface ColumnLayout {
   readonly nameX: number;
   readonly genderX: number;
@@ -114,8 +67,9 @@ interface ColumnLayout {
 }
 
 function findHeaderRow(page: PdfPage): { row: PdfRow; layout: ColumnLayout } | null {
+  const bounds = pageFurnitureBounds(page);
   for (const row of page.rows) {
-    if (row.y < 30 || row.y > 775) continue;
+    if (row.y < bounds.headerMaxY || row.y > bounds.footerMinY) continue;
 
     const nameItem = row.items.find((it) => it.text === 'Name');
     const genderItem = row.items.find((it) => it.text === 'Gender');
@@ -155,17 +109,17 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     throw new WithoutCallingsReportError('UNRECOGNIZED_LAYOUT', 1, 'Document contains no pages');
   }
 
-  // Extract unitName from page 1 header (y < 30)
+  const p1Bounds = pageFurnitureBounds(page1);
+
+  // Extract unitName from page 1 header, skipping Stake banners and keeping parenthesized ward names
   let unitName: string | null = null;
   for (const row of page1.rows) {
-    if (row.y < 30) {
+    if (row.y < p1Bounds.headerMaxY) {
       for (const item of row.items) {
-        if (item.text.includes('(')) {
-          const candidate = item.text.split('(')[0]?.trim();
-          if (candidate) {
-            unitName = candidate;
-            break;
-          }
+        const candidate = extractUnitNameFromText(item.text);
+        if (candidate) {
+          unitName = candidate;
+          break;
         }
       }
       if (unitName) break;
@@ -176,12 +130,12 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     throw new WithoutCallingsReportError('UNRECOGNIZED_LAYOUT', 1, 'Missing unit name in page 1 header');
   }
 
-  // Extract reportDate from page 1 footer (y > 775)
+  // Extract reportDate from page 1 footer
   let reportDate: string | null = null;
   for (const row of page1.rows) {
-    if (row.y > 775) {
+    if (row.y > p1Bounds.footerMinY) {
       for (const item of row.items) {
-        const d = parseReportDate(item.text);
+        const d = parseReportDateText(item.text);
         if (d) {
           reportDate = d;
           break;
@@ -205,21 +159,44 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     if (!page) continue;
     const pageNum = page.pageNumber;
     const isLastPage = pageIdx === doc.pages.length - 1;
+    const bounds = pageFurnitureBounds(page);
 
     // Find table header row
     const headerInfo = findHeaderRow(page);
 
-    // If header row is missing on a page that has member rows, throw UNRECOGNIZED_LAYOUT
+    // If header row is missing on a page that has member rows, throw UNRECOGNIZED_LAYOUT.
+    // On a Count-only final page (no repeated column header), still read the Count footer.
     if (!headerInfo) {
-      const nonCountRows = page.rows.filter(
-        (r) => r.y >= 30 && r.y <= 775 && !r.items.some((it) => it.text.includes('Count:')),
-      );
+      const bodyRows = page.rows.filter((r) => r.y >= bounds.headerMaxY && r.y <= bounds.footerMinY);
+      const nonCountRows = bodyRows.filter((r) => !r.items.some((it) => it.text.includes('Count:')));
       if (nonCountRows.length > 0 || pageNum === 1) {
         throw new WithoutCallingsReportError(
           'UNRECOGNIZED_LAYOUT',
           pageNum,
           `Missing table header row on page ${String(pageNum)}`,
         );
+      }
+      for (const row of bodyRows) {
+        const countItem = row.items.find((it) => it.text.includes('Count:'));
+        if (!countItem) continue;
+        if (!isLastPage) {
+          throw new WithoutCallingsReportError(
+            'UNRECOGNIZED_LAYOUT',
+            pageNum,
+            `Unexpected Count footer before last page (page ${String(pageNum)})`,
+          );
+        }
+        const m = /Count:\s*(\d+)/.exec(countItem.text);
+        if (m && m[1]) {
+          listedCount = parseInt(m[1], 10);
+        } else {
+          throw new WithoutCallingsReportError(
+            'UNRECOGNIZED_LAYOUT',
+            pageNum,
+            'Invalid Count footer format on last page',
+          );
+        }
+        break;
       }
       continue;
     }
@@ -230,7 +207,7 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     const boundAgeBirth = columnBoundary(layout.ageX, layout.birthDateX);
 
     for (const row of page.rows) {
-      if (row.y < 30 || row.y > 775) continue;
+      if (row.y < bounds.headerMaxY || row.y > bounds.footerMinY) continue;
       if (row === headerRow) continue;
 
       // Check if this row is the Count footer

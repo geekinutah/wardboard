@@ -333,8 +333,10 @@ describe('first import', () => {
       expect(item.reason).toBe('report_conflict');
       expect(item.candidates).toEqual([]);
     }
+    expect(conflicts).toBeGreaterThan(0);
     expect(decisions.filter((decision) => asRecord(decision).kind === 'new').length).toBeGreaterThan(conflicts);
     expect(decisions.some((decision) => asRecord(decision).name === 'Stanley, Zed')).toBe(true);
+    expect(parsed.currentVersion).toBeNull();
     expect(parsed.keptPositions).toBe(0);
     expect(parsed.matchedPositions).toBe(0);
     expect(parsed.absent).toEqual([]);
@@ -360,7 +362,7 @@ describe('first import', () => {
     expect(response.status).toBe(200);
     const saved = asRecord(JSON.parse(response.body.toString('utf8')) as unknown);
     expect(saved.replaced).toBe(true);
-    expect(saved.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    expect(saved.importVersion).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
     expect(saved.importedAt).toEqual(expect.any(String));
     expect(saved.created).toEqual(expect.any(Number));
     expect(saved.matched).toBe(0);
@@ -408,6 +410,16 @@ describe('first import', () => {
     expect(store.loadCurrent()).toBeNull();
     expect(store.loadWard().members).toEqual({});
     expect(lines.filter((line) => line.startsWith('import replace'))).toEqual([]);
+  });
+
+  it('an unresolved in-report conflict blocks the first replace with 409 unresolved (B-066)', async () => {
+    const started = await startWith(ADMIN);
+    const response = await replace(started, 0, {});
+    expect(response.status).toBe(409);
+    expect(JSON.parse(response.body.toString('utf8'))).toEqual({ error: 'unresolved' });
+    const store = openStore(started.db, importClock);
+    expect(store.loadCurrent()).toBeNull();
+    expect(store.loadWard().members).toEqual({});
   });
 
   it('a second first import is refused and changes nothing', async () => {
@@ -523,6 +535,9 @@ describe('first import', () => {
     const before = store.loadCurrent();
     if (before === null) throw new Error('seed missing');
     expect(before.board.version).toBe(4);
+    const previewed = await preview(started);
+    expect(previewed.status).toBe(200);
+    expect(asRecord(JSON.parse(previewed.body.toString('utf8')) as unknown).currentVersion).toBe(4);
     const response = await firstImport(started);
     expect(response.status).toBe(409);
     expect(JSON.parse(response.body.toString('utf8'))).toEqual({ error: 'stale', currentVersion: 4 });

@@ -155,11 +155,14 @@ describe('member list in reconcile', () => {
       members: [],
     });
 
-    // Two people print as the same name, even with the same category: never guess between them.
-    expect(decisionFor(result.decisions, 'Westbrook, Gil').category).toBeNull();
+    // Two people print as the same name, even with the same category: flagged as report_conflict (B-085).
+    const gil = decisionFor(result.decisions, 'Westbrook, Gil');
+    expect(gil.category).toBeNull();
+    expect(gil).toMatchObject({ kind: 'ambiguous', reason: 'report_conflict' });
     expect(decisionFor(result.decisions, 'Ashdown, Noor').category).toBe('youth');
-    // A Members without Callings age is kept when the Member List can't settle the name.
-    expect(decisionFor(result.decisions, 'Fennick, Rue').category).toBe('adult');
+    const rue = decisionFor(result.decisions, 'Fennick, Rue');
+    expect(rue.category).toBeNull();
+    expect(rue).toMatchObject({ kind: 'ambiguous', reason: 'report_conflict' });
   });
 
   it('a child in the member list gives no category', () => {
@@ -261,9 +264,18 @@ describe('member list in reconcile', () => {
       members: [],
     });
     expect(withoutList.decisions.filter((decision) => decision.category === null)).toHaveLength(146);
-    expect(withList.decisions.map((decision) => decision.kind)).toEqual(
-      withoutList.decisions.map((decision) => decision.kind),
-    );
+    // Member-list namesake Fairwell, Sage Casey Kendall Reagan is flagged as report_conflict when the Member List is present.
+    expect(decisionFor(withList.decisions, 'Fairwell, Sage Casey Kendall Reagan')).toMatchObject({
+      kind: 'ambiguous',
+      reason: 'report_conflict',
+      category: null,
+      gender: null,
+    });
+    const nonNamesakeKinds = (decisions: readonly PersonDecision[]) =>
+      decisions
+        .filter((d) => d.name !== 'Fairwell, Sage Casey Kendall Reagan')
+        .map((decision) => decision.kind);
+    expect(nonNamesakeKinds(withList.decisions)).toEqual(nonNamesakeKinds(withoutList.decisions));
   });
 });
 
