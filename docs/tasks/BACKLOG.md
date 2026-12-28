@@ -111,3 +111,29 @@ observation / review finding
 | B-079 | P1 | tools/collector | candidate | The live directory does not match the directory-v1 selectors |
 | B-080 | P2 | tools/collector | candidate | An unsupported directory layout is reported as one message |
 | B-081 | P3 | web phone shell | candidate | The account role label is clipped on the phone Settings screenshots |
+| B-082 | P0 | importer | candidate | PDF parser infinite loops, zip-bomb decompression, and cyclic object-tree DoS |
+| B-083 | P1 | importer / privacy | candidate | PDF parser error messages leak raw row text and document title |
+| B-084 | P1 | importer | candidate | PDF column/cell extraction bugs (`BT...ET` x-jumps, index-based org cells, midpoint cutoffs, wrap/CMap limits) |
+| B-085 | P1 | importer / server | candidate | In-import namesakes silently merged; ambiguous return clears `removedDate` without confirmation |
+| B-086 | P1 | server / backup | candidate | Backup/restore atomicity, stale-photo retention, post-commit WS race, ~3× RAM spike, and silent deploy integrity check |
+| B-087 | P1 | server / photos | candidate | JPEG sanitizer skips everything after first `SOS`; `updateMember` accepts nonexistent `photoRef` and rejects `null` |
+| B-088 | P1 | tools/collector / server | candidate | Photo collection has no runnable Settings entry point and needs a portable own-computer / hosted-provider path |
+| B-089 | P1 | tools/collector | candidate | `directory-v2` drops members without portraits; `collectHousehold` races SPA navigation and uses positional `--resume` |
+| B-090 | P1 | server / photo-collection | candidate | Async TOCTOU races, unhandled shutdown cleanup, and unbounded/symlink reads in `photo-collection/job.ts` |
+| B-091 | P1 | core rules | candidate | `needsApproval` falsely blocks acceptance when a flagged member returns to a different slot of the same list |
+| B-092 | P1 | web sync | candidate | `useCurrentBoard` serves a permanently stale Current board after an LCR import |
+| B-093 | P1 | web photos | candidate | `PhotoBundleSection` ignores `assignPhoto` failures and races server cleanup |
+| B-094 | P1 | web dnd | candidate | `DndSurface` throws uncaught error on remote edit during `DropDialog` and ignores `readOnly` mid-drag |
+| B-095 | P1 | web phone | candidate | No navigation to `/settings` anywhere in the Phone UI |
+| B-096 | P1 | docs / docker | candidate | `README.md` Docker quick-start crashes on unset admin login; `operator-prompt.md` and `SPEC.md` omit required `Member List` PDF |
+| B-097 | P2 | core / web perf | candidate | Quadratic/cubic search and dugout bottlenecks; per-frame `BoardShell` pan/zoom re-renders |
+| B-098 | P2 | core rules / derive | candidate | Core domain edge cases: cross-ID `wardOverview` counts, custom `presidency_aligned` cascade, `classifyCallingGender`, nested groups, EQ summary grouping |
+| B-099 | P2 | core validation | candidate | Core validation, prototype-key safety, determinism, and `readonly`/`deepFreeze` consistency |
+| B-100 | P2 | server / docker security | candidate | Missing HTTP defense-in-depth headers, Docker trust flag and `.dockerignore` leaks, container hardening, and CSV formula injection |
+| B-101 | P2 | server persistence / ws | candidate | `commitBoard` transaction boundary (`stale` vs `invalid`), HTTP upload `'close'` buffer leaks, and WS heartbeat/backpressure |
+| B-102 | P2 | importer | candidate | Report parser edge cases: multi-page `out-of-unit`, `"No Callings"`, `without-callings` Stake/Count page, name punctuation/suffixes, page-size/dedup |
+| B-103 | P2 | web a11y | candidate | Desktop canvas lacks keyboard navigation; phone nests `<main>` and duplicate `<h1>`; modal focus-trap/Escape gaps |
+| B-104 | P2 | web sync / shell | candidate | Web sync and view correctness follow-ups (disconnect hangs, Safari CSV revoke, `SummaryMode` date, `AaronicView` removed state, `AcceptedMode` retry, search) |
+| B-105 | P2 | web build / architecture | candidate | Production bundle ships `/__gallery` and `/__preview/*` with no route code-splitting; `useSync`/`useMe` over-subscription and shell duplication |
+| B-106 | P2 | web e2e / fixtures | candidate | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
+| B-107 | P2 | docker / ci / docs | candidate | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |
