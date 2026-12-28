@@ -21,9 +21,10 @@ else
 fi
 
 # --- extension point: later setup steps go below, in order ---------------
-# T-006: Docker is optional for development and the quality gate; hint only.
+# Docker is required for ./scripts/verify.sh (docker-smoke.sh, since T-067);
+# setup.sh stays non-fatal so dependency installation can still finish first.
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Docker not found — install OrbStack on macOS, or Docker Engine, to build and run the image."
+  echo "Docker not found — install OrbStack on macOS, or Docker Engine, to build the image and run ./scripts/verify.sh."
 fi
 # --- end extension point --------------------------------------------------
 

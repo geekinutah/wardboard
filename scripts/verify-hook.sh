@@ -32,11 +32,31 @@ fi
 
 verify_cmd="${WARDBOARD_VERIFY_CMD:-./scripts/verify.sh}"
 output="$(mktemp "${TMPDIR:-/tmp}/wardboard-verify-hook.XXXXXX")"
-trap 'rm -f "$output"' EXIT
+child_pid=""
+cleanup() {
+  rm -f "$output"
+}
+on_signal() {
+  local code=$1
+  trap '' INT TERM
+  if [ -n "$child_pid" ]; then
+    kill -TERM "$child_pid" 2>/dev/null || true
+    wait "$child_pid" 2>/dev/null || true
+  fi
+  cleanup
+  exit "$code"
+}
+trap cleanup EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
-if bash -c "$verify_cmd" </dev/null >"$output" 2>&1; then
+bash -c "$verify_cmd" </dev/null >"$output" 2>&1 &
+child_pid=$!
+if wait "$child_pid"; then
+  child_pid=""
   exit 0
 fi
+child_pid=""
 
 {
   echo "Quality gate failed ($verify_cmd). Last 60 lines of output:"

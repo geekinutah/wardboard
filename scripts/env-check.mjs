@@ -57,6 +57,18 @@ function parseRange(range) {
   return comparators;
 }
 
+function satisfiesRange(versionText, rangeText) {
+  const range = parseRange(rangeText);
+  const version = parseVersion(versionText);
+  if (!range || !version || version.prerelease !== null) return false;
+  return range.every(({ test, version: bound }) => test(compare(version, bound)));
+}
+
+const PIN_SOURCES = {
+  node: '.node-version',
+  pnpm: 'packageManager',
+};
+
 const INSTALL_HINTS = {
   node: (pinned) =>
     `Install Node ${pinned} (the version in .node-version), e.g. \`fnm install\`, \`mise install\`, or from https://nodejs.org/.`,
@@ -65,16 +77,26 @@ const INSTALL_HINTS = {
 };
 
 function checkTool(tool, requirement, found) {
+  const pinMatchesRange = satisfiesRange(requirement.pinned, requirement.range);
+  const hint = pinMatchesRange
+    ? INSTALL_HINTS[tool](requirement.pinned)
+    : `Update ${PIN_SOURCES[tool]} (${requirement.pinned}) and package.json engines.${tool} (${requirement.range}) so they agree, then install a ${tool} version satisfying ${requirement.range}.`;
+
   const problem = (reason) => ({
     tool,
     required: requirement.range,
     found,
     message: `${tool}: ${reason}; required ${requirement.range}`,
-    hint: INSTALL_HINTS[tool](requirement.pinned),
+    hint,
   });
 
   const range = parseRange(requirement.range);
   if (!range) return problem(`could not parse the required range "${String(requirement.range)}"`);
+  if (!pinMatchesRange) {
+    return problem(
+      `${PIN_SOURCES[tool]} (${requirement.pinned}) does not satisfy engines.${tool} (${requirement.range})`,
+    );
+  }
   if (found === null || found === undefined) return problem('not found on PATH');
 
   const version = parseVersion(found);
@@ -120,10 +142,19 @@ export function readRequirements(rootDir) {
     }
   }
 
-  return {
+  const requirements = {
     node: { range: engines.node, pinned: nodeVersion },
     pnpm: { range: engines.pnpm, pinned: packageManager[1] },
   };
+  for (const tool of ['node', 'pnpm']) {
+    const { range, pinned } = requirements[tool];
+    if (!satisfiesRange(pinned, range)) {
+      throw new Error(
+        `${PIN_SOURCES[tool]} (${pinned}) does not satisfy package.json engines.${tool} (${range}); update them so they agree`,
+      );
+    }
+  }
+  return requirements;
 }
 
 function installedPnpmVersion() {

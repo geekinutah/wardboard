@@ -109,6 +109,26 @@ describe('docker/Dockerfile', () => {
       'HEALTHCHECK must read process.env.WARDBOARD_PORT instead of hard-coding port 8080',
     );
   });
+
+  it('Dockerfile omits WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 and disables previews in build stage', () => {
+    const text = read('docker/Dockerfile');
+    const activeLines = text
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+
+    assert.doesNotMatch(
+      activeLines,
+      /WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK\s*=\s*1/,
+      'Dockerfile must not enable WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 by default',
+    );
+
+    const previewsIdx = activeLines.indexOf('VITE_DISABLE_PREVIEWS=1');
+    const buildIdx = activeLines.indexOf('RUN pnpm --filter web run build');
+    assert.notEqual(previewsIdx, -1, 'build stage must set VITE_DISABLE_PREVIEWS=1');
+    assert.notEqual(buildIdx, -1, 'build stage must run pnpm --filter web run build');
+    assert.ok(previewsIdx < buildIdx, 'VITE_DISABLE_PREVIEWS=1 must be set before web build');
+  });
 });
 
 describe('docker/compose.yaml', () => {
@@ -209,7 +229,7 @@ describe('scripts (docker edge cases)', () => {
   function dockerlessPath(extraScripts = {}) {
     const bin = mkdtempSync(join(tmpdir(), 'wardboard-no-docker-'));
     dirs.push(bin);
-    for (const tool of ['bash', 'sh', 'env', 'dirname']) {
+    for (const tool of ['bash', 'sh', 'env', 'dirname', 'date']) {
       symlinkSync(toolPath(tool), join(bin, tool));
     }
     for (const [name, body] of Object.entries(extraScripts)) {
@@ -257,6 +277,19 @@ describe('scripts (docker edge cases)', () => {
     const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
     assert.ok(calls.some((c) => c.startsWith('info')), `docker info was never called: ${calls.join('|')}`);
     assert.ok(!calls.some((c) => c.startsWith('build')), `a build was attempted: ${calls.join('|')}`);
+
+    // Also run with slot held and `date` present on PATH so a missing `docker info`
+    // guard would actually reach `docker build` rather than aborting earlier.
+    writeFileSync(log, '');
+    const withSlot = spawnSync(join(bin, 'bash'), [smoke], {
+      encoding: 'utf8',
+      env: { PATH: bin, WARDBOARD_DOCKER_SLOT_HELD: '1' },
+    });
+    assert.notEqual(withSlot.status, 0);
+    assert.ok(withSlot.stderr.startsWith('docker smoke: Docker daemon is not reachable'));
+    const withSlotCalls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.ok(withSlotCalls.some((c) => c.startsWith('info')), 'docker info was never called');
+    assert.ok(!withSlotCalls.some((c) => c.startsWith('build')), `a build was attempted: ${withSlotCalls.join('|')}`);
   });
 
   it('setup.sh prints a Docker hint but stays non-fatal when docker is missing', () => {
@@ -360,6 +393,15 @@ describe('scripts (docker edge cases)', () => {
     assert.ok(imageStamp && volumeStamp && nameStamp, 'missing stamps in docker calls');
     assert.equal(imageStamp, volumeStamp, 'IMAGE and VOLUME must share the same STAMP');
     assert.equal(imageStamp, nameStamp, 'IMAGE and NAME must share the same STAMP');
+    assert.match(
+      runLine,
+      /-e WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1\b/,
+      'docker-smoke.sh must pass -e WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 on docker run',
+    );
+    assert.ok(
+      calls.some((c) => c === `rm -f -v wardboard-smoke-${imageStamp}-image`),
+      `probe container cleanup must use docker rm -f -v to drop anonymous volumes: ${calls.join(' | ')}`,
+    );
 
     const withTools = smokeSandbox({ exportLines: ['app/tools/collector/package.json'] });
     const badRun = spawnSync(join(withTools.bin, 'bash'), [smoke], {
@@ -368,6 +410,32 @@ describe('scripts (docker edge cases)', () => {
     });
     assert.notEqual(badRun.status, 0, 'smoke must fail when tools/ exists in the image');
     assert.match(badRun.stderr, /tools/i);
+
+    for (const [label, leaked] of [
+      ['.env', 'app/.env'],
+      ['.env.local', 'app/docker/.env.local'],
+      ['.DS_Store', 'app/.DS_Store'],
+    ]) {
+      const sb = smokeSandbox({ exportLines: ['app/apps/server/src/main.ts', leaked] });
+      const res = spawnSync(join(sb.bin, 'bash'), [smoke], {
+        encoding: 'utf8',
+        env: { PATH: sb.bin, WARDBOARD_DOCKER_SLOT_HELD: '1' },
+      });
+      assert.notEqual(res.status, 0, `smoke must fail when ${label} exists in the image`);
+      assert.match(res.stderr, new RegExp(label.replace('.', '\\.'), 'i'));
+    }
+  });
+
+  it('docker-smoke.sh keeps set -euo pipefail, never sets +e, and removes probe with rm -f -v', () => {
+    const active = read('scripts/docker-smoke.sh')
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+
+    assert.match(active, /^\s*set -euo pipefail\s*$/m, 'docker-smoke.sh must enable set -euo pipefail');
+    assert.doesNotMatch(active, /\bset\s+\+[A-Za-z]*e\b/, 'docker-smoke.sh must not disable errexit with set +e');
+    assert.doesNotMatch(active, /\bset\s+\+o\s+errexit\b/, 'docker-smoke.sh must not disable errexit');
+    assert.match(active, /docker rm -f -v "\$PROBE_NAME"/, 'probe cleanup must pass -f -v to docker rm');
   });
 
   it('docker-smoke.sh runs cleanup once and preserves exit code on INT and TERM', () => {
@@ -413,6 +481,30 @@ describe('verify.sh docker smoke step', () => {
 
     const text = lines.filter((l) => !l.trim().startsWith('#')).join('\n');
     assert.doesNotMatch(text, /SKIP|NO_DOCKER/i, 'verify.sh must not reference a skip variable');
+  });
+
+  it('verify.sh contains no exit or return outside on_exit', () => {
+    const lines = read('scripts/verify.sh').split('\n');
+    const outsideOnExit = [];
+    let inOnExit = false;
+    for (const raw of lines) {
+      const line = raw.replace(/#.*$/, '');
+      if (!inOnExit && /^\s*on_exit\s*\(\)\s*\{/.test(line)) {
+        inOnExit = true;
+        continue;
+      }
+      if (inOnExit) {
+        if (/^\s*\}\s*$/.test(line)) inOnExit = false;
+        continue;
+      }
+      outsideOnExit.push(line);
+    }
+    assert.equal(inOnExit, false, 'on_exit() block was not closed');
+    assert.doesNotMatch(
+      outsideOnExit.join('\n'),
+      /\b(?:exit|return)\b/,
+      'verify.sh must not call exit or return outside on_exit',
+    );
   });
 });
 

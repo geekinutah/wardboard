@@ -4,7 +4,7 @@ Install, upgrade, back up, restore, and tear down WardBoard on the Mac Studio. T
 
 ## What this is
 
-WardBoard runs as a container on OrbStack. The app port is published on the host loopback interface only. `tailscale serve` is the single entry point and injects the identity headers (for example `Tailscale-User-Login`). The server refuses direct or unauthenticated traffic (401) and traffic without a role (403, once access lands). Never use `tailscale funnel`, and never publish the port to the LAN.
+WardBoard runs as a container on OrbStack. The app port is published on the host loopback interface only. `tailscale serve` is the single entry point and injects the identity headers (for example `Tailscale-User-Login`). The server refuses direct or unauthenticated traffic (401) and traffic without a role (403). Never use `tailscale funnel`, and never publish the port to the LAN.
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ Note: until the app ships people & access (T-022), every signed-in tailnet user 
 
 ## Counselor access
 
-Each counselor needs a signed-in Tailscale device on the tailnet (human setup: tailnet membership or machine sharing) and, once access is live, an invitation in the app as admin. Do not tag their devices: tagged-device traffic carries no identity headers and 401s forever.
+Each counselor needs a signed-in Tailscale device on the tailnet (human setup: tailnet membership or machine sharing) and an invitation in the app as admin. Do not tag their devices: tagged-device traffic carries no identity headers and 401s forever.
 
 ## Upgrade
 
@@ -55,7 +55,7 @@ Migrations run automatically at startup. Re-verify: `docker compose ps` shows he
 
 ## Backup
 
-This is the volume-level disaster-recovery path. It still applies after in-app backup and restore ships, for when the app itself cannot start.
+This is the volume-level disaster-recovery path. It still applies alongside in-app backup and restore, for when the app itself cannot start.
 
 ```sh
 cd docker && docker compose stop       # quiesce first — never tar a live WAL database
@@ -70,7 +70,7 @@ The archive is the whole `/data` tree (SQLite database `wardboard.sqlite` plus W
 
 Keep 7 daily archives, plus one taken right before every upgrade and before the first real-data import. Backups contain real member data: keep them in `~/wardboard-backups` on the host — never inside the repo checkout, never in a shared or public location.
 
-If the app's Settings offer in-app backup/restore, prefer it for routine backups; keep this procedure for recovery.
+Prefer the app's Settings → Backup & restore for routine backups; keep this procedure for disaster recovery.
 
 ## Restore
 
@@ -82,7 +82,7 @@ cd docker && docker compose stop
 ARCHIVE=~/wardboard-backups/wardboard-<stamp>.tar.gz
 TMP=$(mktemp -d)
 tar -xzf "$ARCHIVE" -C "$TMP"                    # 1. unpack outside the live volume
-docker run --rm -v "$TMP:/data" node:26-slim node -e \
+docker run --rm -v "$TMP:/data" node:26.12-slim node -e \
   'const { DatabaseSync } = require("node:sqlite");
    const db = new DatabaseSync("/data/wardboard.sqlite");
    const row = db.prepare("PRAGMA integrity_check").get();
@@ -116,7 +116,7 @@ cd docker && docker compose down
 | Symptom | What to do |
 |---|---|
 | Everything returns 401 (`{"error":"unauthenticated"}`) | The request is not from a signed-in tailnet user via the serve URL. Check `tailscale status`. A tagged device has no identity headers. Hitting the host or LAN port directly also returns 401. |
-| Everything returns 403 while signed in | The login is not in the user list (invite in the app as admin), or this is a pre-access image without `WARDBOARD_INITIAL_ADMIN_LOGIN` set. |
+| Everything returns 403 while signed in | The login is not in the user list (invite in the app as admin), or the first start did not have `WARDBOARD_INITIAL_ADMIN_LOGIN` set. |
 | The page loads but boards do not sync | `WARDBOARD_BASE_URL` is wrong. The client derives the WebSocket endpoint from it, so the value must match the browser's address bar exactly. |
 | The container is unhealthy or refuses to start | Run `docker compose logs --tail 100 wardboard`. A bad `WARDBOARD_BASE_URL` or port refuses startup by design. |
 | `tailscale serve` shows a consent page | HTTPS is not yet enabled in the tailnet. Open the consent URL once from a signed-in device. |

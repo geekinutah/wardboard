@@ -69,6 +69,7 @@ docker run -d \
   -p 127.0.0.1::8080 \
   -e WARDBOARD_BASE_URL=http://localhost \
   -e WARDBOARD_INITIAL_ADMIN_LOGIN=smoke@example.test \
+  -e WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 \
   "$IMAGE" >/dev/null
 
 # Wait for the container's own health check; a broken image must time out here.
@@ -129,7 +130,7 @@ docker exec "$NAME" sh -c 'grep -q wardboard-smoke-probe /data/smoke-probe.txt' 
   || fail "probe file in /data did not survive the container restart"
 echo "    /data survived the restart"
 
-echo "==> [docker-smoke] checking the image contains no fixtures/ or tools/"
+echo "==> [docker-smoke] checking the image contains no fixtures/, tools/, .env, or .DS_Store"
 PROBE_NAME="${NAME}-image"
 docker create --name "$PROBE_NAME" "$IMAGE" >/dev/null
 if ! IMAGE_FILES="$(docker export "$PROBE_NAME" | tar -tf -)"; then
@@ -141,5 +142,11 @@ echo "    no fixtures/ in the image"
 TOOLS_HITS="$(grep -E '(^|/)tools(/|$)' <<<"$IMAGE_FILES" || true)"
 [ -z "$TOOLS_HITS" ] || fail "image contains tools: ${TOOLS_HITS}"
 echo "    no tools/ in the image"
+ENV_HITS="$(grep -E '(^|/)\.env(\.[^/]+)?$' <<<"$IMAGE_FILES" || true)"
+[ -z "$ENV_HITS" ] || fail "image contains .env file(s): ${ENV_HITS}"
+echo "    no .env in the image"
+DS_STORE_HITS="$(grep -E '(^|/)\.DS_Store$' <<<"$IMAGE_FILES" || true)"
+[ -z "$DS_STORE_HITS" ] || fail "image contains .DS_Store: ${DS_STORE_HITS}"
+echo "    no .DS_Store in the image"
 
 echo "docker smoke: OK"

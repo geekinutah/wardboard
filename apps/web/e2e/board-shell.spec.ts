@@ -15,10 +15,36 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 }
 
+/** Wait for canvas CSS transform transitions and layout to settle before zooming. */
+async function waitForCanvasSettled(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const layers = Array.from(document.querySelectorAll('.wb-canvas-layer'));
+    await Promise.all(
+      layers.flatMap((el) => el.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
+    );
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+  });
+}
+
 async function openTeachers(page: Page): Promise<void> {
-  await page.getByRole('article', { name: 'Relief Society' }).dblclick();
+  const reliefSociety = page.getByRole('article', { name: 'Relief Society' });
+  await expect(reliefSociety).toBeVisible();
+  await reliefSociety.scrollIntoViewIfNeeded();
+  await waitForCanvasSettled(page);
+  await reliefSociety.dblclick();
   await expect(page.locator('.wb-canvas-level')).toHaveText('Organization');
-  await page.locator('[data-zoom-target^="group:"][aria-label="Relief Society Teachers"]').dblclick();
+
+  const teachers = page.locator('[data-zoom-target^="group:"][aria-label="Relief Society Teachers"]');
+  await expect(teachers).toBeVisible();
+  await teachers.scrollIntoViewIfNeeded();
+  await waitForCanvasSettled(page);
+  await teachers.dblclick();
   await expect(page.locator('.wb-canvas-level')).toHaveText('Group');
 }
 

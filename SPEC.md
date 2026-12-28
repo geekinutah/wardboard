@@ -371,13 +371,13 @@ These describe intended outcomes, not claims that software exists or has been ve
 
 ## 13. Questions still requiring decisions
 
-1. Confirm “Ward-wide Callings” as the overview umbrella for mission, temple/family history, music, activities, and other supporting callings.
+1. Resolved (Milestones 1–8): “Ward-wide Callings” is shipped as the overview umbrella for mission, temple/family history, music, activities, and other supporting callings.
 2. Resolved (v0.19): adding beyond a list's configured size automatically creates an extra position, reported as a position change (section 5).
-3. How should proposal archive/delete work?
+3. Resolved (Milestones 1–8): Draft/Accepted status and the read-only Accepted list are shipped (section 3); destructive proposal archive/delete remains deferred so hiding a view cannot destroy proposal data.
 4. Resolved (v0.17, corrected v0.21): releasing a president releases that presidency's counselors and secretary in the same atomic change, without a confirmation (section 5). Clerks and the executive secretary are not included.
 5. Resolved (v0.19): setting the flag requires approval for existing proposed placements in Draft proposals; clearing it removes the requirement; duplicates never copy approvals (section 6).
-6. Is a CSV proposal summary useful, or is visual brainstorming sufficient? (Printing is out of scope.)
-7. Which privacy, retention, account, and backup defaults should be adopted before real data is used?
+6. Resolved (Milestones 1–8): the plain-text per-overseer Accepted summary (section 3) is shipped and sufficient; CSV export and printing remain out of scope.
+7. Resolved (Milestones 1–8): Tailscale-only access behind `tailscale serve`, individual Editor/Admin invitations with last-admin protection, allow-listed import fields without retained source uploads, and full backup/restore (volume-level and in-app Settings) are shipped; Church guidance review cleared (see `HUMAN_BACKLOG.md`).
 8. Resolved (v0.17): Draft/Accepted status, read-only when accepted, reversible by changing status (section 3).
 9. Resolved (v0.19): a returning member clears `removed_date` only after explicit confirmation in the import preview; removed members never appear in search (section 8).
 

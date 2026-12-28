@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from './support/e2e-test.ts';
+import { createProposal, uniqueProposalName } from './support/proposals.ts';
 
 /*
  * Start proposal on the real checkout server (fictional fixture ward).
@@ -22,11 +23,19 @@ async function expectAtLeast44(locator: Locator): Promise<void> {
 }
 
 test('start a proposal from Current and land on its tab', async ({ page }, testInfo: TestInfo) => {
-  const proposalName = `New plan ${testInfo.project.name}`;
+  const proposalName = uniqueProposalName('New plan', testInfo);
+  const currentNamedProposal = uniqueProposalName('Current draft', testInfo);
   await page.goto('/?layout=desktop');
   await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: /Current/ })).toHaveAttribute('aria-selected', 'true');
+  const currentTab = page.getByRole('tab', { name: /^Current imported [A-Z][a-z]{2}\s+\d{1,2}/ });
+  await expect(currentTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.wb-canvas-level')).toHaveText('Ward');
+
+  // Edge case (B-074): a proposal whose name contains "current" adds a
+  // `Duplicate "Current draft ..."` radio to the dialog; the Current radio must
+  // still match uniquely with `exact: true`.
+  await createProposal(page, currentNamedProposal);
+  await expect(page.getByRole('tab', { name: currentNamedProposal, exact: true })).toBeVisible();
 
   const bar = page.getByRole('region', { name: 'Current is read-only' });
   await expect(bar).toBeVisible();
@@ -43,8 +52,8 @@ test('start a proposal from Current and land on its tab', async ({ page }, testI
   await barButton.click();
   const dialog = page.getByRole('dialog', { name: 'Start a proposal' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('radio', { name: 'Current' })).toBeChecked();
-  await expect(page.getByRole('tab', { name: /Current/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByRole('radio', { name: 'Current', exact: true })).toBeChecked();
+  await expect(currentTab).toHaveAttribute('aria-selected', 'true');
 
   await dialog.getByRole('textbox', { name: 'Name' }).click();
   await page.keyboard.type(proposalName);
@@ -53,7 +62,7 @@ test('start a proposal from Current and land on its tab', async ({ page }, testI
   await expect(dialog).toHaveCount(0);
   const created = page.getByRole('tab', { name: proposalName, exact: true });
   await expect(created).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: /Current/ })).toHaveAttribute('aria-selected', 'false');
+  await expect(currentTab).toHaveAttribute('aria-selected', 'false');
   await expect(page.getByText('PROPOSED', { exact: true })).toBeVisible();
   await expect(bar).toHaveCount(0);
   await expect(page.getByRole('button', { name: '+ Start proposal', exact: true })).toBeVisible();

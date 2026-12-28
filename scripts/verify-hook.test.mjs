@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -91,6 +91,64 @@ describe('verify-hook', () => {
 
       assert.equal(result.status, 0, `input ${JSON.stringify(input)}: ${result.stderr}`);
       assert.equal(existsSync(marker), true, `gate should run for input ${JSON.stringify(input)}`);
+    }
+  });
+
+  it('verify-hook traps INT and TERM, cleans up its temp file, and stops the gate', async () => {
+    for (const [sig, expectedCode] of [
+      ['SIGTERM', 143],
+      ['SIGINT', 130],
+    ]) {
+      const hookTmp = join(dir, `hook-tmp-${sig}`);
+      mkdirSync(hookTmp, { recursive: true });
+      const sigMarker = join(dir, `started-${sig}`);
+      const slowGate = join(dir, `slow-gate-${sig}.sh`);
+      writeFileSync(
+        slowGate,
+        [
+          '#!/usr/bin/env bash',
+          `touch '${sigMarker}'`,
+          'echo "running..."',
+          'sleep 30',
+          '',
+        ].join('\n'),
+      );
+
+      const child = spawn('bash', [hook], {
+        env: { ...process.env, TMPDIR: hookTmp, WARDBOARD_VERIFY_CMD: `bash '${slowGate}'` },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      child.stdin.end('{}');
+
+      try {
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(sigMarker) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.equal(existsSync(sigMarker), true, `${sig}: slow gate never started`);
+        assert.ok(
+          readdirSync(hookTmp).some((name) => name.startsWith('wardboard-verify-hook.')),
+          `${sig}: expected verify-hook temp file to exist while gate runs`,
+        );
+
+        const exited = new Promise((resolve) => {
+          child.on('close', (code, signal) => resolve({ code, signal }));
+        });
+        child.kill(sig);
+        const status = await exited;
+        assert.equal(
+          status.code,
+          expectedCode,
+          `${sig}: expected trap exit ${expectedCode}, got ${JSON.stringify(status)}`,
+        );
+        assert.deepEqual(
+          readdirSync(hookTmp),
+          [],
+          `${sig}: verify-hook leaked temp output file`,
+        );
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
     }
   });
 });

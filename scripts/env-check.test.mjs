@@ -120,6 +120,27 @@ describe('checkToolchain', () => {
     );
     assert.match(problems[0].message, /could not parse/);
   });
+
+  it('checkToolchain fails with a non-contradictory message when .node-version is outside engines.node', () => {
+    const contradictory = {
+      node: { range: '>=99 <100', pinned: '26.12.0' },
+      pnpm: required.pnpm,
+    };
+
+    for (const actualNode of ['26.12.0', '99.0.0']) {
+      const problems = checkToolchain({
+        required: contradictory,
+        actual: { node: actualNode, pnpm: '12.4.2' },
+      });
+
+      assert.equal(problems.length, 1, `actual node ${actualNode}`);
+      const [problem] = problems;
+      assert.equal(problem.tool, 'node');
+      assert.match(problem.message, /26\.12\.0/);
+      assert.match(problem.message, />=99 <100/);
+      assert.doesNotMatch(problem.hint, /Install Node 26\.12\.0/i);
+    }
+  });
 });
 
 describe('readRequirements', () => {
@@ -171,6 +192,42 @@ describe('readRequirements', () => {
     const dir = repoWith({ nodeVersion: '26.12.0\n', packageJson: { engines: { node: '>=26.12.0 <27' } } });
 
     assert.throws(() => readRequirements(dir), /packageManager/);
+  });
+
+  it('readRequirements rejects .node-version outside engines.node without a contradictory install hint', () => {
+    const dir = repoWith({
+      nodeVersion: '26.12.0\n',
+      packageJson: {
+        packageManager: 'pnpm@12.4.2',
+        engines: { node: '>=99 <100', pnpm: '>=12.4.2 <13' },
+      },
+    });
+
+    assert.throws(
+      () => readRequirements(dir),
+      (error) => {
+        assert.match(error.message, /\.node-version/);
+        assert.match(error.message, /26\.12\.0/);
+        assert.match(error.message, />=99 <100/);
+        assert.doesNotMatch(error.message, /Install Node 26\.12\.0/i);
+        return true;
+      },
+    );
+  });
+
+  it('readRequirements rejects packageManager outside engines.pnpm', () => {
+    const dir = repoWith({
+      nodeVersion: '26.12.0\n',
+      packageJson: {
+        packageManager: 'pnpm@12.4.2',
+        engines: { node: '>=26.12.0 <27', pnpm: '>=99 <100' },
+      },
+    });
+
+    assert.throws(
+      () => readRequirements(dir),
+      /packageManager.*12\.4\.2.*engines\.pnpm.*>=99 <100/,
+    );
   });
 
   it('the repository declarations agree with the design requirements', () => {

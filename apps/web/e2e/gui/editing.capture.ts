@@ -21,6 +21,23 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 }
 
+/** Wait for canvas CSS transform transitions and layout to settle before dragging or zooming. */
+async function waitForCanvasSettled(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const layers = Array.from(document.querySelectorAll('.wb-canvas-layer'));
+    await Promise.all(
+      layers.flatMap((el) => el.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
+    );
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+  });
+}
+
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {
   await locator.scrollIntoViewIfNeeded();
   const box = await locator.boundingBox();
@@ -35,6 +52,7 @@ async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {
  */
 async function followTarget(page: Page, target: Locator): Promise<void> {
   await expect(async () => {
+    await target.scrollIntoViewIfNeeded();
     const box = await target.boundingBox();
     if (box === null) throw new Error('target has no box');
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 2 });
@@ -42,15 +60,21 @@ async function followTarget(page: Page, target: Locator): Promise<void> {
   }).toPass();
 }
 
-/** Presses on `source` and moves over `target`, leaving the mouse down. */
+/**
+ * Presses on `source`, waits for the observable drag-started state
+ * (`[data-dnd-ghost]` and `data-dragging="true"`), and then moves over
+ * `target` until it becomes the active drop target, leaving the mouse down.
+ */
 async function dragOver(page: Page, source: Locator, target: Locator): Promise<void> {
-  const to = await centerOf(target);
+  await expect(source).toBeVisible();
+  await expect(target).toBeVisible();
+  await waitForCanvasSettled(page);
   const from = await centerOf(source);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x + 12, from.y + 12, { steps: 4 });
-  await page.mouse.move(to.x, to.y, { steps: 12 });
   await expect(page.locator('[data-dnd-ghost]')).toBeVisible();
+  await expect(source).toHaveAttribute('data-dragging', 'true');
   await followTarget(page, target);
 }
 
@@ -80,8 +104,10 @@ test('editing', async ({ page }, testInfo) => {
     // Mid-drag: Ivy Notreal from the dugout over the Sunday School Secretary vacancy.
     await page.getByRole('article', { name: 'Sunday School' }).dblclick();
     await expect(page.locator('.wb-canvas-level')).toHaveText('Organization');
+    await waitForCanvasSettled(page);
     const ivy = dugout.locator('article[data-member-id]').filter({ hasText: 'Ivy Notreal' });
     if ((await ivy.count()) === 0) await dugout.getByRole('button', { name: /^Show \d+ more$/ }).click();
+    await expect(ivy).toBeVisible();
     const secretary = page.locator('.wb-org-view [data-position-id]').filter({ hasText: 'Secretary' });
     await dragOver(page, ivy, secretary);
     await expect(page.getByText('Drop here')).toBeVisible();
@@ -93,8 +119,11 @@ test('editing', async ({ page }, testInfo) => {
 
     // Drop dialog: Gwen Imaginary onto Hana Madeup's calling.
     await page.getByRole('button', { name: 'Fit ward' }).click();
+    await expect(page.locator('.wb-canvas-level')).toHaveText('Ward');
+    await waitForCanvasSettled(page);
     await page.getByRole('article', { name: 'Relief Society' }).dblclick();
     await expect(page.locator('.wb-canvas-level')).toHaveText('Organization');
+    await waitForCanvasSettled(page);
     const first = page.locator('.wb-org-view [data-position-id]').filter({ hasText: 'First Counselor' });
     const second = page.locator('.wb-org-view [data-position-id]').filter({ hasText: 'Second Counselor' });
     await dragOver(page, first, second);

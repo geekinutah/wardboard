@@ -11,7 +11,8 @@ ARG PNPM_VERSION=12.4.2
 FROM node:26.12-slim AS build
 ARG PNPM_VERSION
 # Playwright browsers are installed on the host (see scripts/setup.sh), never in the image.
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    VITE_DISABLE_PREVIEWS=1
 RUN npm install -g pnpm@${PNPM_VERSION}
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
@@ -60,7 +61,6 @@ USER wardboard
 
 # WARDBOARD_BASE_URL deliberately has no default: it is required at run time.
 ENV WARDBOARD_HOST=0.0.0.0 \
-    WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 \
     WARDBOARD_PORT=8080 \
     WARDBOARD_DATA_DIR=/data \
     WARDBOARD_WEB_DIR=/app/apps/web/dist

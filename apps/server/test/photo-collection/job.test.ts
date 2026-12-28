@@ -223,12 +223,12 @@ function expectJson(result: HttpResult, status: number, body: unknown): void {
   expect(JSON.parse(result.body.toString('utf8'))).toEqual(body);
 }
 
-/** Polls GET. Each request yields; there is no timer. */
-async function until(port: number, ready: (body: unknown) => boolean): Promise<unknown> {
-  let last = '';
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+/** Polls GET with short async yields up to a bounded wall-clock deadline (B-114). */
+async function until(port: number, ready: (body: unknown) => boolean, timeoutMs = 3_000): Promise<unknown> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
     const result = await call(port, 'GET', COLLECTION);
-    last = result.body.toString('utf8');
+    const last = result.body.toString('utf8');
     let body: unknown;
     try {
       body = JSON.parse(last) as unknown;
@@ -241,8 +241,31 @@ async function until(port: number, ready: (body: unknown) => boolean): Promise<u
       expect(result.headers['x-content-type-options']).toBe('nosniff');
       return body;
     }
+    if (Date.now() >= deadline) {
+      throw new Error(`photo collection did not become ready within ${String(timeoutMs)}ms: ${last}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error(`photo collection did not become ready: ${last}`);
+}
+
+/** Polls a direct job's view() with short async yields up to a bounded wall-clock deadline (B-114). */
+async function waitForJobStatus(
+  job: { view(): string },
+  expected: string,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const last = job.view();
+    const parsed = JSON.parse(last) as { status: string };
+    if (parsed.status === expected) return;
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `photo collection job did not reach status "${expected}" within ${String(timeoutMs)}ms: ${last}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 function post(started: Started, requestPath: string, origin: string | null = BASE_ORIGIN): Promise<HttpResult> {
@@ -829,11 +852,7 @@ describe('admin photo collection', () => {
     try {
       expect(await reviewJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
       // Wait for review phase.
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const parsed = JSON.parse(reviewJob.view()) as { status: string };
-        if (parsed.status === 'review') break;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await waitForJobStatus(reviewJob, 'review');
       expect((JSON.parse(reviewJob.view()) as { status: string }).status).toBe('review');
 
       // Put files in staging so cancel()'s removeStaging() performs real async rm work.
@@ -882,11 +901,7 @@ describe('admin photo collection', () => {
 
     try {
       expect(await failedJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const parsed = JSON.parse(failedJob.view()) as { status: string };
-        if (parsed.status === 'failed') break;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await waitForJobStatus(failedJob, 'failed');
       expect((JSON.parse(failedJob.view()) as { status: string }).status).toBe('failed');
 
       const [startRes, cancelRes] = await Promise.all([failedJob.start(), failedJob.cancel()]);
@@ -924,11 +939,7 @@ describe('admin photo collection', () => {
 
     try {
       expect(await failedCancelJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const parsed = JSON.parse(failedCancelJob.view()) as { status: string };
-        if (parsed.status === 'failed') break;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await waitForJobStatus(failedCancelJob, 'failed');
       expect((JSON.parse(failedCancelJob.view()) as { status: string }).status).toBe('failed');
 
       const failedCancelStaging = stagingPath(failedCancelDir);

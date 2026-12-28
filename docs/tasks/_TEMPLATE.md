@@ -21,8 +21,10 @@ Each must be a command or test with an exact expected result.
 
 | # | Check | Command | Expected result |
 |---|---|---|---|
-| 1 | <what it proves> | `pnpm --filter core test -- deck` | all tests in `deck.test.ts` pass |
+| 1 | <what it proves> | `pnpm --filter <pkg> exec vitest run <path>` | all tests in `<path>` pass |
 | 2 | Quality gate | `./scripts/verify.sh` | exits 0 |
+
+Note: Use `pnpm --filter <pkg> exec vitest run <path>` rather than `pnpm --filter <pkg> test -- <name>` — Vitest ignores filter arguments passed after `--` and silently runs the whole package suite.
 
 ## Unit tests to write
 | Test name | Behavior it proves | A bug that would make it fail |

@@ -75,6 +75,23 @@ function populateSpec(spec) {
   }
 }
 
+/**
+ * Wait for `installStarted` while racing against `caller`. If `caller` settles
+ * without invoking `install()`, fail immediately rather than hanging until a
+ * test runner timeout fires (B-109).
+ */
+async function waitForInstallStart(installStarted, caller) {
+  const outcome = await Promise.race([
+    installStarted.then(() => ({ kind: 'started' })),
+    caller.then((result) => ({ kind: 'resolved-early', result })),
+  ]);
+  if (outcome.kind !== 'started') {
+    assert.fail(
+      `first caller resolved before invoking install(): ${JSON.stringify(outcome.result)}`,
+    );
+  }
+}
+
 describe('ensure-playwright', () => {
   let tmp;
   let cacheRoot;
@@ -207,7 +224,7 @@ describe('ensure-playwright', () => {
       log: () => {},
     });
 
-    await firstInstallStarted;
+    await waitForInstallStart(firstInstallStarted, first);
     // Second caller sees missing browser, blocks on the held lock, then re-checks after first finishes.
     const second = ensurePlaywrightBrowsers({
       spec,
@@ -225,6 +242,26 @@ describe('ensure-playwright', () => {
     assert.equal(res2.installed, false);
     assert.equal(res2.status, 'cached-after-lock');
     assert.equal(existsSync(lockFile), false);
+  });
+
+  it('waitForInstallStart fails fast if first caller resolves without invoking install()', async () => {
+    const neverStarted = new Promise(() => {});
+    const spec = buildFakeSpec(cacheRoot);
+    populateSpec(spec);
+
+    const first = ensurePlaywrightBrowsers({
+      spec,
+      lockFile,
+      install: async () => {
+        assert.fail('install should not run when browsers are cached');
+      },
+      log: () => {},
+    });
+
+    await assert.rejects(
+      () => waitForInstallStart(neverStarted, first),
+      /first caller resolved before invoking install\(\)/,
+    );
   });
 
   it('fails non-zero when installer fails or browsers remain missing', async () => {

@@ -54,6 +54,7 @@ const NO_SWITCH = /do not switch model or provider/i;
 const NO_BORROWED = /do not apply (another|other) harness's model guidance/i;
 const NO_METADATA = /do not infer a model's capability from its name, release date/i;
 const BLOCKED = /report BLOCKED to Mike rather than switching models/i;
+const NOT_DIFFERENT_MODEL = /fresh verifier session,\s*not a different model/i;
 
 describe('opencode model choice', () => {
   it('extractors are bounded', () => {
@@ -107,7 +108,12 @@ describe('opencode model choice', () => {
     assert.match(s, NO_BORROWED);
     assert.match(s, NO_METADATA);
     assert.match(s, BLOCKED);
-    assert.match(s, /fresh verifier/i, 'independence comes from a fresh verifier');
+    assert.match(s, NOT_DIFFERENT_MODEL, 'independence must come from a fresh verifier session, not a different model');
+    assert.doesNotMatch(
+      s.replace(/not a different model/gi, ''),
+      /different model/i,
+      'must not require or mention a different model outside the "not a different model" negation',
+    );
     assert.match(s, /handoff packet/i, 'must name the model in the handoff packet');
   });
 
@@ -119,6 +125,12 @@ describe('opencode model choice', () => {
     assert.match(s, NO_BORROWED);
     assert.match(s, NO_METADATA);
     assert.match(s, BLOCKED);
+    assert.match(s, NOT_DIFFERENT_MODEL, 'README OpenCode section must negate requiring a different model');
+    assert.doesNotMatch(
+      s.replace(/not a different model/gi, ''),
+      /different model/i,
+      'README OpenCode section must not require a different model outside the negation',
+    );
     assert.doesNotMatch(s, /rather than silently inheriting/);
     assert.doesNotMatch(s, /explicit per-invocation override/);
     assert.doesNotMatch(s, /No model is pinned/i);

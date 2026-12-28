@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -344,5 +344,60 @@ describe('e2e-slot', () => {
       scripts['gui:capture'],
       'pnpm run build && WARDBOARD_GUI_CAPTURE=1 ../../scripts/e2e-slot.pl playwright test -c e2e/playwright.config.ts',
     );
+  });
+
+  it('defaults to literal /tmp/wardboard-e2e-slots even when TMPDIR is overridden', async () => {
+    const code = readFileSync(wrapper, 'utf8')
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+    assert.match(code, /\$ENV\{WARDBOARD_E2E_SLOT_DIR\}\s*\/\/\s*'\/tmp\/wardboard-e2e-slots'/);
+    assert.doesNotMatch(code, /\bTMPDIR\b/, 'default slot directory must not read TMPDIR');
+
+    const customTmp = join(dir, 'custom-tmp');
+    mkdirSync(customTmp, { recursive: true });
+    const env = baseEnv({ TMPDIR: customTmp });
+    delete env.WARDBOARD_E2E_SLOT_DIR;
+
+    const child = spawn(wrapper, [process.execPath, fake], {
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const run = track(child);
+    await ready(run);
+    const slot = await slotOf(run);
+    assert.deepEqual(readdirSync(customTmp), [], 'TMPDIR must not be used for slot locks');
+    assert.equal(existsSync('/tmp/wardboard-e2e-slots'), true);
+    assert.equal(canLock(join('/tmp/wardboard-e2e-slots', `slot-${slot}`)), false);
+    assert.deepEqual(await finish(run), { code: 0, signal: null });
+  });
+
+  it('creates nested slot directories recursively', async () => {
+    const nestedDir = join(dir, 'nested', 'deep', 'slots');
+    assert.equal(existsSync(join(dir, 'nested')), false);
+    const run = startWrapper([], { WARDBOARD_E2E_SLOT_DIR: nestedDir, WARDBOARD_E2E_SLOTS: '1' });
+    await ready(run);
+    assert.equal(existsSync(join(nestedDir, 'slot-0')), true);
+    assert.deepEqual(await finish(run), { code: 0, signal: null });
+  });
+
+  it('refuses a symlinked slot directory (existing target, trailing slash, or dangling)', () => {
+    const realTarget = join(dir, 'real-target');
+    mkdirSync(realTarget, { recursive: true });
+    const linkToDir = join(dir, 'link-dir');
+    symlinkSync(realTarget, linkToDir);
+
+    const danglingLink = join(dir, 'dangling-link');
+    symlinkSync(join(dir, 'does-not-exist'), danglingLink);
+
+    for (const candidate of [linkToDir, `${linkToDir}/`, danglingLink]) {
+      const result = runWrapperSync([process.execPath, fake, 'test'], {
+        WARDBOARD_E2E_SLOT_DIR: candidate,
+      });
+      assert.equal(result.status, 1, `expected refusal for ${candidate}: ${result.stderr}`);
+      assert.match(result.stderr, /symlink/i);
+      assert.doesNotMatch(result.stdout, /READY/);
+    }
+    assert.deepEqual(readdirSync(realTarget), [], 'no slot files may be created through a symlink');
   });
 });

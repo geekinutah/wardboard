@@ -19,8 +19,8 @@
 #                           deliberately not $TMPDIR, which differs per session)
 use strict;
 use warnings;
-use Errno qw(EEXIST);
 use Fcntl qw(:flock O_RDWR O_CREAT);
+use File::Path qw(make_path);
 
 my $prog = 'e2e-slot';
 
@@ -53,10 +53,21 @@ for my $arg (@ARGV) {
     }
 }
 
-if (!mkdir $dir) {
-    # Another wrapper creating it at the same moment is fine.
-    fail(1, "cannot create $dir: $!") if $! != EEXIST || !-d $dir;
+$dir =~ s{/+ \z}{}x if $dir ne '/';
+fail(1, "refusing symlinked slot directory: $dir") if -l $dir;
+
+if (!-d $dir) {
+    make_path($dir, { error => \my $err });
+    if ($err && @$err) {
+        # Another wrapper creating it at the same moment is fine unless it's a symlink or non-dir.
+        if (-l $dir || !-d $dir) {
+            my (undef, $msg) = %{ $err->[0] };
+            fail(1, "cannot create $dir: $msg");
+        }
+    }
 }
+fail(1, "refusing symlinked slot directory: $dir") if -l $dir;
+fail(1, "slot directory path is not a directory: $dir") if !-d $dir;
 
 # Perl marks descriptors above $^F close-on-exec when it opens them. Raise it
 # so the slot descriptor survives exec and the command holds the lock.
