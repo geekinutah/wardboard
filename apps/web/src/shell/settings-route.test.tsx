@@ -334,7 +334,7 @@ describe('Settings route', () => {
     expect(screen.queryByText(/already_invited/)).not.toBeInTheDocument();
   });
 
-  it('maps an unknown refusal code to forbidden', async () => {
+  it('B-104: maps an unknown refusal code to a generic error instead of forbidden', async () => {
     const user = userEvent.setup();
     const { socket } = await renderRoute(ADMIN);
     act(() => {
@@ -358,7 +358,8 @@ describe('Settings route', () => {
         message: 'unknown',
       });
     });
-    expect(await screen.findByText('Only an Admin can do that.')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong. Please try again.')).toBeInTheDocument();
+    expect(screen.queryByText('Only an Admin can do that.')).not.toBeInTheDocument();
   });
 
   it('editor never calls listAccess', async () => {

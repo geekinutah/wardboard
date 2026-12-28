@@ -25,10 +25,55 @@ import type { DropOp } from '../features/dnd/types.ts';
 import { DugoutPanel } from '../features/dugout/DugoutPanel.tsx';
 import { SearchBox, type SearchHighlight, type SearchTarget } from '../features/search/SearchBox.tsx';
 import { Button } from '../design/Button.tsx';
-import type { OpOutcome } from '../sync/client.ts';
+import type { OpOutcome, SyncClient } from '../sync/client.ts';
 import type { Me, ProposalView } from '../sync/protocol.ts';
-import { useSync } from '../sync/react.tsx';
+import { useSync, useSyncClient } from '../sync/react.tsx';
 import './editing.css';
+
+const EMPTY_HIGHLIGHT: SearchHighlight = { memberIds: [], positionIds: [] };
+
+type HighlightStore = {
+  value: SearchHighlight;
+  listeners: Set<() => void>;
+};
+
+const highlightStores = new WeakMap<SyncClient, HighlightStore>();
+
+function getHighlightStore(client: SyncClient): HighlightStore {
+  let store = highlightStores.get(client);
+  if (store === undefined) {
+    store = { value: EMPTY_HIGHLIGHT, listeners: new Set() };
+    highlightStores.set(client, store);
+  }
+  return store;
+}
+
+function setClientHighlight(client: SyncClient, next: SearchHighlight): void {
+  const store = getHighlightStore(client);
+  const sameMembers =
+    store.value.memberIds.length === next.memberIds.length &&
+    store.value.memberIds.every((id, index) => id === next.memberIds[index]);
+  const samePositions =
+    store.value.positionIds.length === next.positionIds.length &&
+    store.value.positionIds.every((id, index) => id === next.positionIds[index]);
+  if (sameMembers && samePositions) return;
+  store.value = next;
+  for (const listener of [...store.listeners]) listener();
+}
+
+function useSearchHighlight(client: SyncClient): SearchHighlight {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      const store = getHighlightStore(client);
+      store.listeners.add(onStoreChange);
+      return () => {
+        store.listeners.delete(onStoreChange);
+      };
+    },
+    () => getHighlightStore(client).value,
+    () => EMPTY_HIGHLIGHT,
+  );
+}
 
 /** The element search focuses when a person has no calling. */
 const DUGOUT_REGION_ID = 'wb-editing-dugout';
@@ -147,12 +192,38 @@ export function EditingLayer({
   onCameraChange,
   children,
 }: EditingLayerProps): ReactElement {
+  const client = useSyncClient();
   const { send } = useSync();
+  const highlight = useSearchHighlight(client);
+  const layerRef = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const boardRef = useRef(board);
   const waitersRef = useRef<BoardWaiter[]>([]);
   const mountedRef = useRef(true);
+
+  const highlightActive = highlight.memberIds.length > 0 || highlight.positionIds.length > 0;
+
+  useLayoutEffect(() => {
+    const root = layerRef.current;
+    if (root === null) return;
+    const memberSet = new Set<string>(highlight.memberIds);
+    const positionSet = new Set<string>(highlight.positionIds);
+    for (const node of root.querySelectorAll<HTMLElement>('[data-search-highlighted]')) {
+      node.removeAttribute('data-search-highlighted');
+    }
+    if (memberSet.size === 0 && positionSet.size === 0) return;
+    for (const node of root.querySelectorAll<HTMLElement>('[data-member-id], [data-position-id]')) {
+      const member = node.getAttribute('data-member-id');
+      const position = node.getAttribute('data-position-id');
+      if (
+        (member !== null && memberSet.has(member)) ||
+        (position !== null && positionSet.has(position))
+      ) {
+        node.setAttribute('data-search-highlighted', 'true');
+      }
+    }
+  }, [highlight, board, children]);
 
   useLayoutEffect(() => {
     boardRef.current = board;
@@ -243,7 +314,11 @@ export function EditingLayer({
   const locked = readOnly || noDrag || core === null || sending;
 
   return (
-    <div className="editing-layer">
+    <div
+      ref={layerRef}
+      className="editing-layer"
+      {...(highlightActive ? { 'data-search-filter-active': 'true' } : {})}
+    >
       {failure === null ? null : (
         <div role="alert" className="editing-alert">
           <p className="editing-alert-text">{`Couldn't apply the change: ${failure}`}</p>
@@ -329,11 +404,18 @@ export function ShellSearch({
   onSelectBoard,
   onCameraChange,
 }: ShellSearchProps): ReactElement {
-  const { send } = useSync();
+  const client = useSyncClient();
+  const { send, fetchBoard, status } = useSync();
   const rootRef = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState<ReadonlyMap<string, Board>>(() => new Map());
-  // Canvas views do not render highlights yet; the ids are kept here for them.
-  const [, setHighlight] = useState<SearchHighlight>({ memberIds: [], positionIds: [] });
+  const [wideScope, setWideScope] = useState(false);
+  const requestedIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      setClientHighlight(client, EMPTY_HIGHLIGHT);
+    };
+  }, [client]);
 
   useEffect(() => {
     if (board === null) return;
@@ -344,6 +426,28 @@ export function ShellSearch({
       return next;
     });
   }, [board]);
+
+  useEffect(() => {
+    if (!wideScope || status !== 'live' || board === null) return;
+    let cancelled = false;
+    for (const id of tabBoardIds) {
+      if (id === '' || id === board.id || seen.has(id) || requestedIdsRef.current.has(id)) continue;
+      requestedIdsRef.current.add(id);
+      void fetchBoard(id).then((fetched) => {
+        requestedIdsRef.current.delete(id);
+        if (cancelled || fetched === null) return;
+        setSeen((previous) => {
+          if (previous.get(fetched.id) === fetched) return previous;
+          const next = new Map(previous);
+          next.set(fetched.id, fetched);
+          return next;
+        });
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [wideScope, status, board, tabBoardIds, seen, fetchBoard]);
 
   if (board === null || ward === null) {
     return (
@@ -427,7 +531,10 @@ export function ShellSearch({
         onAddToDugout={(request) => {
           void send('addToDugout', request);
         }}
-        onHighlight={setHighlight}
+        onHighlight={(next) => {
+          setClientHighlight(client, next);
+        }}
+        onScopeChange={setWideScope}
         onClose={() => undefined}
       />
     </div>

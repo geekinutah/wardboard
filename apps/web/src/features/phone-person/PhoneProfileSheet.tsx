@@ -49,6 +49,7 @@ export function PhoneProfileSheet({
   const [value, setValue] = useState(member.note ?? '');
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     fieldRef.current?.focus();
@@ -90,12 +91,15 @@ export function PhoneProfileSheet({
         pendingRef.current = false;
         setPending(false);
       },
-      () => {
+      (error: unknown) => {
+        setFailure(error instanceof Error && error.message !== '' ? error.message : 'Something went wrong.');
         pendingRef.current = false;
         setPending(false);
       },
     );
   }
+
+  const showPhoto = member.photoRef !== null && currentUrl !== null && failedPhotoUrl !== currentUrl;
 
   return (
     <>
@@ -108,7 +112,16 @@ export function PhoneProfileSheet({
       >
         <span className="wb-phone-sheet-handle" aria-hidden="true" />
         <div className="wb-phone-profile-head">
-          {member.photoRef === null ? (
+          {showPhoto ? (
+            <img
+              className="wb-phone-profile-photo"
+              alt={member.name}
+              src={currentUrl}
+              onError={() => {
+                setFailedPhotoUrl(currentUrl);
+              }}
+            />
+          ) : (
             <span
               className="wb-phone-person-avatar"
               style={{ backgroundColor: avatarColor(member.name) }}
@@ -116,8 +129,6 @@ export function PhoneProfileSheet({
             >
               {initials(member.name)}
             </span>
-          ) : (
-            <img className="wb-phone-profile-photo" alt={member.name} src={currentUrl ?? ''} />
           )}
           <div className="wb-phone-profile-id">
             <h2 id={titleId} className="wb-phone-profile-name">{`Profile · ${member.name}`}</h2>

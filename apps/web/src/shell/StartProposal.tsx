@@ -1,4 +1,4 @@
-import { useCallback, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 import { Button } from '../design/Button.tsx';
 import { CurrentReadOnlyBar } from '../features/proposals/CurrentReadOnlyBar.tsx';
 import {
@@ -8,7 +8,7 @@ import {
   type StartProposalChoice,
   type StartProposalSource,
 } from '../features/proposals/StartProposalDialog.tsx';
-import { type SyncClient, type SyncState } from '../sync/client.ts';
+import { REPLY_MS, type SyncClient, type SyncState } from '../sync/client.ts';
 import { useSync, useSyncClient } from '../sync/react.tsx';
 
 export type StartProposalProps = {
@@ -29,25 +29,70 @@ function listed(boards: SyncState['boards'], boardId: string): boolean {
   return boards?.proposals.some((item) => item.boardId === boardId) ?? false;
 }
 
-/** Resolves once `boards` lists `boardId`, including a list that arrived before this wait. */
-function waitForBoard(client: SyncClient, boardId: string): Promise<void> {
-  if (listed(client.getState().boards, boardId)) return Promise.resolve();
+type WaitResult = 'listed' | 'offline' | 'timeout' | 'aborted';
+
+/**
+ * Resolves once `boards` lists `boardId`, or settles early if the socket leaves
+ * `live`, the component unmounts (`signal`), or `REPLY_MS` elapses.
+ */
+function waitForBoard(client: SyncClient, boardId: string, signal: AbortSignal): Promise<WaitResult> {
+  if (signal.aborted) return Promise.resolve('aborted');
+  const current = client.getState();
+  if (listed(current.boards, boardId)) return Promise.resolve('listed');
+  if (current.status !== 'live') return Promise.resolve('offline');
+
   return new Promise((resolve) => {
-    const stop = client.subscribe((state) => {
-      if (!listed(state.boards, boardId)) return;
-      stop();
-      resolve();
+    let settled = false;
+    let stop: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (outcome: WaitResult): void => {
+      if (settled) return;
+      settled = true;
+      stop?.();
+      if (timer !== null) clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+
+    const onAbort = (): void => {
+      finish('aborted');
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      finish('timeout');
+    }, REPLY_MS);
+
+    stop = client.subscribe((state) => {
+      if (listed(state.boards, boardId)) {
+        finish('listed');
+        return;
+      }
+      if (state.status !== 'live') {
+        finish('offline');
+      }
     });
-    if (listed(client.getState().boards, boardId)) {
-      stop();
-      resolve();
-    }
+
+    const latest = client.getState();
+    if (listed(latest.boards, boardId)) finish('listed');
+    else if (latest.status !== 'live') finish('offline');
   });
 }
 
 export function StartProposal({ isOpen, onOpen, onClose }: StartProposalProps): ReactElement | null {
   const client = useSyncClient();
   const { boards, subscribedBoardId, open } = useSync();
+  const waitsRef = useRef<Set<AbortController>>(new Set());
+
+  useEffect(() => {
+    const waits = waitsRef.current;
+    return () => {
+      for (const controller of waits) controller.abort();
+      waits.clear();
+    };
+  }, []);
+
   const current = boards?.current ?? null;
   const onCurrent = current !== null && subscribedBoardId === current.boardId;
   const importedAt = current?.importedAt ?? '';
@@ -69,7 +114,17 @@ export function StartProposal({ isOpen, onOpen, onClose }: StartProposalProps): 
       // StartProposalDialog calls onClose as soon as this resolves ok. Wait until
       // the new board is listed — proposalCreated can arrive before that push —
       // and subscribe before resolving, so this client switches only then.
-      await waitForBoard(client, result.boardId);
+      const controller = new AbortController();
+      waitsRef.current.add(controller);
+      let waited: WaitResult;
+      try {
+        waited = await waitForBoard(client, result.boardId, controller.signal);
+      } finally {
+        waitsRef.current.delete(controller);
+      }
+      if (waited === 'aborted') return { ok: false, message: 'cancelled' };
+      if (waited === 'offline') return { ok: false, message: 'connection lost before the new proposal appeared' };
+      if (waited === 'timeout') return { ok: false, message: 'timed out waiting for the new proposal to appear' };
       open(result.boardId);
       return { ok: true };
     },

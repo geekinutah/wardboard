@@ -10,6 +10,8 @@ import {
   type DetailPosition,
   type MemberId,
   type Overseer,
+  type PositionId,
+  type RemovedState,
   type SetOversightRequest,
   type Ward,
 } from '@wardboard/core';
@@ -18,6 +20,7 @@ import { cx } from '../../design/cx.ts';
 import { PersonCard } from '../../design/PersonCard.tsx';
 import { avatarColor, initials } from '../../design/person.ts';
 import { Portrait } from '../../design/PersonContent.tsx';
+import { RemovedCard } from '../../design/RemovedCard.tsx';
 import { VacancySlot } from '../../design/VacancySlot.tsx';
 import { overseerLabel } from '../org-view/OrganizationView.tsx';
 import { photoUrl } from '../photos/upload.ts';
@@ -33,6 +36,21 @@ export interface AaronicViewProps {
   readOnly: boolean;
   onSetOversight: (request: SetOversightRequest) => void;
   onOpenBishopric?: (() => void) | undefined;
+  /** Derived removal state (SPEC §8). */
+  removed?: RemovedState | undefined;
+}
+
+function isRemovedMemberPosition(
+  removed: RemovedState | undefined,
+  memberId: MemberId,
+  positionId: PositionId,
+): boolean {
+  if (removed === undefined) return false;
+  return removed.members.some((entry) => entry.memberId === memberId && entry.positionIds.includes(positionId));
+}
+
+function isRemovedPosition(removed: RemovedState | undefined, positionId: PositionId): boolean {
+  return removed !== undefined && removed.positions.includes(positionId);
 }
 
 function compareOrderThenId<T extends { readonly order: number; readonly id: string }>(left: T, right: T): number {
@@ -120,13 +138,18 @@ function PositionCard({
   ward,
   assignment,
   position,
+  removed,
 }: {
   ward: Ward;
   assignment: DetailAssignment;
   position: DetailPosition;
+  removed: RemovedState | undefined;
 }): ReactElement {
   const titled = assignment.type === 'single';
   const memberId = position.memberId;
+  const positionRemoved = isRemovedPosition(removed, position.positionId);
+  const memberRemoved =
+    memberId === null ? false : isRemovedMemberPosition(removed, memberId, position.positionId);
   return (
     <div
       className="wb-aaronic-card"
@@ -134,11 +157,18 @@ function PositionCard({
       {...(memberId === null ? {} : { 'data-member-id': memberId })}
     >
       {memberId === null ? (
-        <VacancySlot {...(titled ? { title: assignment.title } : {})} />
+        positionRemoved ? (
+          <RemovedCard name={assignment.title} kind="position" />
+        ) : (
+          <VacancySlot {...(titled ? { title: assignment.title } : {})} />
+        )
+      ) : positionRemoved ? (
+        <RemovedCard name={memberName(ward, memberId)} kind="position" proposed={position.proposed} />
       ) : (
         <PersonCard
           name={memberName(ward, memberId)}
           proposed={position.proposed}
+          removed={memberRemoved}
           photoUrl={portraitUrl(ward, memberId)}
           {...(titled ? { callingTitle: assignment.title } : {})}
         />
@@ -180,6 +210,7 @@ function QuorumColumn({
   group,
   readOnly,
   bishop,
+  removed,
   onSetOversight,
   onOpenBishopric,
 }: {
@@ -189,6 +220,7 @@ function QuorumColumn({
   group: CallingGroup;
   readOnly: boolean;
   bishop: BishopHolder | null;
+  removed: RemovedState | undefined;
   onSetOversight: (request: SetOversightRequest) => void;
   onOpenBishopric: (() => void) | undefined;
 }): ReactElement {
@@ -216,7 +248,7 @@ function QuorumColumn({
   }
 
   return (
-    <section aria-labelledby={headingId} className="wb-aaronic-quorum">
+    <section aria-labelledby={headingId} className="wb-aaronic-quorum" data-zoom-target={`group:${group.id}`}>
       <div className="wb-aaronic-quorum-head">
         <h2 id={headingId} className="wb-aaronic-title">
           {group.name}
@@ -279,7 +311,13 @@ function QuorumColumn({
       <div className="wb-aaronic-positions">
         {assignments.map((assignment) =>
           assignment.positions.map((position) => (
-            <PositionCard key={position.positionId} ward={ward} assignment={assignment} position={position} />
+            <PositionCard
+              key={position.positionId}
+              ward={ward}
+              assignment={assignment}
+              position={position}
+              removed={removed}
+            />
           )),
         )}
       </div>
@@ -295,6 +333,7 @@ export function AaronicView({
   readOnly,
   onSetOversight,
   onOpenBishopric,
+  removed,
 }: AaronicViewProps): ReactElement {
   if (!Object.hasOwn(board.boardGroups, boardGroupId)) {
     throw new TypeError(`board group ${boardGroupId} does not exist`);
@@ -314,6 +353,7 @@ export function AaronicView({
             group={group}
             readOnly={readOnly}
             bishop={bishop}
+            removed={removed}
             onSetOversight={onSetOversight}
             onOpenBishopric={onOpenBishopric}
           />

@@ -832,4 +832,170 @@ describe('SettingsPage', () => {
     expect(link).toHaveAttribute('href', '/api/admin/backup');
     expect(link).toHaveAttribute('download');
   });
+
+  it('B-104: invalid createdAt date in backup summary falls back cleanly without throwing RangeError', async () => {
+    const { actions } = createMockSet({
+      validateRestore: vi.fn().mockResolvedValue({
+        ok: true,
+        summary: {
+          createdAt: 'not-a-valid-date',
+          schemaVersion: 1,
+          members: 10,
+          proposals: 1,
+          users: 1,
+          photos: 0,
+          hasCurrent: true,
+        },
+      }),
+    });
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText('Backup file');
+    const fakeFile = new File(['backup'], 'ward.backup', { type: 'application/octet-stream' });
+    fireEvent.change(fileInput, { target: { files: [fakeFile] } });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('Current board')).toBeInTheDocument();
+  });
+
+  it('B-104: surfaces setShowNeedsApproval failure as an alert in Presentation section', async () => {
+    const user = userEvent.setup();
+    const { actions } = createMockSet({
+      setShowNeedsApproval: vi.fn().mockResolvedValue({ ok: false, code: 'offline' }),
+    });
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('switch', { name: /Show Needs approval/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Not connected. Try again when the connection is back.',
+      );
+    });
+  });
+
+  it('B-104: blocks Escape and backdrop dismissal while remove or transfer mutation is in flight', async () => {
+    const user = userEvent.setup();
+    let resolveRevoke!: (v: { ok: true }) => void;
+    let resolveTransfer!: (v: { ok: true }) => void;
+    const { actions } = createMockSet({
+      revokeUser: vi.fn(
+        () =>
+          new Promise<{ ok: true }>((resolve) => {
+            resolveRevoke = resolve;
+          }),
+      ),
+      transferAdmin: vi.fn(
+        () =>
+          new Promise<{ ok: true }>((resolve) => {
+            resolveTransfer = resolve;
+          }),
+      ),
+    });
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    // Start removing Ben.
+    const removeButtons = screen.getAllByRole('button', { name: 'Remove access' });
+    const benRemove = removeButtons[1];
+    if (!benRemove) throw new Error('missing ben remove button');
+    await user.click(benRemove);
+    const removeDialog = screen.getByRole('dialog');
+    await user.click(within(removeDialog).getByRole('button', { name: 'Remove access' }));
+    expect(within(removeDialog).getByRole('button', { name: 'Removing…' })).toBeDisabled();
+
+    // Escape and backdrop click must NOT close while removing.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const removeBackdrop = removeDialog.parentElement;
+    if (removeBackdrop === null) throw new Error('missing backdrop');
+    await user.click(removeBackdrop);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    resolveRevoke({ ok: true });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Start transferring admin to Ben.
+    await user.click(screen.getByRole('button', { name: 'Transfer admin' }));
+    const transferDialog = screen.getByRole('dialog');
+    await user.click(within(transferDialog).getByRole('radio', { name: 'Make Ben Editor the admin' }));
+    await user.click(within(transferDialog).getByRole('button', { name: 'Transfer' }));
+    expect(within(transferDialog).getByRole('button', { name: 'Transferring…' })).toBeDisabled();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const transferBackdrop = transferDialog.parentElement;
+    if (transferBackdrop === null) throw new Error('missing transfer backdrop');
+    await user.click(transferBackdrop);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    resolveTransfer({ ok: true });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('B-104: modal dialog titles use unique useId() IDs instead of hardcoded IDs', async () => {
+    const user = userEvent.setup();
+    const { actions } = createMockSet();
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    const removeButtons = screen.getAllByRole('button', { name: 'Remove access' });
+    const benRemove = removeButtons[1];
+    if (!benRemove) throw new Error('missing remove button');
+    await user.click(benRemove);
+
+    const dialog = screen.getByRole('dialog');
+    const labelledBy = dialog.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    expect(labelledBy).not.toBe('remove-access-dialog-title');
+    if (labelledBy === null) throw new Error('missing aria-labelledby');
+    expect(document.getElementById(labelledBy)).toHaveTextContent('Remove access for Ben Editor?');
+  });
 });

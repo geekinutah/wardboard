@@ -372,4 +372,11 @@ describe('Presentation', () => {
     expect(screen.getByRole('heading', { name: 'Relief Society' })).toBeInTheDocument();
     expect(screen.getByText('Hana Madeup')).toBeInTheDocument();
   });
+
+  it('B-104: invalid baselineCapturedAt date falls back cleanly without throwing RangeError', () => {
+    render(<Presentation {...presentationProps({ baselineCapturedAt: 'not-a-valid-date' })} />);
+
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText(/Baseline /u)).toBeNull();
+  });
 });

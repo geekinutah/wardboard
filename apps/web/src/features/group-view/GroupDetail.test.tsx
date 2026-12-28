@@ -405,4 +405,25 @@ describe('GroupDetail', () => {
     expect(within(gender).getByRole('option', { name: 'Men only' })).toBeInTheDocument();
     expect(within(gender).getByRole('option', { name: 'Women only' })).toBeInTheDocument();
   });
+
+  it('B-104: PersonCard renders Needs approval when member.needsApproval is true', () => {
+    const data = buildPreviewData();
+    const bea = required(
+      Object.values(data.ward.members).find((member) => member.name === 'Bea Placeholder'),
+      'Bea missing',
+    );
+    const ward = {
+      ...data.ward,
+      members: {
+        ...data.ward.members,
+        [bea.id]: { ...bea, needsApproval: true },
+      },
+    };
+    renderGroup('Primary Teachers', { ward });
+    const beaCard = required(
+      document.querySelector<HTMLElement>(`[data-member-id="${bea.id}"]`),
+      'Bea card missing',
+    );
+    expect(within(beaCard).getByText('Needs approval')).toBeInTheDocument();
+  });
 });

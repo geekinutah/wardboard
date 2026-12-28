@@ -454,4 +454,136 @@ describe('T-090 accepted view in app', () => {
     await user.click(screen.getByRole('button', { name: 'Summary' }));
     expect(screen.queryByRole('button', { name: 'Status' })).not.toBeInTheDocument();
   });
+
+  it('B-104: loading screen offers a Back to board button that exits', async () => {
+    const opened = startOnCurrent('draft');
+    await openProposal(opened, 'draft');
+    await opened.user.click(screen.getByRole('button', { name: 'Status' }));
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+
+    const back = screen.getByRole('button', { name: /Back to board/ });
+    await opened.user.click(back);
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    expect(document.querySelector('.wb-canvas-level')).toBeInTheDocument();
+  });
+
+  it('B-104: retries getProposal when connection returns to live after a transient offline failure', async () => {
+    const opened = startOnCurrent('draft');
+    await openProposal(opened, 'draft');
+    await opened.user.click(screen.getByRole('button', { name: 'Status' }));
+    expect(pending(opened.harness, 'getProposal')).toBe(1);
+
+    // Drop the socket while getProposal is in flight -> SyncClient resolves it offline.
+    await act(async () => {
+      opened.socket.close(1006);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+
+    // Reconnect: stop + start puts a fresh socket into 'live'.
+    act(() => {
+      opened.harness.client.stop();
+      opened.harness.client.start();
+      requireSocket(opened.harness.sockets).open();
+    });
+
+    // AcceptedMode should retry getProposal when status becomes 'live'.
+    const retried = typedFrames(opened.harness.sockets, 'getProposal');
+    expect(retried).toHaveLength(2);
+    const secondReqId = retried[1]?.requestId;
+    if (typeof secondReqId !== 'string') throw new Error('expected retried getProposal requestId');
+
+    await act(async () => {
+      requireSocket(opened.harness.sockets).receive({
+        type: 'proposalDetail',
+        requestId: secondReqId,
+        proposal: detail(data.proposal, 'draft'),
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: data.proposal.name })).toBeInTheDocument();
+  });
+
+  it('B-048: ignores a stale getProposal reply for a previously selected proposal', async () => {
+    const other: Proposal = { ...data.proposal, id: 'pr-other' as Proposal['id'], name: 'Older adjustments' };
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+    showBoards(socket, [
+      summaryOf(data.proposal, 'accepted', ACCEPTED_AT),
+      {
+        ...summaryOf(other, 'accepted', '2026-04-03T18:00:00.000Z'),
+        boardId: 'board-other' as ProposalSummary['boardId'],
+        tabOrder: 5,
+      },
+    ]);
+    showSnapshot(socket, data.current, null);
+
+    // Open Accepted proposals: fetches A (data.proposal) first, then switch to B (other) before A finishes.
+    await user.click(screen.getByRole('button', { name: 'Accepted proposals' }));
+    await answer(harness, 'getProposal', () => ({
+      type: 'proposalDetail',
+      proposal: detail(data.proposal, 'accepted'),
+    }));
+
+    // Select B (Older adjustments) and resolve it so the history sidebar stays visible.
+    await user.click(screen.getByRole('button', { name: /Older adjustments/ }));
+    const reqB = typedFrames(harness.sockets, 'getProposal').at(-1);
+    if (reqB === undefined || typeof reqB.requestId !== 'string') throw new Error('missing reqB');
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: reqB.requestId,
+        proposal: detail(other, 'accepted', '2026-04-03T18:00:00.000Z'),
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { level: 1, name: 'Older adjustments' })).toBeInTheDocument();
+
+    // Bump version of B so AcceptedMode starts a new getProposal(B) while history remains visible.
+    showBoards(socket, [
+      summaryOf(data.proposal, 'accepted', ACCEPTED_AT),
+      {
+        ...summaryOf(other, 'accepted', '2026-04-03T18:00:00.000Z', 2),
+        boardId: 'board-other' as ProposalSummary['boardId'],
+        tabOrder: 5,
+      },
+    ]);
+    const staleReqB = typedFrames(harness.sockets, 'getProposal').at(-1);
+    if (staleReqB === undefined || typeof staleReqB.requestId !== 'string') throw new Error('missing staleReqB');
+    expect(staleReqB.proposalId).toBe('pr-other');
+
+    // Now select A (Spring adjustments) while staleReqB is still in flight.
+    await user.click(screen.getByRole('button', { name: /Spring adjustments/ }));
+    const reqA = typedFrames(harness.sockets, 'getProposal').at(-1);
+    if (reqA === undefined || typeof reqA.requestId !== 'string') throw new Error('missing reqA');
+    expect(reqA.proposalId).toBe(data.proposal.id);
+
+    // Resolve A first.
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: reqA.requestId,
+        proposal: detail(data.proposal, 'accepted'),
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { level: 1, name: data.proposal.name })).toBeInTheDocument();
+
+    // Now resolve the stale B reply with a distinct name/status — it MUST be ignored!
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: staleReqB.requestId,
+        proposal: { ...detail(other, 'accepted', '2026-04-03T18:00:00.000Z'), name: 'Stale reply' },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { level: 1, name: data.proposal.name })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Stale reply' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
 });

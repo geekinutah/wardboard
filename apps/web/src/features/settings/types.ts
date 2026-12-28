@@ -24,7 +24,8 @@ export type AccessErrorCode =
   | 'already_invited'
   | 'last_admin'
   | 'revoked'
-  | 'offline';
+  | 'offline'
+  | 'unknown';
 
 export type ActionResult = { ok: true } | { ok: false; code: AccessErrorCode };
 

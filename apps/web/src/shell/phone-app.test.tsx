@@ -1,4 +1,4 @@
-import { boardId as brandBoard, dugout, diffBoards, proposalId, vacancies, type Board } from '@wardboard/core';
+import { boardId as brandBoard, dugout, diffBoards, proposalId, vacancies, type Board, type Proposal } from '@wardboard/core';
 import type { ProposalSummary } from '@wardboard/server';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
@@ -780,5 +780,112 @@ describe('PhoneApp', () => {
     await user.click(link);
     expect(window.location.pathname).toBe('/settings');
     window.history.replaceState({}, '', '/');
+  });
+
+  it('B-076: a late phone Changes detail for a previous proposal does not overwrite the open proposal back to net only', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderApp(harness.client);
+    const socket = goLive(harness);
+
+    const secondBoard: Board = {
+      ...data.proposal.board,
+      id: brandBoard('board-second'),
+    };
+    const secondProposal: Proposal = {
+      ...data.proposal,
+      id: proposalId('pr-second'),
+      name: 'Second plan',
+      tabOrder: 2,
+      board: secondBoard,
+    };
+    const secondSummary: ProposalSummary = {
+      id: secondProposal.id,
+      name: secondProposal.name,
+      status: 'draft',
+      tabOrder: 2,
+      boardId: secondBoard.id,
+      version: secondBoard.version,
+      updatedAt: secondProposal.updatedAt,
+    };
+    const secondView: ProposalView = {
+      id: secondProposal.id,
+      name: secondProposal.name,
+      status: 'draft',
+      rationale: null,
+      baselineBoardId: secondProposal.baseline.id,
+    };
+
+    showBoards(socket, [springSummary, secondSummary]);
+    showSnapshot(socket, data.current, null);
+    await receiveMe(socket, harness.sockets);
+
+    // Open proposal A (Spring adjustments) and go to Changes tab.
+    await user.click(screen.getByRole('button', { name: /Switch board/ }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /Spring adjustments/ }),
+    );
+    showSnapshot(socket, data.proposal.board, springView());
+    await receiveBoard(socket, harness.sockets, data.proposal.baseline.id, data.proposal.baseline);
+    await receiveBoard(socket, harness.sockets, data.current.id, data.current);
+
+    await user.click(sections().getByRole('button', { name: /^Changes/ }));
+    const reqA = typedFrames(harness.sockets, 'getProposal').find((f) => f.proposalId === data.proposal.id);
+    expect(reqA).toBeDefined();
+    if (reqA === undefined || typeof reqA.requestId !== 'string') throw new Error('missing reqA');
+
+    // Switch to proposal B while staying on Changes tab (do NOT answer reqA yet).
+    await user.click(screen.getByRole('button', { name: /Switch board/ }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /Second plan/ }),
+    );
+    showSnapshot(socket, secondBoard, secondView);
+
+    const reqB = typedFrames(harness.sockets, 'getProposal').find((f) => f.proposalId === secondProposal.id);
+    expect(reqB).toBeDefined();
+    if (reqB === undefined || typeof reqB.requestId !== 'string') throw new Error('missing reqB');
+
+    // Resolve proposal B first: its baseline date appears.
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: reqB.requestId,
+        proposal: {
+          id: secondProposal.id,
+          name: secondProposal.name,
+          status: 'draft',
+          rationale: null,
+          baselineBoardId: secondProposal.baseline.id,
+          boardId: secondBoard.id,
+          createdAt: '2026-10-19T12:00:00.000Z',
+          updatedAt: '2026-10-19T12:00:00.000Z',
+          accepted: null,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/Oct 19 baseline/)).toBeInTheDocument();
+
+    // Now proposal A's late reply arrives — it MUST NOT clobber proposal B's date!
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: reqA.requestId,
+        proposal: {
+          id: data.proposal.id,
+          name: data.proposal.name,
+          status: 'draft',
+          rationale: null,
+          baselineBoardId: data.proposal.baseline.id,
+          boardId: data.proposal.board.id,
+          createdAt: '2026-09-01T12:00:00.000Z',
+          updatedAt: '2026-09-01T12:00:00.000Z',
+          accepted: null,
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(/Oct 19 baseline/)).toBeInTheDocument();
   });
 });

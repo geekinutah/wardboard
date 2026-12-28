@@ -50,8 +50,10 @@ function statusLabel(status: PresentationStatus): string {
   }
 }
 
-function formatBaseline(iso: string): string {
-  return `Baseline ${baselineDateFormat.format(new Date(iso))}`;
+function formatBaseline(iso: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return `Baseline ${baselineDateFormat.format(date)}`;
 }
 
 function memberTags(member: Member, ward: Ward): readonly { id: TagId; name: string }[] {
@@ -196,11 +198,14 @@ export function Presentation({
       </div>
 
       <footer className="wb-presentation-footer">
-        {baselineCapturedAt !== null ? (
-          <span className="wb-presentation-baseline">{formatBaseline(baselineCapturedAt)}</span>
-        ) : (
-          <span className="wb-presentation-baseline" />
-        )}
+        {(() => {
+          const baselineLabel = baselineCapturedAt === null ? null : formatBaseline(baselineCapturedAt);
+          return baselineLabel !== null ? (
+            <span className="wb-presentation-baseline">{baselineLabel}</span>
+          ) : (
+            <span className="wb-presentation-baseline" />
+          );
+        })()}
         <span className="wb-presentation-legend">Ring = proposed change</span>
         <button type="button" className="wb-presentation-exit" onClick={onExit}>
           Exit presentation

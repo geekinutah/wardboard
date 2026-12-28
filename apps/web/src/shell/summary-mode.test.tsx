@@ -351,4 +351,52 @@ describe('T-082 proposal summary in app', () => {
     expect(screen.queryByText('Loading summary…')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: data.proposal.name })).toBeInTheDocument();
   });
+
+  it('B-104: fetches getProposal and shows the baseline capture date in the subtitle', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+
+    showBoards(socket, [proposalSummary(data.proposal)]);
+    showSnapshot(socket, data.current, null);
+
+    await user.click(screen.getByRole('tab', { name: data.proposal.name }));
+    showSnapshot(socket, data.proposal.board, proposalView(data.proposal));
+    await answerBoardRequest(harness, socket, data.proposal.baseline.id, data.proposal.baseline);
+    await answerBoardRequest(harness, socket, data.current.id, data.current);
+
+    await user.click(screen.getByRole('button', { name: 'Summary' }));
+
+    const detailFrame = typedFrames(harness.sockets, 'getProposal').find(
+      (frame) => frame.proposalId === data.proposal.id,
+    );
+    expect(detailFrame).toBeDefined();
+    if (detailFrame === undefined || typeof detailFrame.requestId !== 'string') {
+      throw new Error('expected getProposal request');
+    }
+
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: detailFrame.requestId,
+        proposal: {
+          id: data.proposal.id,
+          name: data.proposal.name,
+          status: data.proposal.status,
+          rationale: data.proposal.rationale,
+          baselineBoardId: data.proposal.baseline.id,
+          boardId: data.proposal.board.id,
+          createdAt: '2026-10-19T12:00:00.000Z',
+          updatedAt: '2026-10-19T12:00:00.000Z',
+          accepted: null,
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText('Compared with baseline captured Oct 19, 2026 · net changes only'),
+    ).toBeInTheDocument();
+  });
 });

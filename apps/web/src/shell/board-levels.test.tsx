@@ -629,4 +629,66 @@ describe('board-levels and removed markers', () => {
       await screen.findByRole('heading', { name: /Removed from Current since this baseline/ }),
     ).toBeInTheDocument();
   });
+
+  it('B-104: AaronicView receives removed state from board-levels and drills down to quorum GroupDetail on double-click', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+
+    // Find a member placed in Aaronic Priesthood and mark them removed in the ward.
+    const aaronicBg = Object.values(data.proposal.board.boardGroups).find((g) => g.key === 'aaronic_priesthood');
+    if (aaronicBg === undefined) throw new Error('missing aaronic_priesthood');
+    const teachersGroup = Object.values(data.proposal.board.callingGroups).find(
+      (g) => g.parent.kind === 'boardGroup' && g.parent.id === aaronicBg.id && g.key === 'teachers_quorum',
+    );
+    if (teachersGroup === undefined) throw new Error('missing teachers_quorum');
+    const teachersAssignmentIds = new Set(
+      Object.values(data.proposal.board.assignments)
+        .filter((a) => a.groupId === teachersGroup.id && a.enabled)
+        .map((a) => a.id),
+    );
+    const filledPos = Object.values(data.proposal.board.positions).find(
+      (p) => teachersAssignmentIds.has(p.assignmentId) && data.proposal.board.placements[p.id] !== undefined,
+    );
+    if (filledPos === undefined) throw new Error('missing filled Teachers Quorum position');
+    const placedId = data.proposal.board.placements[filledPos.id];
+    if (placedId === undefined) throw new Error('missing occupant');
+    const placedMember = data.ward.members[placedId];
+    if (placedMember === undefined) throw new Error('missing member');
+    const removedWard: Ward = {
+      ...data.ward,
+      members: {
+        ...data.ward.members,
+        [placedId]: { ...placedMember, removedDate: '2026-10-24' },
+      },
+    };
+
+    showBoards(socket, [proposalSummary(data.proposal)]);
+    showSnapshot(socket, data.current, null, removedWard);
+    await user.click(screen.getByRole('tab', { name: data.proposal.name }));
+    showSnapshot(socket, data.proposal.board, proposalView(data.proposal), removedWard);
+
+    const baselineReq = typedFrames(harness.sockets, 'getBoard').find(
+      (f) => f.boardId === data.proposal.baseline.id,
+    );
+    const currentReq = typedFrames(harness.sockets, 'getBoard').find((f) => f.boardId === data.current.id);
+    if (baselineReq === undefined || currentReq === undefined) throw new Error('missing getBoard requests');
+    await act(async () => {
+      socket.receive({ type: 'board', requestId: baselineReq.requestId, board: data.proposal.baseline });
+      socket.receive({ type: 'board', requestId: currentReq.requestId, board: data.current });
+      await Promise.resolve();
+    });
+
+    await user.dblClick(screen.getByRole('article', { name: 'Young Men / Aaronic Priesthood' }));
+    expect(levelText()).toBe('Organization');
+
+    const teachersRegion = screen.getByRole('region', { name: 'Teachers Quorum' });
+    expect(teachersRegion).toHaveTextContent('Removed from Current');
+
+    // Double-clicking the quorum column drills down to Level 3 GroupDetail.
+    await user.dblClick(teachersRegion);
+    expect(levelText()).toBe('Group');
+    expect(screen.getByRole('heading', { level: 1, name: /Teachers Quorum/ })).toBeInTheDocument();
+  });
 });

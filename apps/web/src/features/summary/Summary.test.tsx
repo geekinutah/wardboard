@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { Board, Member, Proposal, Ward } from '@wardboard/core';
 import { buildBoard, buildProposal, buildWard, type OrgSpec } from './fixtures.ts';
 import { Summary, type SummaryProps } from './Summary.tsx';
@@ -352,5 +352,31 @@ describe('Summary', () => {
     expect(screen.getByText('Position changes · 0')).toBeInTheDocument();
     expect(screen.getByText('Remaining vacancies · 0')).toBeInTheDocument();
     expect(screen.getAllByText('None')).toHaveLength(4);
+  });
+
+  it('B-104: Download CSV defers URL.revokeObjectURL so Safari/WebKit downloads do not abort', () => {
+    vi.useFakeTimers();
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-csv');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      const scenario = quietScenario();
+      render(<Summary {...summaryProps(scenario)} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      // Must NOT revoke synchronously right after click().
+      expect(revokeSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test-csv');
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      clickSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

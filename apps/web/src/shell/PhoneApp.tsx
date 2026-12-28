@@ -109,6 +109,8 @@ export function PhoneApp(): ReactElement {
   const requestedBoardIds = useRef<Set<string>>(new Set());
   const changesVisit = useRef(0);
   const requestedDetailIds = useRef<Set<string>>(new Set());
+  const openProposalIdRef = useRef<string | null>(null);
+  openProposalIdRef.current = proposal?.id ?? null;
   const statusBusy = useRef(false);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ export function PhoneApp(): ReactElement {
   }, [activeTab]);
 
   // One getProposal per open proposal id during this Changes visit. A late reply
-  // after leaving Changes, or a detail for another id, must not change the subtitle.
+  // after leaving Changes, or after switching to another proposal, must not overwrite the subtitle.
   useEffect(() => {
     if (activeTab !== 'changes' || proposal === null) return;
     const proposalId = proposal.id;
@@ -154,7 +156,12 @@ export function PhoneApp(): ReactElement {
     requestedDetailIds.current.add(proposalId);
     const visit = changesVisit.current;
     void client.getProposal(proposalId).then((result) => {
-      if (changesVisit.current !== visit || !result.ok || result.proposal.id !== proposalId) return;
+      if (changesVisit.current !== visit) return;
+      if (openProposalIdRef.current !== proposalId) {
+        requestedDetailIds.current.delete(proposalId);
+        return;
+      }
+      if (!result.ok || result.proposal.id !== proposalId) return;
       setChangeDetail({ proposalId, createdAt: result.proposal.createdAt });
     });
   }, [activeTab, proposal, client]);

@@ -417,4 +417,23 @@ describe('SearchBox', () => {
     expect(option).toHaveTextContent('Adult');
     expect(screen.getByRole('button', { name: 'Current' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('B-104: out-of-unit member shows outside calling info instead of No calling', async () => {
+    const user = userEvent.setup();
+    const { ward, current } = buildFixtureWard();
+    const placedIds = new Set(Object.values(current.placements));
+    const outOfUnit = Object.values(ward.members).find(
+      (m) => m.externalCallings.length > 0 && !placedIds.has(m.id),
+    );
+    if (outOfUnit === undefined) throw new Error('expected an out-of-unit fixture member with no ward calling');
+    const firstExternal = outOfUnit.externalCallings[0];
+    if (firstExternal === undefined) throw new Error('expected an external calling');
+
+    renderSearch({ ward, active: current, boards: [current] });
+    await user.type(searchbox(), outOfUnit.name);
+
+    const option = screen.getByRole('option', { name: new RegExp(outOfUnit.name) });
+    expect(option).toHaveTextContent(`${firstExternal.unit} · ${firstExternal.title}`);
+    expect(option).not.toHaveTextContent('No calling');
+  });
 });

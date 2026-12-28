@@ -97,7 +97,9 @@ export function PhonePersonSheet({
           <h3 className="wb-phone-person-section-title">Callings in {boardName}</h3>
           {model.callings.length === 0 ? (
             <>
-              <p className="wb-phone-person-empty">No callings in this proposal.</p>
+              <p className="wb-phone-person-empty">
+                {boardName === 'Current' ? 'No callings in Current.' : 'No callings in this proposal.'}
+              </p>
               {editable && onPlaceFromDugout !== undefined ? (
                 <button
                   type="button"
@@ -155,7 +157,9 @@ export function PhonePersonSheet({
           </div>
         ) : null}
 
-        {editable && !model.inExplicitDugout ? (
+        {editable &&
+        !model.inExplicitDugout &&
+        !(model.inImplicitDugout ?? (model.callings.length === 0 && model.externalCallings.length === 0)) ? (
           <button
             type="button"
             className="wb-phone-person-dugout-btn"

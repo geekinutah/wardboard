@@ -379,6 +379,7 @@ export class SyncClient {
     this.running = false;
     this.clearTimers();
     this.generation += 1;
+    this.baselines.clear();
     this.rejectPending();
     this.detachSocket();
     if (this.state.status !== 'forbidden' && this.state.status !== 'offline') {
@@ -399,6 +400,11 @@ export class SyncClient {
 
   open = (boardId: string): void => {
     if (this.state.subscribedBoardId !== boardId) {
+      this.settlePending({
+        ok: false,
+        code: 'cancelled',
+        message: 'subscription changed before commit arrived',
+      });
       this.version = null;
       this.resyncPending = false;
       this.patch({
@@ -425,17 +431,22 @@ export class SyncClient {
     const requestId = this.deps.requestIds();
     const boardId = this.state.subscribedBoardId;
     const baseVersion = this.version;
-    socket.send(
-      JSON.stringify({
-        type: 'op',
-        requestId,
-        boardId,
-        baseVersion,
-        op: { kind, request },
-      }),
-    );
     return new Promise((resolve) => {
       this.pending.set(requestId, resolve);
+      try {
+        socket.send(
+          JSON.stringify({
+            type: 'op',
+            requestId,
+            boardId,
+            baseVersion,
+            op: { kind, request },
+          }),
+        );
+      } catch {
+        this.pending.delete(requestId);
+        resolve(OFFLINE);
+      }
     });
   };
 
@@ -582,7 +593,10 @@ export class SyncClient {
     this.failures = 0;
     const reconnecting = this.openedOnce;
     this.openedOnce = true;
-    if (reconnecting && this.state.subscribedBoardId !== null) this.resyncPending = true;
+    if (reconnecting) {
+      this.baselines.clear();
+      if (this.state.subscribedBoardId !== null) this.resyncPending = true;
+    }
     this.patch({ status: 'live' });
     this.sendJson({ type: 'listBoards' });
     const boardId = this.state.subscribedBoardId;
@@ -602,8 +616,15 @@ export class SyncClient {
       return;
     }
     if (!this.alive(generation) || !isRecord(parsed) || typeof parsed.type !== 'string') return;
-    if (parsed.type === 'error' && parsed.code === 'forbidden') {
-      this.enterForbidden(generation);
+    if (parsed.type === 'error') {
+      if (parsed.code === 'forbidden') {
+        this.enterForbidden(generation);
+      } else if (parsed.code === 'not_found') {
+        const failedBoardId = isNonEmpty(parsed.boardId) ? parsed.boardId : this.state.subscribedBoardId;
+        if (failedBoardId !== null && failedBoardId === this.state.subscribedBoardId) {
+          this.handleSubscribeFailure(failedBoardId);
+        }
+      }
       return;
     }
     if (parsed.type === 'boards') this.applyBoards(parsed);
@@ -642,8 +663,27 @@ export class SyncClient {
         return;
       }
       if (this.reads.has(message.requestId)) this.finishRead(message.requestId, null);
-      else this.applyRejected(message);
+      else if (this.pending.has(message.requestId)) this.applyRejected(message);
+      else if (this.state.board === null && this.state.subscribedBoardId !== null) {
+        this.handleSubscribeFailure(this.state.subscribedBoardId);
+      }
     }
+  }
+
+  private handleSubscribeFailure(failedBoardId: string): void {
+    const currentId = this.state.boards?.current?.boardId ?? null;
+    if (currentId !== null && currentId !== failedBoardId) {
+      this.open(currentId);
+      return;
+    }
+    this.version = null;
+    this.resyncPending = false;
+    this.patch({
+      subscribedBoardId: null,
+      board: null,
+      ward: null,
+      proposal: null,
+    });
   }
 
   private onError(generation: number, socket: WebSocketLike): void {
@@ -661,6 +701,16 @@ export class SyncClient {
   private applyBoards(message: Record<string, unknown>): void {
     const current = readCurrent(message.current);
     if (current === undefined || !Array.isArray(message.proposals)) return;
+    const prevCurrent = this.state.boards?.current ?? null;
+    if (
+      prevCurrent !== null &&
+      (current === null ||
+        prevCurrent.boardId !== current.boardId ||
+        prevCurrent.importVersion !== current.importVersion ||
+        prevCurrent.importedAt !== current.importedAt)
+    ) {
+      this.baselines.clear();
+    }
     const proposals: ProposalSummary[] = [];
     for (const item of message.proposals) {
       const summary = readProposalSummary(item);
@@ -804,7 +854,11 @@ export class SyncClient {
   private sendJson(message: { type: 'listBoards' } | { type: 'subscribe'; boardId: string }): void {
     const socket = this.socket;
     if (socket === null || socket.readyState !== 1) return;
-    socket.send(JSON.stringify(message));
+    try {
+      socket.send(JSON.stringify(message));
+    } catch {
+      // Socket is closing or broken; onclose/onerror will handle reconnect.
+    }
   }
 
   private request<T>(build: (requestId: string) => object): Promise<T | null> {
@@ -822,7 +876,11 @@ export class SyncClient {
         },
         timer,
       });
-      socket.send(JSON.stringify(build(requestId)));
+      try {
+        socket.send(JSON.stringify(build(requestId)));
+      } catch {
+        this.finishRead(requestId, null);
+      }
     });
   }
 
@@ -845,7 +903,11 @@ export class SyncClient {
         timer,
         reply,
       });
-      socket.send(JSON.stringify(build(requestId)));
+      try {
+        socket.send(JSON.stringify(build(requestId)));
+      } catch {
+        this.finishResult(requestId, REQUEST_OFFLINE);
+      }
     });
   }
 
@@ -857,12 +919,13 @@ export class SyncClient {
     waiter.resolve(result);
   }
 
-  private settleReply(reply: ResultReply, result: StoredResult): void {
-    const requestIds: string[] = [];
+  private settleOldestReply(reply: ResultReply, result: StoredResult): void {
     for (const [requestId, waiter] of this.results) {
-      if (waiter.reply === reply) requestIds.push(requestId);
+      if (waiter.reply === reply) {
+        this.finishResult(requestId, result);
+        return;
+      }
     }
-    for (const requestId of requestIds) this.finishResult(requestId, result);
   }
 
   private finishRead(requestId: unknown, value: Me | Board | Settings | null): void {
@@ -898,8 +961,16 @@ export class SyncClient {
     const settings: Settings = { showNeedsApproval: message.showNeedsApproval };
     this.patch({ settings });
     this.finishRead(message.requestId, settings);
-    // setShowNeedsApproval is answered by a broadcast whose requestId is empty.
-    if (message.requestId === '') this.settleReply('settings', { ok: true });
+    if (typeof message.requestId === 'string' && message.requestId !== '') {
+      const waiter = this.results.get(message.requestId);
+      if (waiter !== undefined && waiter.reply === 'settings') {
+        this.finishResult(message.requestId, { ok: true });
+      }
+    } else if (message.requestId === '') {
+      // setShowNeedsApproval is answered by a broadcast whose requestId is empty;
+      // settle only the oldest settings waiter so overlapping calls stay independent.
+      this.settleOldestReply('settings', { ok: true });
+    }
   }
 
   private applyMe(message: Record<string, unknown>): void {
@@ -928,7 +999,10 @@ export class SyncClient {
     const requestId = typeof message.requestId === 'string' ? message.requestId : '';
     const waiter = this.results.get(requestId);
     if (waiter === undefined || waiter.reply !== 'proposalCreated') return;
-    if (!isNonEmpty(message.proposalId) || !isNonEmpty(message.boardId)) return;
+    if (!isNonEmpty(message.proposalId) || !isNonEmpty(message.boardId)) {
+      this.finishResult(requestId, BAD_REPLY('proposalCreated'));
+      return;
+    }
     this.finishResult(requestId, {
       ok: true,
       proposalId: message.proposalId,
@@ -982,11 +1056,16 @@ export class SyncClient {
   }
 
   private applyAccess(message: Record<string, unknown>): void {
-    const access = readAccess(message);
-    if (access === null) return;
-    this.patch({ access });
     const requestId = typeof message.requestId === 'string' ? message.requestId : '';
     const waiter = this.results.get(requestId);
+    const access = readAccess(message);
+    if (access === null) {
+      if (waiter !== undefined && waiter.reply === 'access') {
+        this.finishResult(requestId, BAD_REPLY('access'));
+      }
+      return;
+    }
+    this.patch({ access });
     if (waiter === undefined || waiter.reply !== 'access') return;
     this.finishResult(requestId, {
       ok: true,
@@ -995,10 +1074,14 @@ export class SyncClient {
     });
   }
 
-  private rejectPending(): void {
+  private settlePending(outcome: OpOutcome): void {
     const waiters = [...this.pending.values()];
     this.pending.clear();
-    for (const resolve of waiters) resolve(OFFLINE);
+    for (const resolve of waiters) resolve(outcome);
+  }
+
+  private rejectPending(): void {
+    this.settlePending(OFFLINE);
     const reads = [...this.reads.entries()];
     this.reads.clear();
     for (const [, waiter] of reads) {

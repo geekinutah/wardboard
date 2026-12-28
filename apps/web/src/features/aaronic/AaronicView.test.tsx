@@ -85,6 +85,7 @@ function renderAaronic(overrides: Partial<AaronicViewProps> = {}) {
     baseline: overrides.baseline === undefined ? data.proposal.baseline : overrides.baseline,
     boardGroupId: overrides.boardGroupId ?? boardGroupByKey(board, 'aaronic_priesthood'),
     readOnly: overrides.readOnly ?? false,
+    removed: overrides.removed,
     onSetOversight,
     onOpenBishopric,
   };
@@ -240,5 +241,66 @@ describe('AaronicView', () => {
     const region = screen.getByRole('region', { name: 'Deacons Quorum' });
     expect(within(region).getByText('+ Proposed')).toBeInTheDocument();
     expect(within(region).getByText('Liv Example')).toBeInTheDocument();
+  });
+
+  it('B-104: quorum columns carry data-zoom-target for Level 3 drill-down', () => {
+    const { props } = renderAaronic();
+    const priests = callingGroupByKey(props.board, 'priests_quorum');
+    const teachers = callingGroupByKey(props.board, 'teachers_quorum');
+    const deacons = callingGroupByKey(props.board, 'deacons_quorum');
+
+    expect(screen.getByRole('region', { name: 'Priests Quorum' })).toHaveAttribute(
+      'data-zoom-target',
+      `group:${priests.id}`,
+    );
+    expect(screen.getByRole('region', { name: 'Teachers Quorum' })).toHaveAttribute(
+      'data-zoom-target',
+      `group:${teachers.id}`,
+    );
+    expect(screen.getByRole('region', { name: 'Deacons Quorum' })).toHaveAttribute(
+      'data-zoom-target',
+      `group:${deacons.id}`,
+    );
+  });
+
+  it('B-104: renders RemovedCard for removed members and removed positions when removed state is passed', () => {
+    const data = buildPreviewData();
+    const board = data.proposal.board;
+    const teachers = callingGroupByKey(board, 'teachers_quorum');
+    const assignments = Object.values(board.assignments).filter((item) => item.groupId === teachers.id && item.enabled);
+    const positions = Object.values(board.positions).filter((pos) =>
+      assignments.some((a) => a.id === pos.assignmentId),
+    );
+    const filledPos = required(
+      positions.find((pos) => board.placements[pos.id] !== undefined),
+      'expected a filled Teachers Quorum position',
+    );
+    const filledMemberId = required(board.placements[filledPos.id], 'missing occupant');
+    const otherPos = required(
+      positions.find((pos) => pos.id !== filledPos.id),
+      'expected a second Teachers Quorum position',
+    );
+
+    renderAaronic({
+      board,
+      ward: data.ward,
+      removed: {
+        members: [{ memberId: filledMemberId, positionIds: [filledPos.id] }],
+        positions: [otherPos.id],
+      },
+    });
+
+    const region = screen.getByRole('region', { name: 'Teachers Quorum' });
+    const memberCard = required(
+      region.querySelector<HTMLElement>(`[data-position-id="${filledPos.id}"]`),
+      'missing removed member card',
+    );
+    expect(memberCard).toHaveTextContent('Removed from Current');
+
+    const posCard = required(
+      region.querySelector<HTMLElement>(`[data-position-id="${otherPos.id}"]`),
+      'missing removed position card',
+    );
+    expect(posCard).toHaveTextContent('Position removed from Current');
   });
 });

@@ -6,8 +6,9 @@ import '../features/settings/settings.css';
 import './import-section.css';
 import { postRestore } from './restore-client.ts';
 
-function formatCurrentDate(createdAt: string): string {
+function formatCurrentDate(createdAt: string): string | null {
   const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return null;
   return new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC',
     month: 'short',
@@ -23,6 +24,7 @@ function reloadAfterRestore(): void {
 /** Restore a backup onto a ward that has no Current yet. Admin only. */
 export function RestoreSection({ onRestored = reloadAfterRestore }: { onRestored?: () => void }): ReactElement {
   const headingId = useId();
+  const dialogTitleId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [checkingFileName, setCheckingFileName] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -128,13 +130,13 @@ export function RestoreSection({ onRestored = reloadAfterRestore }: { onRestored
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="restore-confirm-dialog-title"
+            aria-labelledby={dialogTitleId}
             className="wb-settings-dialog"
             onClick={(event) => {
               event.stopPropagation();
             }}
           >
-            <h3 id="restore-confirm-dialog-title" className="wb-settings-dialog-title">
+            <h3 id={dialogTitleId} className="wb-settings-dialog-title">
               Restore {pendingRestore.file.name}?
             </h3>
             <div className="wb-settings-summary-chips">
@@ -145,7 +147,10 @@ export function RestoreSection({ onRestored = reloadAfterRestore }: { onRestored
               <span className="wb-settings-chip">{pendingRestore.summary.users} users</span>
               <span className="wb-settings-chip">
                 {pendingRestore.summary.hasCurrent
-                  ? `Current from ${formatCurrentDate(pendingRestore.summary.createdAt)}`
+                  ? (() => {
+                      const formatted = formatCurrentDate(pendingRestore.summary.createdAt);
+                      return formatted === null ? 'Current board' : `Current from ${formatted}`;
+                    })()
                   : 'No Current board'}
               </span>
             </div>

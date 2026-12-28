@@ -175,4 +175,26 @@ describe('PhoneProfileSheet', () => {
     });
     expect(upload).toHaveBeenCalledTimes(1);
   });
+
+  it('B-104: broken portrait img falls back to initials avatar on error', () => {
+    renderSheet({ member: member({ photoRef: 'broken.png' }), currentUrl: '/api/photos/broken.png' });
+    const portrait = screen.getByRole('img', { name: 'Nia Sample' });
+    fireEvent.error(portrait);
+
+    expect(screen.queryByRole('img', { name: 'Nia Sample' })).not.toBeInTheDocument();
+    expect(screen.getByText(initials('Nia Sample'))).toBeVisible();
+  });
+
+  it('B-104: surfaces unexpected onSaveNote rejection as an alert', async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderSheet({
+      onSaveNote: () => Promise.reject(new Error('network exploded')),
+    });
+    await user.type(screen.getByRole('textbox', { name: 'Note' }), 'New note');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the note: network exploded');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
 });

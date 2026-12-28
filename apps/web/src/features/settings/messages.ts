@@ -19,6 +19,8 @@ export function accessErrorText(code: AccessErrorCode): string {
       return "That person's access was already removed.";
     case 'offline':
       return 'Not connected. Try again when the connection is back.';
+    case 'unknown':
+      return 'Something went wrong. Please try again.';
     default:
       return assertNever(code);
   }

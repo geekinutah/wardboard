@@ -773,5 +773,59 @@ describe('desktop editing layer', () => {
       renderShell(harness);
       expect(screen.getByRole('searchbox', { name: 'Search people, callings, tags' })).toBeInTheDocument();
     });
+
+    it('B-104: All proposals & Current proactively fetches unvisited listed boards', async () => {
+      const user = userEvent.setup();
+      const harness = mount();
+      const socket = renderShell(harness);
+      const unvisited = buildFixtureProposal(current, fixture.ward, {
+        id: proposalId('pr-unvisited'),
+        name: 'Unvisited plan',
+        tabOrder: 1,
+      });
+      const livestream = assignmentIn(unvisited.board, 'Other Ward Callings', 'Livestream Coordinator');
+      const unvisitedBoard = withAssignmentTitle(unvisited.board, livestream, 'Unique Unvisited Calling');
+
+      showBoards(socket, [summaryOf({ ...unvisited, board: unvisitedBoard })]);
+      showSnapshot(socket, current, fixture.ward, null);
+
+      // Never switched to Unvisited plan tab; search directly across All proposals & Current.
+      await user.type(screen.getByRole('searchbox', { name: 'Search people, callings, tags' }), 'Unique Unvisited');
+      await user.click(screen.getByRole('button', { name: 'All proposals & Current' }));
+
+      const req = typedFrames(harness.sockets, 'getBoard').find((f) => f.boardId === unvisitedBoard.id);
+      expect(req).toBeDefined();
+      if (req === undefined || typeof req.requestId !== 'string') throw new Error('expected getBoard for unvisited');
+
+      await act(async () => {
+        socket.receive({ type: 'board', requestId: req.requestId, board: unvisitedBoard });
+        await Promise.resolve();
+      });
+
+      expect(
+        within(screen.getByRole('listbox', { name: 'Search results' })).getByRole('option', {
+          name: /Unique Unvisited Calling/,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it('B-104: filter highlight marks matching board and dugout elements inside EditingLayer', async () => {
+      const proposal = buildFixtureProposal(current, fixture.ward);
+      const { user } = await openProposal(proposal, fixture.ward);
+      const ivy = memberNamed(fixture.ward, 'Ivy Notreal');
+
+      // Activate the "No calling" filter chip (Ivy Notreal has no calling and sits in the dugout).
+      await user.click(screen.getByRole('button', { name: 'No calling' }));
+
+      const layer = document.querySelector('.editing-layer');
+      expect(layer).toHaveAttribute('data-search-filter-active', 'true');
+      const ivyRow = await dugoutRow(user, ivy);
+      expect(ivyRow).toHaveAttribute('data-search-highlighted', 'true');
+
+      // Turning off the filter clears the highlight.
+      await user.click(screen.getByRole('button', { name: /No calling/ }));
+      expect(layer).not.toHaveAttribute('data-search-filter-active');
+      expect(ivyRow).not.toHaveAttribute('data-search-highlighted');
+    });
   });
 });

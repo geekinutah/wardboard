@@ -106,6 +106,7 @@ export function renderBoardLevel(levelCamera: Camera, ctx: BoardLevelContext): R
           baseline={ctx.baseline}
           boardGroupId={orgId}
           readOnly={ctx.readOnly}
+          removed={ctx.removed}
           onSetOversight={ctx.onSetOversight}
           onOpenBishopric={onOpenBishopric}
         />

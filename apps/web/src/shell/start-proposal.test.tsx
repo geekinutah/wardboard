@@ -3,7 +3,7 @@ import type { ProposalSummary } from '@wardboard/server';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HealthClient, HealthResponse } from '../health.ts';
 import { buildPreviewData } from '../preview/data.ts';
 import { SyncClient, type SyncDeps, type WebSocketLike } from '../sync/client.ts';
@@ -391,6 +391,72 @@ describe('start proposal', () => {
     expect(typedFrames(harness.sockets, 'subscribe')).toEqual([
       { type: 'subscribe', boardId: data.current.id },
     ]);
+  });
+
+  it('B-104: socket disconnect between proposalCreated and boards settles waitForBoard instead of hanging on Creating…', async () => {
+    const user = userEvent.setup();
+    const { socket } = openCurrent();
+    await user.click(screen.getByRole('button', { name: '+ Start proposal' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Drop plan');
+    await user.click(screen.getByRole('button', { name: 'Create proposal' }));
+    await receiveCreated(socket, 'req-2', FALL_PROPOSAL, FALL_BOARD);
+
+    expect(screen.getByRole('button', { name: 'Creating…' })).toBeInTheDocument();
+
+    await act(async () => {
+      socket.close(1006);
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    });
+
+    const dialog = screen.getByRole('dialog', { name: 'Start a proposal' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/connection lost/i);
+    expect(within(dialog).getByRole('button', { name: 'Create proposal' })).toBeEnabled();
+  });
+
+  it('B-104: waitForBoard times out cleanly if boards never lists the new proposal', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { socket } = openCurrent();
+      await user.click(screen.getByRole('button', { name: '+ Start proposal' }));
+      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Timeout plan');
+      await user.click(screen.getByRole('button', { name: 'Create proposal' }));
+      await receiveCreated(socket, 'req-2', FALL_PROPOSAL, FALL_BOARD);
+
+      expect(screen.getByRole('button', { name: 'Creating…' })).toBeInTheDocument();
+
+      await act(async () => {
+        vi.advanceTimersByTime(11_000);
+        for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+      });
+
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create proposal' })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('B-104: unmounting StartProposal while waitForBoard is pending cleans up listener without opening', async () => {
+    const user = userEvent.setup();
+    const { harness, socket } = openCurrent();
+    await user.click(screen.getByRole('button', { name: '+ Start proposal' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Unmount plan');
+    await user.click(screen.getByRole('button', { name: 'Create proposal' }));
+    await receiveCreated(socket, 'req-2', FALL_PROPOSAL, FALL_BOARD);
+
+    cleanup();
+
+    await act(async () => {
+      socket.receive({
+        type: 'boards',
+        current: currentInfo(),
+        proposals: [springSummary, createdSummary(FALL_PROPOSAL, 'Unmount plan', FALL_BOARD, 1)],
+      });
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    });
+
+    expect(typedFrames(harness.sockets, 'subscribe').map((frame) => frame.boardId)).not.toContain(FALL_BOARD);
   });
 });
 

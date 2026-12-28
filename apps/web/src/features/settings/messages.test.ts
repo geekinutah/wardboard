@@ -12,6 +12,7 @@ describe('accessErrorText', () => {
     last_admin: "You're the only admin. Make someone else an admin first.",
     revoked: "That person's access was already removed.",
     offline: 'Not connected. Try again when the connection is back.',
+    unknown: 'Something went wrong. Please try again.',
   };
 
   it.each(Object.entries(expected) as [AccessErrorCode, string][])(

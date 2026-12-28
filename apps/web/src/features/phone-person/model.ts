@@ -26,6 +26,7 @@ export interface PhonePersonSheetModel {
   readonly externalCallings: readonly { readonly unit: string; readonly title: string }[];
   readonly callings: readonly PhonePersonCallingRow[];
   readonly inExplicitDugout: boolean;
+  readonly inImplicitDugout?: boolean;
 }
 
 export interface PhoneVacantDestinationRow {
@@ -77,6 +78,8 @@ export function buildPersonSheetModel(
   });
 
   const inExplicitDugout = board.dugoutInclusions.includes(memberId as MemberId);
+  const inImplicitDugout =
+    !inExplicitDugout && dugout(board, ward).some((entry) => entry.memberId === member.id);
 
   return {
     memberId: member.id,
@@ -87,6 +90,7 @@ export function buildPersonSheetModel(
     externalCallings: member.externalCallings,
     callings,
     inExplicitDugout,
+    inImplicitDugout,
   };
 }
 

@@ -32,7 +32,7 @@ export function AcceptedMode({
   onExit,
 }: AcceptedModeProps): ReactElement {
   const client = useSyncClient();
-  const { boards } = useSync();
+  const { boards, status } = useSync();
 
   const history = useMemo(
     () =>
@@ -55,7 +55,7 @@ export function AcceptedMode({
   const entryKey = entry === undefined ? '' : `${String(entry.version)}|${entry.status}|${entry.acceptedAt ?? ''}`;
 
   useEffect(() => {
-    if (selectedId === null) return;
+    if (selectedId === null || status !== 'live') return;
     let cancelled = false;
     void client.getProposal(selectedId).then((result) => {
       if (cancelled) return;
@@ -69,7 +69,7 @@ export function AcceptedMode({
     return () => {
       cancelled = true;
     };
-  }, [client, selectedId, entryKey]);
+  }, [client, selectedId, entryKey, status]);
 
   const onSetStatus = useCallback(
     async (status: 'draft' | 'accepted'): Promise<RequestResult> => {
@@ -108,6 +108,9 @@ export function AcceptedMode({
   if (selectedId !== null && detail === null && refusal === null) {
     return (
       <div className="shell-body">
+        <button type="button" className="wb-accepted-back" onClick={onExit}>
+          {'\u2190 Back to board'}
+        </button>
         <p className="shell-loading">Loading…</p>
       </div>
     );

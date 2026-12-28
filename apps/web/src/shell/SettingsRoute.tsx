@@ -69,7 +69,7 @@ function isAccessCode(code: string): code is AccessErrorCode {
 
 function toActionResult(result: RequestResult): ActionResult {
   if (result.ok) return { ok: true };
-  return { ok: false, code: isAccessCode(result.code) ? result.code : 'forbidden' };
+  return { ok: false, code: isAccessCode(result.code) ? result.code : 'unknown' };
 }
 
 function buildActions(client: SyncClient): SettingsActions {

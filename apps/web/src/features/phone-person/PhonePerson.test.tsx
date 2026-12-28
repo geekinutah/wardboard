@@ -193,6 +193,42 @@ describe('PhonePersonSheet', () => {
     await user.click(screen.getByRole('button', { name: 'Profile, note & photo' }));
     expect(onOpenProfile).toHaveBeenCalledTimes(1);
   });
+
+  it('B-104: uses Current wording on Current board instead of "in this proposal"', () => {
+    render(
+      <PhonePersonSheet
+        model={{ ...sampleJoModel, callings: [] }}
+        boardName="Current"
+        editable={false}
+        onStartMove={vi.fn()}
+        onRelease={vi.fn()}
+        onAddToDugout={vi.fn()}
+        onOpenProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('No callings in Current.')).toBeInTheDocument();
+    expect(screen.queryByText('No callings in this proposal.')).not.toBeInTheDocument();
+  });
+
+  it('B-104: hides Add to dugout when member is already implicitly in dugout', () => {
+    render(
+      <PhonePersonSheet
+        model={{ ...sampleJoModel, callings: [], inExplicitDugout: false }}
+        boardName="Spring adjustments"
+        editable={true}
+        onStartMove={vi.fn()}
+        onRelease={vi.fn()}
+        onAddToDugout={vi.fn()}
+        onPlaceFromDugout={vi.fn()}
+        onOpenProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /Add to dugout/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('PhoneMoveSheet', () => {

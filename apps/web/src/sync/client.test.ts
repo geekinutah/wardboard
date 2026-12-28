@@ -568,4 +568,140 @@ describe('SyncClient', () => {
     expect(waiting.sockets).toHaveLength(1);
     expect(waiting.client.getState().status).not.toBe('live');
   });
+
+  it('B-024: open switching boards settles pending send waiters and ignores late commit for old board', async () => {
+    const { client, sockets } = harness();
+    client.start();
+    const socket = requireSocket(sockets);
+    socket.open();
+    client.open('board-1');
+    socket.receive(snapshot(board('board-1', 1)));
+
+    const pending = client.send('moveToDugout', { memberId: 'm-1', from: 'p-1' });
+    client.open('board-2');
+
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      code: 'cancelled',
+      message: 'subscription changed before commit arrived',
+    });
+
+    const board2 = board('board-2', 1, { 'p-2': 'm-2' });
+    socket.receive(snapshot(board2));
+    // Late commit for board-1 must not touch visible board-2.
+    socket.receive(committed(board('board-1', 2, {}), 'req-1'));
+    expect(client.getState().board).toEqual(board2);
+    expect(client.getState().subscribedBoardId).toBe('board-2');
+  });
+
+  it('B-104: rejected subscribe falls back to Current instead of hanging', () => {
+    const { client, sockets } = harness();
+    client.start();
+    const socket = requireSocket(sockets);
+    socket.open();
+    socket.receive({
+      type: 'boards',
+      current: {
+        boardId: 'board-current',
+        version: 1,
+        importVersion: 'v1',
+        importedAt: '2026-07-01T00:00:00.000Z',
+      },
+      proposals: [],
+    });
+
+    client.open('board-deleted');
+    expect(client.getState().subscribedBoardId).toBe('board-deleted');
+
+    socket.receive({ type: 'error', code: 'not_found', boardId: 'board-deleted' });
+
+    expect(client.getState().subscribedBoardId).toBe('board-current');
+    expect(frames(socket).at(-1)).toEqual({ type: 'subscribe', boardId: 'board-current' });
+  });
+
+  it('B-104: unmatched rejected frame while loading board falls back to Current', () => {
+    const { client, sockets } = harness();
+    client.start();
+    const socket = requireSocket(sockets);
+    socket.open();
+    socket.receive({
+      type: 'boards',
+      current: {
+        boardId: 'board-current',
+        version: 1,
+        importVersion: 'v1',
+        importedAt: '2026-07-01T00:00:00.000Z',
+      },
+      proposals: [],
+    });
+
+    client.open('board-gone');
+    socket.receive({ type: 'rejected', requestId: '', code: 'not_found', message: 'board does not exist' });
+
+    expect(client.getState().subscribedBoardId).toBe('board-current');
+    expect(frames(socket).at(-1)).toEqual({ type: 'subscribe', boardId: 'board-current' });
+  });
+
+  it('B-104: baselines cache clears on stop, reconnect, and restore', async () => {
+    const { client, sockets, advance } = harness();
+    client.start();
+    let socket = requireSocket(sockets);
+    socket.open();
+
+    const baselineBoard = { id: 'base-1', kind: 'baseline', version: 0, placements: {} } as unknown as Board;
+    const first = client.fetchBoard('base-1');
+    socket.receive({ type: 'board', requestId: 'req-1', board: baselineBoard });
+    await expect(first).resolves.toEqual(baselineBoard);
+
+    // Cached during the same session.
+    const cached = await client.fetchBoard('base-1');
+    expect(cached).toEqual(baselineBoard);
+    expect(frames(socket).filter((frame) => isRecord(frame) && frame.type === 'getBoard')).toHaveLength(1);
+
+    // Reconnect clears baselines cache.
+    socket.close(1006);
+    advance(1000);
+    socket = requireSocket(sockets);
+    socket.open();
+    const afterReconnect = client.fetchBoard('base-1');
+    expect(frames(socket).filter((frame) => isRecord(frame) && frame.type === 'getBoard')).toHaveLength(1);
+    socket.receive({ type: 'board', requestId: 'req-2', board: baselineBoard });
+    await expect(afterReconnect).resolves.toEqual(baselineBoard);
+
+    // Restore / replaced Current board in boards push clears baselines cache.
+    socket.receive({
+      type: 'boards',
+      current: {
+        boardId: 'cur-1',
+        version: 1,
+        importVersion: 'v1',
+        importedAt: '2026-07-01T00:00:00.000Z',
+      },
+      proposals: [],
+    });
+    socket.receive({
+      type: 'boards',
+      current: {
+        boardId: 'cur-2',
+        version: 1,
+        importVersion: 'v2',
+        importedAt: '2026-07-02T00:00:00.000Z',
+      },
+      proposals: [],
+    });
+    const afterRestore = client.fetchBoard('base-1');
+    expect(frames(socket).filter((frame) => isRecord(frame) && frame.type === 'getBoard')).toHaveLength(2);
+    socket.receive({ type: 'board', requestId: 'req-3', board: baselineBoard });
+    await expect(afterRestore).resolves.toEqual(baselineBoard);
+
+    // stop() clears baselines cache.
+    client.stop();
+    client.start();
+    socket = requireSocket(sockets);
+    socket.open();
+    const afterStop = client.fetchBoard('base-1');
+    expect(frames(socket).filter((frame) => isRecord(frame) && frame.type === 'getBoard')).toHaveLength(1);
+    socket.receive({ type: 'board', requestId: 'req-4', board: baselineBoard });
+    await expect(afterStop).resolves.toEqual(baselineBoard);
+  });
 });

@@ -53,6 +53,8 @@ export type SearchBoxProps = {
   onAddToDugout: (request: AddToDugoutRequest) => void;
   onHighlight: (highlight: SearchHighlight) => void;
   onClose: () => void;
+  /** Called when the user switches between active-board and all-boards search. */
+  onScopeChange?: (wide: boolean) => void;
 };
 
 type FilterState = {
@@ -137,11 +139,15 @@ function tagsInNameOrder(ward: Ward): readonly { id: TagId; name: string }[] {
     );
 }
 
-function placementText(person: PersonResult): string {
-  if (person.placements.length === 0) {
-    return 'No calling';
+function placementText(person: PersonResult, ward: Ward): string {
+  if (person.placements.length > 0) {
+    return person.placements.map((placement) => placement.title).join(' · ');
   }
-  return person.placements.map((placement) => placement.title).join(' · ');
+  const member = ward.members[person.memberId];
+  if (member !== undefined && member.externalCallings.length > 0) {
+    return member.externalCallings.map((calling) => `${calling.unit} · ${calling.title}`).join(' · ');
+  }
+  return 'No calling';
 }
 
 function inActiveDugout(person: PersonResult, activeId: BoardId): boolean {
@@ -321,6 +327,7 @@ export function SearchBox({
   onAddToDugout,
   onHighlight,
   onClose,
+  onScopeChange,
 }: SearchBoxProps): ReactElement {
   const listboxId = useId();
   const [query, setQuery] = useState('');
@@ -505,7 +512,7 @@ export function SearchBox({
             {name}
             {category === null ? null : <span className="wb-search-kind">{` · ${category}`}</span>}
           </span>
-          <span className="wb-search-meta">{placementText(person)}</span>
+          <span className="wb-search-meta">{placementText(person, ward)}</span>
         </span>
         {dugout ? <span className="wb-search-badge">In dugout</span> : null}
         {canAdd ? (
@@ -618,6 +625,7 @@ export function SearchBox({
                 label={singleScopeLabel(active.kind)}
                 onClick={() => {
                   setWide(false);
+                  onScopeChange?.(false);
                 }}
               />
               <ScopeButton
@@ -625,6 +633,7 @@ export function SearchBox({
                 label="All proposals & Current"
                 onClick={() => {
                   setWide(true);
+                  onScopeChange?.(true);
                 }}
               />
             </div>

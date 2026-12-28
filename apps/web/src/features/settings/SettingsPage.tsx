@@ -28,8 +28,9 @@ function getInitials(name: string): string {
   return (c1 + c2).toUpperCase() || '?';
 }
 
-function formatCurrentDate(createdAt: string): string {
+function formatCurrentDate(createdAt: string): string | null {
   const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return null;
   return new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC',
     month: 'short',
@@ -68,8 +69,9 @@ export function SettingsPage({
   const [selectedTransferTarget, setSelectedTransferTarget] = useState<string | null>(null);
   const [isTransferring, setIsTransferring] = useState(false);
 
-  // Presentation switch pending
+  // Presentation switch pending & error
   const [isTogglingApproval, setIsTogglingApproval] = useState(false);
+  const [presentationError, setPresentationError] = useState<string | null>(null);
 
   // Backup & restore state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -85,10 +87,12 @@ export function SettingsPage({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (userToRemove) {
-          setUserToRemove(null);
+          if (!isRemovingUser) setUserToRemove(null);
         } else if (showTransferDialog) {
-          setShowTransferDialog(false);
-          setSelectedTransferTarget(null);
+          if (!isTransferring) {
+            setShowTransferDialog(false);
+            setSelectedTransferTarget(null);
+          }
         } else if (pendingRestore && !isApplyingRestore) {
           setPendingRestore(null);
           setRestoreDialogError(null);
@@ -100,7 +104,7 @@ export function SettingsPage({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [userToRemove, showTransferDialog, pendingRestore, isApplyingRestore]);
+  }, [userToRemove, isRemovingUser, showTransferDialog, isTransferring, pendingRestore, isApplyingRestore]);
 
   // Active users & sole admin calculation
   const activeUsers = access ? access.users.filter((u) => u.revokedAt === null) : [];
@@ -206,8 +210,12 @@ export function SettingsPage({
   const handleToggleNeedsApproval = async () => {
     if (!isAdmin || isTogglingApproval) return;
     setIsTogglingApproval(true);
+    setPresentationError(null);
     try {
-      await actions.setShowNeedsApproval(!showNeedsApproval);
+      const result = await actions.setShowNeedsApproval(!showNeedsApproval);
+      if (!result.ok) {
+        setPresentationError(accessErrorText(result.code));
+      }
     } finally {
       setIsTogglingApproval(false);
     }
@@ -255,6 +263,9 @@ export function SettingsPage({
   };
 
   const switchLabelId = useId();
+  const removeDialogTitleId = useId();
+  const transferDialogTitleId = useId();
+  const restoreDialogTitleId = useId();
 
   return (
     <main aria-labelledby="settings-heading" className="wb-settings-page">
@@ -556,6 +567,11 @@ export function SettingsPage({
                 </button>
               </div>
             </div>
+            {presentationError ? (
+              <div role="alert" className="wb-settings-alert">
+                {presentationError}
+              </div>
+            ) : null}
           </section>
 
           {/* Section 3: Backup & restore */}
@@ -638,19 +654,19 @@ export function SettingsPage({
         <div
           className="wb-settings-backdrop"
           onClick={() => {
-            setUserToRemove(null);
+            if (!isRemovingUser) setUserToRemove(null);
           }}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="remove-access-dialog-title"
+            aria-labelledby={removeDialogTitleId}
             className="wb-settings-dialog"
             onClick={(e) => {
               e.stopPropagation();
             }}
           >
-            <h3 id="remove-access-dialog-title" className="wb-settings-dialog-title">
+            <h3 id={removeDialogTitleId} className="wb-settings-dialog-title">
               Remove access for {userToRemove.displayName}?
             </h3>
             <p className="wb-settings-dialog-text">
@@ -687,20 +703,22 @@ export function SettingsPage({
         <div
           className="wb-settings-backdrop"
           onClick={() => {
-            setShowTransferDialog(false);
-            setSelectedTransferTarget(null);
+            if (!isTransferring) {
+              setShowTransferDialog(false);
+              setSelectedTransferTarget(null);
+            }
           }}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="transfer-admin-dialog-title"
+            aria-labelledby={transferDialogTitleId}
             className="wb-settings-dialog"
             onClick={(e) => {
               e.stopPropagation();
             }}
           >
-            <h3 id="transfer-admin-dialog-title" className="wb-settings-dialog-title">
+            <h3 id={transferDialogTitleId} className="wb-settings-dialog-title">
               Transfer admin
             </h3>
             <div className="wb-settings-radio-list">
@@ -763,13 +781,13 @@ export function SettingsPage({
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="restore-confirm-dialog-title"
+            aria-labelledby={restoreDialogTitleId}
             className="wb-settings-dialog"
             onClick={(e) => {
               e.stopPropagation();
             }}
           >
-            <h3 id="restore-confirm-dialog-title" className="wb-settings-dialog-title">
+            <h3 id={restoreDialogTitleId} className="wb-settings-dialog-title">
               Restore {pendingRestore.file.name}?
             </h3>
 
@@ -783,7 +801,10 @@ export function SettingsPage({
               <span className="wb-settings-chip">{pendingRestore.summary.users} users</span>
               <span className="wb-settings-chip">
                 {pendingRestore.summary.hasCurrent
-                  ? `Current from ${formatCurrentDate(pendingRestore.summary.createdAt)}`
+                  ? (() => {
+                      const formatted = formatCurrentDate(pendingRestore.summary.createdAt);
+                      return formatted === null ? 'Current board' : `Current from ${formatted}`;
+                    })()
                   : 'No Current board'}
               </span>
             </div>

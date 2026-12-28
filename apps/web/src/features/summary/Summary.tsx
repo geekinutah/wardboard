@@ -54,7 +54,9 @@ function downloadCsv(csvText: string, filename: string): void {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 export function Summary({ proposal, current, ward, importedAt, onExit }: SummaryProps): ReactElement {

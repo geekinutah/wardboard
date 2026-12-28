@@ -178,6 +178,7 @@ function PositionCard({
           <PersonCard
             name={memberName(ward, position.memberId)}
             tags={memberTagNames(ward, position.memberId)}
+            needsApproval={ward.members[position.memberId]?.needsApproval ?? false}
             proposed={position.proposed}
             removed={memberRemoved}
             photoUrl={portraitUrl(ward, position.memberId)}

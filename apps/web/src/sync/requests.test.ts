@@ -638,4 +638,106 @@ describe('sync request methods', () => {
       message: 'cannot edit',
     });
   });
+
+  it('B-034: overlapping setShowNeedsApproval calls settle only the oldest on an empty-requestId broadcast, and match non-empty requestId', async () => {
+    const { client, socket } = live();
+    const first = client.setShowNeedsApproval(true);
+    const second = client.setShowNeedsApproval(false);
+
+    let secondSettled = false;
+    const secondDone = second.then((result) => {
+      secondSettled = true;
+      return result;
+    });
+
+    // Empty-requestId broadcast settles ONLY the oldest settings waiter (`first`).
+    socket.receive({ type: 'settings', requestId: '', showNeedsApproval: true });
+    await expect(first).resolves.toEqual({ ok: true });
+    await Promise.resolve();
+    expect(secondSettled).toBe(false);
+
+    // Second request can still be rejected independently.
+    socket.receive({
+      type: 'rejected',
+      requestId: 'req-2',
+      code: 'forbidden',
+      message: 'no longer admin',
+    });
+    await expect(secondDone).resolves.toEqual({
+      ok: false,
+      code: 'forbidden',
+      message: 'no longer admin',
+    });
+
+    // Non-empty requestId matches strictly that requestId.
+    const third = client.setShowNeedsApproval(true);
+    const fourth = client.setShowNeedsApproval(false);
+    let thirdSettled = false;
+    const thirdDone = third.then((result) => {
+      thirdSettled = true;
+      return result;
+    });
+    socket.receive({ type: 'settings', requestId: 'req-4', showNeedsApproval: false });
+    await expect(fourth).resolves.toEqual({ ok: true });
+    await Promise.resolve();
+    expect(thirdSettled).toBe(false);
+    socket.receive({ type: 'settings', requestId: 'req-3', showNeedsApproval: true });
+    await expect(thirdDone).resolves.toEqual({ ok: true });
+  });
+
+  it('B-104: throwing socket.send in request(), requestResult(), and send() cleans up and resolves error instead of rejecting', async () => {
+    const { client, socket, advance } = live();
+    socket.receive({
+      type: 'snapshot',
+      boardId: 'board-1',
+      version: 1,
+      board: { id: 'board-1', version: 1, placements: {} },
+      ward: { id: 'ward-1' },
+      proposal: null,
+    });
+    client.open('board-1');
+    socket.receive({
+      type: 'snapshot',
+      boardId: 'board-1',
+      version: 1,
+      board: { id: 'board-1', version: 1, placements: {} },
+      ward: { id: 'ward-1' },
+      proposal: null,
+    });
+
+    socket.send = () => {
+      throw new Error('socket write failed');
+    };
+
+    await expect(client.whoami()).resolves.toBeNull();
+    await expect(client.invite('editor@example.test')).resolves.toEqual(OFFLINE);
+    await expect(client.send('moveToDugout', { memberId: 'm-1', from: 'p-1' })).resolves.toEqual(OFFLINE);
+
+    // Advancing past REPLY_MS must not throw or leave stale waiters.
+    advance(REPLY_MS + 1000);
+  });
+
+  it('B-104: malformed proposalCreated and access replies fail immediately with bad_reply instead of waiting 10s', async () => {
+    const { client, socket } = live();
+
+    const created = client.createProposal({
+      name: 'Fall plan',
+      rationale: null,
+      source: { kind: 'current' },
+    });
+    socket.receive({ type: 'proposalCreated', requestId: 'req-1', proposalId: '', boardId: '' });
+    await expect(created).resolves.toEqual({
+      ok: false,
+      code: 'bad_reply',
+      message: 'malformed proposalCreated reply',
+    });
+
+    const access = client.listAccess();
+    socket.receive({ type: 'access', requestId: 'req-2', users: 'bad', invitations: [] });
+    await expect(access).resolves.toEqual({
+      ok: false,
+      code: 'bad_reply',
+      message: 'malformed access reply',
+    });
+  });
 });
