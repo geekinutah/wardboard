@@ -19,6 +19,10 @@ May change:
 - `packages/core/test/rules/approval.test.ts`
 - `apps/server/test/store/members.test.ts`
 - `apps/web/src/preview/ward-fixture.ts`
+- `apps/web/src/features/aaronic/AaronicView.test.tsx`
+- `apps/web/src/features/phone-changes/model.test.ts`
+- `apps/web/e2e/accepted-mode.spec.ts`
+- `apps/web/e2e/gui/accepted-mode.capture.ts`
 - `apps/server/dev/seed-fixture.ts`
 - `apps/server/test/dev/**`
 - `apps/web/e2e/board-shell.spec.ts`
@@ -29,7 +33,7 @@ May change:
 - `apps/web/e2e/gui/phone-app.capture.ts`
 
 Must not change:
-- `packages/core/src/{model,ops,rules,derive,diff,search,summary,tags,util}/**`, `apps/web/src/{App.tsx,main.tsx,design,features,shell,sync}/**`, `apps/web/e2e/gui/phone-editing.capture.ts`, `apps/web/e2e/gui/phone-profile.capture.ts`, `apps/server/src/**`, `tools/**`, `scripts/**`, anything else
+- `packages/core/src/{model,ops,rules,derive,diff,search,summary,tags,util}/**`, `apps/web/src/{App.tsx,main.tsx,design,shell,sync}/**`, `apps/web/src/features/**/*.tsx` (except `AaronicView.test.tsx`), `apps/web/src/features/**/*.ts` (except `phone-changes/model.test.ts`), `apps/web/e2e/gui/phone-editing.capture.ts`, `apps/web/e2e/gui/phone-profile.capture.ts`, `apps/server/src/**`, `tools/**`, `scripts/**`, anything else
 
 New dependencies allowed: none.
 
