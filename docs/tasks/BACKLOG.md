@@ -89,7 +89,7 @@ observation / review finding
 | B-057 | P3 | web photos | candidate | Photo upload uses the browser's unstyled file input |
 | B-058 | P3 | core fixtures / e2e | candidate | The seeded fixture proposal has no edits, so browser tests never show a non-zero diff |
 | B-059 | P3 | web phone shell | candidate | Phone shell lacks the artboard's Live indicator, proposal options and switcher footnote |
-| B-060 | P2 | tools/collector | candidate | Collector follow-ups: .js not scanned by source rules, sign-out during fetches, stale-collection retention, CDN portrait host |
+| B-060 | P2 | tools/collector | accepted | Collector follow-ups: .js not scanned by source rules, sign-out during fetches, stale-collection retention, CDN portrait host |
 | B-061 | P2 | import / server | resolved | The first import can't run when there is no Current board |
 | B-062 | P3 | web import | candidate | The import review lists every identity row one at a time |
 | B-063 | P3 | web settings | candidate | The Admin badge in People & access is clipped at phone width |
@@ -135,5 +135,5 @@ observation / review finding
 | B-103 | P2 | web a11y | candidate | Desktop canvas lacks keyboard navigation; phone nests `<main>` and duplicate `<h1>`; modal focus-trap/Escape gaps |
 | B-104 | P2 | web sync / shell | candidate | Web sync and view correctness follow-ups (disconnect hangs, Safari CSV revoke, `SummaryMode` date, `AaronicView` removed state, `AcceptedMode` retry, search) |
 | B-105 | P2 | web build / architecture | candidate | Production bundle ships `/__gallery` and `/__preview/*` with no route code-splitting; `useSync`/`useMe` over-subscription and shell duplication |
-| B-106 | P2 | web e2e / fixtures | candidate | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
-| B-107 | P2 | docker / ci / docs | candidate | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |
+| B-106 | P2 | web e2e / fixtures | accepted | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
+| B-107 | P2 | docker / ci / docs | accepted | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |

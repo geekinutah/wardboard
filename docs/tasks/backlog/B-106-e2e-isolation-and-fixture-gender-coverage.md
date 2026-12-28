@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** web e2e / fixtures  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** —
+**Promoted to:** T-125 (partial: e2e isolation & project filtering)
 
 ## Finding
 

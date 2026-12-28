@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** tools/collector  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-29, T-061 implementer and verifiers (rounds 1–3)  
-**Promoted to:** —
+**Promoted to:** T-122 (partial: item 10)
 
 ## Finding
 

@@ -125,3 +125,7 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-119 | Admin photo-collection job | 8 — Directory photos from Settings | done | 1 | none |
 | T-120 | Settings collect and review | 8 — Directory photos from Settings | done | 3 | on the WardBoard computer, as Admin, Collect from the directory and sign in yourself in the window that opens there; Continue; do not type the Church password into WardBoard or a phone |
 | T-121 | Import guide for Settings collection | 8 — Directory photos from Settings | done | 1 | none |
+| T-122 | Fast Playwright browser check, collector test cleanup, and CI browser cache | — (test infrastructure, off-roadmap) | in progress | 0 | none |
+| T-123 | Machine-wide Docker smoke slot pool and signal cleanup | — (test infrastructure, off-roadmap) | in progress | 0 | none |
+| T-124 | Automated ledger, evidence, and active-scope overlap check | — (agent infra, off-roadmap) | in progress | 0 | none |
+| T-125 | Per-worker e2e server isolation and Playwright project filtering | — (test infrastructure, off-roadmap) | in progress | 0 | none |
