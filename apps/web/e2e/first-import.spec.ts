@@ -26,10 +26,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 test('with no Current the app opens the import workflow and the first import creates Current', async ({ page, browser }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium' && testInfo.project.name !== 'phone-chromium',
-    'First import runs on one desktop and one phone engine',
-  );
   const phone = testInfo.project.name === 'phone-chromium';
   const checkOverflow = async (): Promise<void> => {
     if (phone) await expectNoHorizontalOverflow(page);

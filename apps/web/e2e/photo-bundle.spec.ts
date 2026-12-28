@@ -41,10 +41,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 test('photo bundle import flow in Settings', async ({ page }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium' && testInfo.project.name !== 'phone-chromium',
-    'Photo bundle import runs on desktop-chromium and phone-chromium',
-  );
   const phone = testInfo.project.name === 'phone-chromium';
   const checkOverflow = async (): Promise<void> => {
     if (phone) await expectNoHorizontalOverflow(page);

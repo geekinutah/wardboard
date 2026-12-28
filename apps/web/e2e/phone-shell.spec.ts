@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('switches boards through the sheet', async ({ page }) => {
   await page.goto('/__preview/phone-shell');

@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { expect, test, type Browser, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page, type TestInfo } from './support/e2e-test.ts';
 
 /*
  * Stored portraits replace the initials avatar on the ward overview, the
@@ -62,9 +62,9 @@ function solidPng(r: number, g: number, b: number): Buffer {
 
 const PNG = solidPng(200, 60, 60);
 
-async function openPage(browser: Browser, testInfo: TestInfo): Promise<Page> {
+async function openPage(browser: Browser, testInfo: TestInfo, baseURL: string | undefined): Promise<Page> {
   const context = await browser.newContext({
-    ...(testInfo.project.use.baseURL === undefined ? {} : { baseURL: testInfo.project.use.baseURL }),
+    ...(baseURL === undefined ? {} : { baseURL }),
     viewport: testInfo.project.use.viewport ?? { width: 1440, height: 900 },
   });
   const page = await context.newPage();
@@ -89,13 +89,13 @@ function overviewSlot(page: Page, name: string): Locator {
   return page.locator('.wb-overview-leader').filter({ hasText: name });
 }
 
-test('a stored portrait replaces the initials on the overview, cards and presentation', async ({ browser }, testInfo) => {
+test('a stored portrait replaces the initials on the overview, cards and presentation', async ({ browser, baseURL }, testInfo) => {
   const people = PEOPLE[testInfo.project.name];
-  test.skip(people === undefined, 'Phone portraits are out of scope for T-100');
+  expect(people).toBeDefined();
   if (people === undefined) return;
 
-  const editor = await openPage(browser, testInfo);
-  const watcher = await openPage(browser, testInfo);
+  const editor = await openPage(browser, testInfo, baseURL);
+  const watcher = await openPage(browser, testInfo, baseURL);
 
   // The watcher stays on the ward overview and never reloads.
   await expect(overviewSlot(watcher, people.leader).locator('.wb-overview-avatar')).toBeVisible();

@@ -33,10 +33,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 test('the member list is required and settles youth and adult', async ({ page }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium' && testInfo.project.name !== 'phone-chromium',
-    'Member list import runs on one desktop and one phone engine',
-  );
   const phone = testInfo.project.name === 'phone-chromium';
 
   await page.goto(`${server.url}/`);

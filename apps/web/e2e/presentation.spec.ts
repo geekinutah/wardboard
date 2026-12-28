@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator } from './support/e2e-test.ts';
 
 interface Box {
   x: number;

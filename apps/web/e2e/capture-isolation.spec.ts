@@ -1,17 +1,12 @@
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { test } from './gui/capture-test.ts';
 
-const DESKTOP_ONLY = 'Capture isolation runs on desktop-chromium only';
 const LEAK_TAG = 'Leak marker capture';
 
 type WardNames = {
   tagNames: string[];
   memberNames: string[];
 };
-
-function skipUnlessDesktop(testInfo: TestInfo): void {
-  test.skip(testInfo.project.name !== 'desktop-chromium', DESKTOP_ONLY);
-}
 
 async function readSnapshot(page: Page, createTagName: string | null): Promise<WardNames> {
   await page.goto('/');
@@ -73,14 +68,12 @@ async function readSnapshot(page: Page, createTagName: string | null): Promise<W
 test.describe('seeded scenarios', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test('a scenario keeps the tag it just created', async ({ page }, testInfo) => {
-    skipUnlessDesktop(testInfo);
+  test('a scenario keeps the tag it just created', async ({ page }) => {
     const ward = await readSnapshot(page, LEAK_TAG);
     expect(ward.tagNames).toContain(LEAK_TAG);
   });
 
-  test('the next scenario starts from the fixture seed', async ({ page }, testInfo) => {
-    skipUnlessDesktop(testInfo);
+  test('the next scenario starts from the fixture seed', async ({ page }) => {
     const ward = await readSnapshot(page, null);
     expect(ward.tagNames).not.toContain(LEAK_TAG);
     expect(ward.memberNames).toContain('Ada Fictional');
@@ -90,8 +83,7 @@ test.describe('seeded scenarios', () => {
 test.describe('unseeded scenario', () => {
   test.use({ captureSeed: false });
 
-  test('an unseeded scenario has no Current', async ({ page }, testInfo) => {
-    skipUnlessDesktop(testInfo);
+  test('an unseeded scenario has no Current', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Set up WardBoard' })).toBeVisible();
     await expect(page.getByText('Ada Fictional')).toHaveCount(0);

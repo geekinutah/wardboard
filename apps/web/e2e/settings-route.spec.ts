@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 
 async function openSettings(page: Page): Promise<void> {
   await page.goto('/?layout=desktop');

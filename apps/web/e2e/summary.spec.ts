@@ -1,15 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 /**
- * The proposal summary preview (artboard 7). TV is out of scope for this page:
- * the summary is a desktop/phone screen, so the TV project skips rather than
- * being asserted against.
+ * The proposal summary preview (artboard 7). TV is out of scope for this page
+ * (excluded via playwright.config.ts).
  */
-const isTv = (testInfo: { project: { name: string } }): boolean => testInfo.project.name === 'tv-chromium';
 
-test('preview shows header, all four card headings, divergence heading; no horizontal scroll', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the summary page');
-
+test('preview shows header, all four card headings, divergence heading; no horizontal scroll', async ({ page }) => {
   await page.goto('/__preview/summary');
   await page.evaluate(async () => {
     await document.fonts.ready;

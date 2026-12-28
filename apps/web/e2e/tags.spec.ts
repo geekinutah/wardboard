@@ -1,14 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 /**
- * The tags and affinities preview (artboard 10). TV is out of scope: these are
- * desktop and phone editors, so the TV project skips.
+ * The tags and affinities preview (artboard 10). TV is out of scope
+ * (excluded via playwright.config.ts).
  */
-const isTv = (testInfo: { project: { name: string } }): boolean => testInfo.project.name === 'tv-chromium';
 
-test('create a tag from the member editor, see it in the library, delete it with confirmation', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the tags editors');
-
+test('create a tag from the member editor, see it in the library, delete it with confirmation', async ({ page }) => {
   await page.goto('/__preview/tags');
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -41,9 +38,7 @@ test('create a tag from the member editor, see it in the library, delete it with
   await expect(page.getByRole('button', { name: 'Delete Gardening' })).toHaveCount(0);
 });
 
-test('preferences and calling tags edit the proposal calling; Needs approval toggles', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the tags editors');
-
+test('preferences and calling tags edit the proposal calling; Needs approval toggles', async ({ page }) => {
   await page.goto('/__preview/tags');
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -62,8 +57,6 @@ test('preferences and calling tags edit the proposal calling; Needs approval tog
 });
 
 test('no horizontal scroll; controls at least 44px tall (phone projects)', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the tags editors');
-
   await page.goto('/__preview/tags');
   await page.evaluate(async () => {
     await document.fonts.ready;

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('duplicate a proposal from the read-only bar', async ({ page }) => {
   await page.goto('/__preview/proposals');

@@ -1,8 +1,4 @@
-import { mkdir, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 import { uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -11,46 +7,8 @@ import { uniqueProposalName } from './support/proposals.ts';
  * creates its own Draft and does not edit Current.
  */
 
-const SKIP_REASON = 'Phone profile and add position apply to the phone projects';
 const TARGET_NOTE = 'Fictional planning note';
 const INTERIM_NOTE = 'Fictional interim note';
-const NOTE_LOCK = path.join(tmpdir(), 'wardboard-t101-bea-note.lock');
-
-function errorCode(error: unknown): string | undefined {
-  if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') return error.code;
-  return undefined;
-}
-
-/** Bea's note is ward-wide, so the two phone projects must not save it at once. */
-async function withBeaNoteLock(body: () => Promise<void>): Promise<void> {
-  const deadline = Date.now() + 45_000;
-  for (;;) {
-    try {
-      await mkdir(NOTE_LOCK);
-      break;
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') throw error;
-      try {
-        const info = await stat(NOTE_LOCK);
-        if (Date.now() - info.mtimeMs > 90_000) {
-          await rm(NOTE_LOCK, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        // The other project released the lock between the failed create and this stat.
-      }
-      if (Date.now() > deadline) {
-        throw new Error('Timed out waiting to save the shared fixture note', { cause: error });
-      }
-      await delay(100);
-    }
-  }
-  try {
-    await body();
-  } finally {
-    await rm(NOTE_LOCK, { recursive: true, force: true });
-  }
-}
 
 async function openBeaProfile(page: Page): Promise<void> {
   const person = page.getByRole('dialog', { name: /^Bea Placeholder/ });
@@ -69,10 +27,6 @@ async function saveOpenNote(page: Page, note: string): Promise<void> {
   await profile.getByRole('textbox', { name: 'Note' }).fill(note);
   await profile.getByRole('button', { name: 'Save' }).click();
   await expect(profile).toHaveCount(0);
-}
-
-function isPhone(testInfo: TestInfo): boolean {
-  return testInfo.project.name.startsWith('phone');
 }
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
@@ -107,7 +61,6 @@ async function openOrg(page: Page, name: string, editable: boolean): Promise<voi
 }
 
 test('a draft can add a position without horizontal overflow', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   await startProposal(page, uniqueProposalName('Phone profile add', testInfo));
   await openOrg(page, 'Primary', true);
   await page.getByRole('button', { name: 'Add a position to Primary Teachers', exact: true }).click();
@@ -121,32 +74,27 @@ test('a draft can add a position without horizontal overflow', async ({ page }, 
 });
 
 test('a profile note is still there when the sheet is opened again', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
-  test.setTimeout(90_000);
   await startProposal(page, uniqueProposalName('Phone profile note', testInfo));
   await openOrg(page, 'Primary', true);
-  await withBeaNoteLock(async () => {
-    await openBeaProfile(page);
-    const profile = page.getByRole('dialog', { name: 'Profile · Bea Placeholder' });
-    if ((await profile.getByRole('textbox', { name: 'Note' }).inputValue()) === TARGET_NOTE) {
-      await saveOpenNote(page, INTERIM_NOTE);
-      await page.getByRole('dialog', { name: /^Bea Placeholder/ }).getByRole('button', { name: 'Close' }).click();
-      await openBeaProfile(page);
-    }
-    await saveOpenNote(page, TARGET_NOTE);
+  await openBeaProfile(page);
+  const profile = page.getByRole('dialog', { name: 'Profile · Bea Placeholder' });
+  if ((await profile.getByRole('textbox', { name: 'Note' }).inputValue()) === TARGET_NOTE) {
+    await saveOpenNote(page, INTERIM_NOTE);
     await page.getByRole('dialog', { name: /^Bea Placeholder/ }).getByRole('button', { name: 'Close' }).click();
-    await expect(page.getByRole('dialog', { name: /^Bea Placeholder/ })).toHaveCount(0);
-
     await openBeaProfile(page);
-    await expect(page.getByRole('dialog', { name: 'Profile · Bea Placeholder' }).getByRole('textbox', { name: 'Note' })).toHaveValue(
-      TARGET_NOTE,
-    );
-    await expectNoHorizontalOverflow(page);
-  });
+  }
+  await saveOpenNote(page, TARGET_NOTE);
+  await page.getByRole('dialog', { name: /^Bea Placeholder/ }).getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('dialog', { name: /^Bea Placeholder/ })).toHaveCount(0);
+
+  await openBeaProfile(page);
+  await expect(page.getByRole('dialog', { name: 'Profile · Bea Placeholder' }).getByRole('textbox', { name: 'Note' })).toHaveValue(
+    TARGET_NOTE,
+  );
+  await expectNoHorizontalOverflow(page);
 });
 
 test('Current opens profile and has no move or add position', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   await startProposal(page, uniqueProposalName('Phone profile locked', testInfo));
   await page.getByRole('button', { name: /Switch board/ }).click();
   await page.getByRole('dialog', { name: 'Boards' }).getByRole('button', { name: /^Current/ }).click();

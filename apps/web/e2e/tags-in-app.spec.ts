@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './support/e2e-test.ts';
 import { createProposal, uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -102,6 +102,9 @@ test('add a calling preference at level 3 and see the dugout match line', async 
   await section.getByRole('combobox', { name: 'Add a tag' }).fill(tag);
   await page.getByRole('option', { name: `Create tag “${tag}”` }).click();
   await expect(section.getByRole('button', { name: `Remove tag ${tag}` })).toBeVisible();
+  // Dismiss the person panel before double-clicking the canvas so click #1 does not shift layout.
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('complementary', { name: `Person: ${person}` })).toHaveCount(0);
 
   if (testInfo.project.name === 'tv-chromium') {
     await page.getByRole('button', { name: 'Zoom out' }).click();

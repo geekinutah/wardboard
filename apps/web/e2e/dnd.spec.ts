@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from './support/e2e-test.ts';
 
 /*
  * Real-browser drags on /__preview/dnd. Desktop and TV use the mouse. Phone

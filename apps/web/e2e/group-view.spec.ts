@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('fill the add position form and see the emitted request', async ({ page }) => {
   await page.goto('/__preview/group-view');

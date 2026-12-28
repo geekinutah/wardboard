@@ -27,10 +27,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 test('an Admin imports the four reports from Settings and replaces Current', async ({ page, browser }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium' && testInfo.project.name !== 'phone-chromium',
-    'Import in Settings runs on one desktop and one phone engine',
-  );
   const phone = testInfo.project.name === 'phone-chromium';
   const checkOverflow = async (): Promise<void> => {
     if (phone) await expectNoHorizontalOverflow(page);

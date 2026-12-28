@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 
 type TargetConfig =
   | { kind: 'dugout'; name: string; note: string }

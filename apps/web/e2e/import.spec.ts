@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const size = await page.evaluate(() => {

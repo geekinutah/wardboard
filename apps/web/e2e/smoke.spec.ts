@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('smoke', async ({ page, baseURL }) => {
   // The checkout-scoped server is on an ephemeral 127.0.0.1 port, never a fixed one.

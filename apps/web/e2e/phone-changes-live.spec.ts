@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 import { uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -6,12 +6,6 @@ import { uniqueProposalName } from './support/proposals.ts';
  * to accept. The draft this file creates is the only proposal it accepts.
  * Its name must not contain "current" (B-074). Do not accept Spring adjustments.
  */
-
-const SKIP_REASON = 'Phone changes apply to the phone projects';
-
-function isPhone(testInfo: TestInfo): boolean {
-  return testInfo.project.name.startsWith('phone');
-}
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => ({
@@ -38,8 +32,7 @@ async function startProposal(page: Page, name: string): Promise<void> {
   await expect(page.getByRole('button', { name: /^Primary,/ })).toBeVisible();
 }
 
-test('current changes has no proposed changes', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
+test('current changes has no proposed changes', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'Current' })).toBeVisible();
   await sections(page).getByRole('button', { name: 'Changes', exact: true }).click();
@@ -53,7 +46,6 @@ test('current changes has no proposed changes', async ({ page }, testInfo) => {
 });
 
 test('a created draft accepts and returns to draft', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   const name = uniqueProposalName('Phone changes', testInfo);
   await startProposal(page, name);
 

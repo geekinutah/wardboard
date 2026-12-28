@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './support/e2e-test.ts';
 import { uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -74,7 +74,7 @@ test('wide screens keep the desktop shell', async ({ page }, testInfo) => {
   await expect(page.getByRole('navigation', SECTIONS)).toHaveCount(0);
 });
 
-test('an edit on desktop updates the phone without reload', async ({ page, browser }, testInfo) => {
+test('an edit on desktop updates the phone without reload', async ({ page, browser, baseURL }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-chromium', 'one phone engine is enough for the two-client flow');
   const name = uniqueProposalName('Phone sync', testInfo);
 
@@ -96,7 +96,10 @@ test('an edit on desktop updates the phone without reload', async ({ page, brows
   const before = Number(/(\d+)$/.exec((await dugoutTab.textContent()) ?? '')?.[1]);
   expect(Number.isNaN(before)).toBe(false);
 
-  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const desktop = await browser.newContext({
+    ...(baseURL === undefined ? {} : { baseURL }),
+    viewport: { width: 1440, height: 900 },
+  });
   try {
     const other = await desktop.newPage();
     await other.goto('/?layout=desktop');

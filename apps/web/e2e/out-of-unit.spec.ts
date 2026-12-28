@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('tile opens the view and Add to dugout updates it', async ({ page }) => {
   await page.goto('/__preview/out-of-unit');

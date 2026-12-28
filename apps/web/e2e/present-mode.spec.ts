@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 
 const JAY_NOTE = 'Travels for work most weekdays in March.';
 

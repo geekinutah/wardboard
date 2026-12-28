@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Browser, type Page } from './support/e2e-test.ts';
 
 /*
  * Portrait and photo upload in the desktop person inspector, against the real
@@ -50,9 +50,9 @@ function solidPng(r: number, g: number, b: number): Buffer {
 const PNG_ONE = solidPng(200, 60, 60);
 const PNG_TWO = solidPng(40, 90, 200);
 
-async function openPage(browser: Browser, testInfo: TestInfo): Promise<Page> {
+async function openPage(browser: Browser, baseURL: string | undefined): Promise<Page> {
   const context = await browser.newContext({
-    ...(testInfo.project.use.baseURL === undefined ? {} : { baseURL: testInfo.project.use.baseURL }),
+    ...(baseURL === undefined ? {} : { baseURL }),
     viewport: { width: 1440, height: 900 },
   });
   const page = await context.newPage();
@@ -78,14 +78,9 @@ async function expectLoaded(image: ReturnType<typeof portrait>): Promise<void> {
     .toBeGreaterThan(0);
 }
 
-test('first photo, ward-wide propagation, then replacement through the comparison', async ({ browser }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium',
-    'Photo upload in the inspector is desktop-only; phones get it in T-094',
-  );
-
-  const a = await openPage(browser, testInfo);
-  const b = await openPage(browser, testInfo);
+test('first photo, ward-wide propagation, then replacement through the comparison', async ({ browser, baseURL }) => {
+  const a = await openPage(browser, baseURL);
+  const b = await openPage(browser, baseURL);
   await selectPerson(a);
   await selectPerson(b);
   await expect(portrait(a)).toHaveCount(0);

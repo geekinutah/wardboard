@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './support/e2e-test.ts';
 
 /** Unique across projects, repeats, and retries; never collides with a seeded tag. */
 export function uniqueTagName(testInfo: TestInfo): string {

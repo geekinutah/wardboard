@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './support/e2e-test.ts';
 import { uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -12,12 +12,6 @@ import { uniqueProposalName } from './support/proposals.ts';
  * - Ivy Notreal: in the dugout with no calling, tagged Musical.
  * Each test edits only the proposal it creates; Current is never edited.
  */
-
-const SKIP_REASON = 'Phone sheets apply to the phone projects';
-
-function isPhone(testInfo: TestInfo): boolean {
-  return testInfo.project.name.startsWith('phone');
-}
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => ({
@@ -69,8 +63,7 @@ function personSheet(page: Page, name: string): Locator {
   return page.getByRole('dialog', { name: new RegExp(`^${name}`) });
 }
 
-test('Current shows the person sheet without Move', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
+test('Current shows the person sheet without Move', async ({ page }) => {
   await openCurrent(page);
   await openOrg(page, 'Primary', false);
   await page.getByRole('button', { name: 'Bea Placeholder, Primary Teacher' }).click();
@@ -84,14 +77,18 @@ test('Current shows the person sheet without Move', async ({ page }, testInfo) =
   await expect(sheet).toHaveCount(0);
 });
 
-test('move a person to a vacant calling', async ({ page, browser }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
+test('move a person to a vacant calling', async ({ page, browser, baseURL }, testInfo) => {
   const name = uniqueProposalName('Phone move', testInfo);
   await startProposal(page, name);
 
   // phone-chromium only: a desktop client on the same proposal watches the move.
   const watch = testInfo.project.name === 'phone-chromium';
-  const desktop = watch ? await browser.newContext({ viewport: { width: 1440, height: 900 } }) : null;
+  const desktop = watch
+    ? await browser.newContext({
+        ...(baseURL === undefined ? {} : { baseURL }),
+        viewport: { width: 1440, height: 900 },
+      })
+    : null;
   try {
     const other = desktop === null ? null : await desktop.newPage();
     if (other !== null) {
@@ -141,7 +138,6 @@ test('move a person to a vacant calling', async ({ page, browser }, testInfo) =>
 });
 
 test('fill a vacancy from the dugout', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   await startProposal(page, uniqueProposalName('Phone fill', testInfo));
   await openOrg(page, 'Ward-wide Callings', true);
   await vacantRows(page, 'Chorister').click();
@@ -161,7 +157,6 @@ test('fill a vacancy from the dugout', async ({ page }, testInfo) => {
 });
 
 test('release a calling', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   await startProposal(page, uniqueProposalName('Phone release', testInfo));
   await openOrg(page, 'Primary', true);
   const vacantTeachers = await vacantRows(page, 'Primary Teacher').count();
@@ -175,7 +170,6 @@ test('release a calling', async ({ page }, testInfo) => {
 });
 
 test('a second calling asks first and fits the phone', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   await startProposal(page, uniqueProposalName('Phone second', testInfo));
   await openOrg(page, 'Primary', true);
 

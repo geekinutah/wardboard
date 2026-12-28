@@ -1,9 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 
 /**
  * The accepted-proposal view preview (artboard 26). TV is out of scope.
  */
-const isTv = (testInfo: { project: { name: string } }): boolean => testInfo.project.name === 'tv-chromium';
 
 async function open(page: Page, query = ''): Promise<void> {
   await page.goto(`/__preview/accepted${query}`);
@@ -33,8 +32,7 @@ test('Copy all puts the summary on the clipboard (desktop-chromium, clipboard pe
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(groupTexts[0]);
 });
 
-test('set Status to Draft then back to Accepted with the keyboard; list updates', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the accepted view');
+test('set Status to Draft then back to Accepted with the keyboard; list updates', async ({ page }) => {
   await open(page);
 
   const nav = page.getByRole('navigation', { name: 'Accepted proposals' });
@@ -55,8 +53,7 @@ test('set Status to Draft then back to Accepted with the keyboard; list updates'
   await expect(page.getByRole('button', { name: 'Copy all' })).toBeVisible();
 });
 
-test('blocked variant: reopening to Draft lists why accepting is refused', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the accepted view');
+test('blocked variant: reopening to Draft lists why accepting is refused', async ({ page }) => {
   await open(page, '?blocked=1');
   await page.getByLabel('Status').selectOption('draft');
   await expect(page.getByRole('heading', { name: "Can't accept yet" })).toBeVisible();
@@ -67,7 +64,6 @@ test('blocked variant: reopening to Draft lists why accepting is refused', async
 });
 
 test('phone: no horizontal scroll; controls at least 44px tall', async ({ page }, testInfo) => {
-  test.skip(isTv(testInfo), 'TV is out of scope for the accepted view');
   await open(page);
 
   const overflow = await page.evaluate(() => ({

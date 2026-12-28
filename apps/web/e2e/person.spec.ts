@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 const SHARED =
   'Notes are shared across Current and every proposal. They never appear on the TV or in search.';

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 import { buildFixtureWard } from '@wardboard/core/fixtures';
 
 function memberIdNamed(name: string): string {

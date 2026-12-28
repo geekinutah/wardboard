@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/e2e-test.ts';
 
 test('preview index loads behind the gate and the app root is unchanged', async ({ page }) => {
   await page.goto('/__preview');

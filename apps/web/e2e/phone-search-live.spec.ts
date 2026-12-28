@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 import { uniqueProposalName } from './support/proposals.ts';
 
 /*
@@ -6,12 +6,6 @@ import { uniqueProposalName } from './support/proposals.ts';
  * The draft this file creates is the only board it edits. Its name must not
  * contain "current" (B-074 matches that word in the desktop start-proposal spec).
  */
-
-const SKIP_REASON = 'Phone search and dugout apply to the phone projects';
-
-function isPhone(testInfo: TestInfo): boolean {
-  return testInfo.project.name.startsWith('phone');
-}
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => ({
@@ -42,8 +36,7 @@ function sections(page: Page) {
   return page.getByRole('navigation', { name: 'Board sections' });
 }
 
-test('search, dugout, and changes on the live phone', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
+test('search, dugout, and changes on the live phone', async ({ page }) => {
   await openCurrent(page);
   const nav = sections(page);
 
@@ -97,7 +90,6 @@ test('search, dugout, and changes on the live phone', async ({ page }, testInfo)
 });
 
 test('a draft can add to the dugout and place from it', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), SKIP_REASON);
   const name = uniqueProposalName('Phone search', testInfo);
   await startProposal(page, name);
   const nav = sections(page);

@@ -1,6 +1,6 @@
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { BASE_URL_ENV, GUI_CAPTURE_ENV, guiArtifactsDir, startCheckoutServer } from './checkout-server.ts';
+import { GUI_CAPTURE_ENV, guiArtifactsDir } from './checkout-server.ts';
 
 const CAPTURE_SUFFIX = '.capture.ts';
 
@@ -13,18 +13,8 @@ async function clearScenarioArtifacts(): Promise<void> {
   );
 }
 
-export default async function globalSetup(): Promise<(() => Promise<void>) | undefined> {
+export default async function globalSetup(): Promise<void> {
   if (process.env[GUI_CAPTURE_ENV] === '1') {
-    // Capture tests start their own servers. Do not set WARDBOARD_E2E_BASE_URL.
     await clearScenarioArtifacts();
-    return;
   }
-
-  const server = await startCheckoutServer();
-  process.env[BASE_URL_ENV] = server.url;
-
-  // Global teardown: close the server and delete its temporary data directory.
-  return async () => {
-    await server.stop();
-  };
 }

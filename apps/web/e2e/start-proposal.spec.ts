@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from './support/e2e-test.ts';
 
 /*
  * Start proposal on the real checkout server (fictional fixture ward).

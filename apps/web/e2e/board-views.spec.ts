@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/e2e-test.ts';
 import { createProposal, uniqueProposalName } from './support/proposals.ts';
 
 async function openProposal(page: Page, name: string): Promise<void> {

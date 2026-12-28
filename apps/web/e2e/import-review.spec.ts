@@ -26,10 +26,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 test('a first import names the unresolved row and jumps to it', async ({ page }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'desktop-chromium' && testInfo.project.name !== 'phone-chromium',
-    'Import review runs on one desktop and one phone engine',
-  );
   const phone = testInfo.project.name === 'phone-chromium';
 
   await page.goto(`${server.url}/`);
