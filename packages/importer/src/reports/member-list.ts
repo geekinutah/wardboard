@@ -1,4 +1,5 @@
 import type { PdfDocument, PdfPage, PdfRow, PdfTextItem } from '../pdf/index.ts';
+import { columnBoundary, joinColumnItems } from './column-utils.ts';
 import { categoryForAge, type MemberCategory, type MemberGender } from './without-callings.ts';
 
 export interface MemberListEntry {
@@ -138,9 +139,9 @@ function findHeader(page: PdfPage): HeaderLayout | null {
     }
     return {
       row,
-      nameEnd: (nameX + genderX) / 2,
-      genderEnd: (genderX + ageX) / 2,
-      ageEnd: (ageX + birthX) / 2,
+      nameEnd: columnBoundary(nameX, genderX),
+      genderEnd: columnBoundary(genderX, ageX),
+      ageEnd: columnBoundary(ageX, birthX),
     };
   }
   return null;
@@ -179,11 +180,11 @@ function isFooter(row: PdfRow): boolean {
 }
 
 function cellText(row: PdfRow, start: number, end: number): string {
-  const parts: string[] = [];
+  const parts: PdfTextItem[] = [];
   for (const item of row.items) {
-    if (item.x >= start && item.x < end) parts.push(item.text);
+    if (item.x >= start && item.x < end) parts.push(item);
   }
-  return parts.join(' ').trim();
+  return joinColumnItems(parts);
 }
 
 function readCount(row: PdfRow, page: number): number | null {

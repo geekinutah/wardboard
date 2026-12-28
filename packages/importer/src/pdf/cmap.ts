@@ -1,20 +1,63 @@
 /**
- * Parser for PDF ToUnicode CMap streams.
+ * Linear-time parser for PDF ToUnicode CMap streams.
  */
+
+interface MultiCodePointTarget {
+  readonly prefix: string;
+  readonly lastCodePoint: number;
+}
+
+type RangeTarget = number | readonly string[] | MultiCodePointTarget;
+
+interface CMapRange {
+  readonly start: number;
+  readonly end: number;
+  readonly target: RangeTarget;
+}
+
+interface CodespaceRange {
+  readonly start: number;
+  readonly end: number;
+  readonly byteLength: number;
+}
+
 export class CMap {
   private readonly chars = new Map<number, string>();
-  private readonly ranges: Array<{
-    start: number;
-    end: number;
-    target: number | string[];
-  }> = [];
+  private readonly ranges: CMapRange[] = [];
+  private readonly codespaceRanges: CodespaceRange[] = [];
+  private inferredMaxByteLength = 0;
 
-  addChar(code: number, unicode: string): void {
-    this.chars.set(code, unicode);
+  addCodespaceRange(start: number, end: number, byteLength: number): void {
+    this.codespaceRanges.push({ start, end, byteLength });
   }
 
-  addRange(start: number, end: number, target: number | string[]): void {
+  addChar(code: number, unicode: string, srcByteLength?: number): void {
+    this.chars.set(code, unicode);
+    if (srcByteLength !== undefined && srcByteLength > this.inferredMaxByteLength) {
+      this.inferredMaxByteLength = srcByteLength;
+    }
+  }
+
+  addRange(start: number, end: number, target: RangeTarget, srcByteLength?: number): void {
     this.ranges.push({ start, end, target });
+    if (srcByteLength !== undefined && srcByteLength > this.inferredMaxByteLength) {
+      this.inferredMaxByteLength = srcByteLength;
+    }
+  }
+
+  /**
+   * Returns whether this CMap maps 2-byte codes (`true`) or 1-byte codes (`false`),
+   * determined from `begincodespacerange` when present, or inferred from source code
+   * hex lengths otherwise. Returns `undefined` when the CMap has no entries.
+   */
+  isTwoByte(): boolean | undefined {
+    if (this.codespaceRanges.length > 0) {
+      return this.codespaceRanges.some((r) => r.byteLength >= 2);
+    }
+    if (this.inferredMaxByteLength > 0) {
+      return this.inferredMaxByteLength >= 2;
+    }
+    return undefined;
   }
 
   lookup(code: number): string | undefined {
@@ -25,85 +68,258 @@ export class CMap {
       if (code >= r.start && code <= r.end) {
         const offset = code - r.start;
         if (typeof r.target === 'number') {
-          return String.fromCharCode(r.target + offset);
+          const cp = r.target + offset;
+          if (cp >= 0 && cp <= 0x10ffff) {
+            return String.fromCodePoint(cp);
+          }
+          return undefined;
         }
         if (Array.isArray(r.target)) {
-          return r.target[offset];
+          const items: readonly string[] = r.target;
+          return items[offset];
         }
+        const multi = r.target as MultiCodePointTarget;
+        const cp = multi.lastCodePoint + offset;
+        if (cp >= 0 && cp <= 0x10ffff) {
+          return multi.prefix + String.fromCodePoint(cp);
+        }
+        return undefined;
       }
     }
     return undefined;
   }
 }
 
+function isHexDigit(code: number): boolean {
+  return (
+    (code >= 0x30 && code <= 0x39) || // 0-9
+    (code >= 0x41 && code <= 0x46) || // A-F
+    (code >= 0x61 && code <= 0x66) // a-f
+  );
+}
+
 function parseHexUnicode(hex: string): string {
-  const clean = hex.replace(/[^0-9a-fA-F]/g, '');
-  if (clean.length === 0) return '';
-  let result = '';
-  // Hex unicode values in ToUnicode CMaps are 2-byte or 4-byte big-endian codes
-  for (let i = 0; i < clean.length; i += 4) {
-    const slice = clean.slice(i, i + 4);
-    if (slice.length === 4) {
-      result += String.fromCharCode(parseInt(slice, 16));
-    } else if (slice.length === 2) {
-      result += String.fromCharCode(parseInt(slice, 16));
-    }
+  if (hex.length === 0) return '';
+  if (hex.length === 2) {
+    return String.fromCharCode(parseInt(hex, 16));
   }
-  return result;
+  if (hex.length % 4 === 0) {
+    // UTF-16BE big-endian code units (covers BMP 4-hex, non-BMP surrogate pairs 8-hex, and ligatures)
+    let result = '';
+    for (let i = 0; i < hex.length; i += 4) {
+      result += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
+    }
+    return result;
+  }
+  const cp = parseInt(hex, 16);
+  if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+    return String.fromCodePoint(cp);
+  }
+  return '';
+}
+
+function parseRangeTarget(targetHex: string): RangeTarget | null {
+  const decoded = parseHexUnicode(targetHex);
+  if (decoded.length === 0) return null;
+  const codePoints = Array.from(decoded);
+  if (codePoints.length === 1) {
+    const cp = decoded.codePointAt(0);
+    return cp !== undefined ? cp : null;
+  }
+  const lastChar = codePoints[codePoints.length - 1];
+  const lastCp = lastChar?.codePointAt(0);
+  if (lastCp === undefined) return null;
+  return {
+    prefix: codePoints.slice(0, -1).join(''),
+    lastCodePoint: lastCp,
+  };
+}
+
+function skipWsAndComments(text: string, start: number): number {
+  let i = start;
+  const len = text.length;
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    if (code <= 32) {
+      i++;
+      continue;
+    }
+    if (code === 0x25) {
+      // '%' comment
+      i++;
+      while (i < len && text.charCodeAt(i) !== 10 && text.charCodeAt(i) !== 13) {
+        i++;
+      }
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function readHexToken(text: string, start: number): { hex: string; next: number } | null {
+  let i = skipWsAndComments(text, start);
+  if (i >= text.length || text.charCodeAt(i) !== 0x3c) {
+    return null;
+  }
+  i++;
+  let hex = '';
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code === 0x3e) {
+      return { hex, next: i + 1 };
+    }
+    if (isHexDigit(code)) {
+      hex += text.charAt(i);
+    }
+    i++;
+  }
+  // Unterminated hex token
+  return null;
+}
+
+function readHexArray(text: string, start: number): { items: string[]; next: number } | null {
+  let i = skipWsAndComments(text, start);
+  if (i >= text.length || text.charCodeAt(i) !== 0x5b) {
+    return null;
+  }
+  i++;
+  const items: string[] = [];
+  while (i < text.length) {
+    i = skipWsAndComments(text, i);
+    if (i >= text.length) return null;
+    const code = text.charCodeAt(i);
+    if (code === 0x5d) {
+      return { items, next: i + 1 };
+    }
+    if (code === 0x3c) {
+      const tok = readHexToken(text, i);
+      if (!tok) return null;
+      items.push(parseHexUnicode(tok.hex));
+      i = tok.next;
+      continue;
+    }
+    // Unexpected char inside array: advance strictly
+    i++;
+  }
+  return null;
+}
+
+function forEachSection(
+  text: string,
+  startKeyword: string,
+  endKeyword: string,
+  callback: (body: string) => void,
+): void {
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    const startIdx = text.indexOf(startKeyword, pos);
+    if (startIdx === -1) break;
+    const bodyStart = startIdx + startKeyword.length;
+    const endIdx = text.indexOf(endKeyword, bodyStart);
+    if (endIdx === -1) break;
+    callback(text.slice(bodyStart, endIdx));
+    pos = endIdx + endKeyword.length;
+  }
 }
 
 export function parseCMap(cmapText: string): CMap {
   const cmap = new CMap();
 
-  // Parse beginbfchar ... endbfchar
-  const bfcharRegex = /beginbfchar\s*([\s\S]*?)\s*endbfchar/g;
-  let match: RegExpExecArray | null;
-  while ((match = bfcharRegex.exec(cmapText)) !== null) {
-    const content = match[1] ?? '';
-    const charLineRegex = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g;
-    let charMatch: RegExpExecArray | null;
-    while ((charMatch = charLineRegex.exec(content)) !== null) {
-      const srcHex = charMatch[1] ?? '';
-      const dstHex = charMatch[2] ?? '';
-      const srcCode = parseInt(srcHex, 16);
-      const dstStr = parseHexUnicode(dstHex);
-      cmap.addChar(srcCode, dstStr);
+  // 1. begincodespacerange ... endcodespacerange
+  forEachSection(cmapText, 'begincodespacerange', 'endcodespacerange', (body) => {
+    let i = 0;
+    while (i < body.length) {
+      i = skipWsAndComments(body, i);
+      if (i >= body.length) break;
+      const startTok = readHexToken(body, i);
+      if (!startTok) {
+        i++;
+        continue;
+      }
+      const endTok = readHexToken(body, startTok.next);
+      if (!endTok) break;
+      if (startTok.hex.length > 0 && endTok.hex.length > 0) {
+        const byteLength = Math.max(1, Math.ceil(Math.max(startTok.hex.length, endTok.hex.length) / 2));
+        cmap.addCodespaceRange(
+          parseInt(startTok.hex, 16),
+          parseInt(endTok.hex, 16),
+          byteLength,
+        );
+      }
+      i = endTok.next;
     }
-  }
+  });
 
-  // Parse beginbfrange ... endbfrange
-  const bfrangeRegex = /beginbfrange\s*([\s\S]*?)\s*endbfrange/g;
-  while ((match = bfrangeRegex.exec(cmapText)) !== null) {
-    const content = match[1] ?? '';
-    // Form 1: <start> <end> <targetStart>
-    // Form 2: <start> <end> [ <t1> <t2> ... ]
-    const tokenRegex = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([\s\S]*?)\])/g;
-    let rangeMatch: RegExpExecArray | null;
-    while ((rangeMatch = tokenRegex.exec(content)) !== null) {
-      const startHex = rangeMatch[1] ?? '';
-      const endHex = rangeMatch[2] ?? '';
-      const targetStartHex = rangeMatch[3];
-      const targetArrayStr = rangeMatch[4];
+  // 2. beginbfchar ... endbfchar
+  forEachSection(cmapText, 'beginbfchar', 'endbfchar', (body) => {
+    let i = 0;
+    while (i < body.length) {
+      i = skipWsAndComments(body, i);
+      if (i >= body.length) break;
+      const srcTok = readHexToken(body, i);
+      if (!srcTok) {
+        i++;
+        continue;
+      }
+      const dstTok = readHexToken(body, srcTok.next);
+      if (!dstTok) break;
+      if (srcTok.hex.length > 0 && dstTok.hex.length > 0) {
+        const srcCode = parseInt(srcTok.hex, 16);
+        const srcByteLength = Math.max(1, Math.ceil(srcTok.hex.length / 2));
+        cmap.addChar(srcCode, parseHexUnicode(dstTok.hex), srcByteLength);
+      }
+      i = dstTok.next;
+    }
+  });
 
-      const start = parseInt(startHex, 16);
-      const end = parseInt(endHex, 16);
+  // 3. beginbfrange ... endbfrange
+  forEachSection(cmapText, 'beginbfrange', 'endbfrange', (body) => {
+    let i = 0;
+    while (i < body.length) {
+      i = skipWsAndComments(body, i);
+      if (i >= body.length) break;
+      const startTok = readHexToken(body, i);
+      if (!startTok) {
+        i++;
+        continue;
+      }
+      const endTok = readHexToken(body, startTok.next);
+      if (!endTok) break;
 
-      if (targetStartHex !== undefined) {
-        // Form 1
-        const targetStart = parseInt(targetStartHex, 16);
-        cmap.addRange(start, end, targetStart);
-      } else if (targetArrayStr !== undefined) {
-        // Form 2
-        const items: string[] = [];
-        const itemRegex = /<([0-9a-fA-F]+)>/g;
-        let itemMatch: RegExpExecArray | null;
-        while ((itemMatch = itemRegex.exec(targetArrayStr)) !== null) {
-          items.push(parseHexUnicode(itemMatch[1] ?? ''));
+      const afterEnd = skipWsAndComments(body, endTok.next);
+      if (afterEnd >= body.length) break;
+
+      const start = parseInt(startTok.hex, 16);
+      const end = parseInt(endTok.hex, 16);
+      const srcByteLength = Math.max(1, Math.ceil(Math.max(startTok.hex.length, endTok.hex.length) / 2));
+
+      const nextCode = body.charCodeAt(afterEnd);
+      if (nextCode === 0x3c) {
+        // Form 1: <start> <end> <targetStart>
+        const targetTok = readHexToken(body, afterEnd);
+        if (!targetTok) break;
+        if (startTok.hex.length > 0 && endTok.hex.length > 0 && targetTok.hex.length > 0) {
+          const target = parseRangeTarget(targetTok.hex);
+          if (target !== null) {
+            cmap.addRange(start, end, target, srcByteLength);
+          }
         }
-        cmap.addRange(start, end, items);
+        i = targetTok.next;
+      } else if (nextCode === 0x5b) {
+        // Form 2: <start> <end> [ <t1> <t2> ... ]
+        const arrTok = readHexArray(body, afterEnd);
+        if (!arrTok) break;
+        if (startTok.hex.length > 0 && endTok.hex.length > 0) {
+          cmap.addRange(start, end, arrTok.items, srcByteLength);
+        }
+        i = arrTok.next;
+      } else {
+        i = afterEnd + 1;
       }
     }
-  }
+  });
 
   return cmap;
 }

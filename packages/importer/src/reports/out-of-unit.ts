@@ -1,4 +1,5 @@
 import type { PdfDocument, PdfTextItem } from '../pdf/index.ts';
+import { columnBoundary, joinColumnItems } from './column-utils.ts';
 
 export type OutOfUnitReportErrorCode =
   | 'WRONG_REPORT'
@@ -118,11 +119,10 @@ function extractReportDate(items: readonly PdfTextItem[]): string | null {
 
 export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
   if (doc.title !== 'Out-of-Unit Callings') {
-    const actualTitle = doc.title ?? '';
     throw new OutOfUnitReportError(
       'WRONG_REPORT',
       1,
-      `Expected document title "Out-of-Unit Callings", received "${actualTitle}"`,
+      'Expected document title "Out-of-Unit Callings"',
     );
   }
 
@@ -157,7 +157,9 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
   for (const page of doc.pages) {
     const bodyRows = page.rows.filter((r) => r.y >= 30 && r.y <= 770);
 
-    for (const row of bodyRows) {
+    for (let rowIndex = 0; rowIndex < bodyRows.length; rowIndex++) {
+      const row = bodyRows[rowIndex];
+      if (!row) continue;
       const rowText = row.items
         .map((it) => it.text.trim())
         .filter(Boolean)
@@ -186,7 +188,7 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
           const left = items[i];
           const right = items[i + 1];
           if (left && right) {
-            boundaries.push((left.x + right.x) / 2);
+            boundaries.push(columnBoundary(left.x, right.x));
           }
         }
 
@@ -226,21 +228,21 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
           );
         }
 
-        const cells: string[] = boundaries.map(() => '');
-        cells.push('');
+        const colBuckets: PdfTextItem[][] = boundaries.map(() => []);
+        colBuckets.push([]);
 
         for (const item of row.items) {
-          const text = item.text.trim();
-          if (!text) continue;
+          if (!item.text.trim()) continue;
           let colIdx = 0;
           let b = boundaries[colIdx];
           while (b !== undefined && item.x >= b) {
             colIdx++;
             b = boundaries[colIdx];
           }
-          const existing = cells[colIdx];
-          cells[colIdx] = existing ? `${existing} ${text}` : text;
+          colBuckets[colIdx]?.push(item);
         }
+
+        const cells = colBuckets.map((bucket) => joinColumnItems(bucket));
 
         if (currentSection === 'stake') {
           const calling = cells[0]?.trim();
@@ -304,7 +306,7 @@ export function parseOutOfUnitReport(doc: PdfDocument): OutOfUnitReport {
         throw new OutOfUnitReportError(
           'UNRECOGNIZED_LAYOUT',
           page.pageNumber,
-          `Unexpected row or unrecognized section header: "${rowText}"`,
+          `Unexpected row or unrecognized section header on page ${String(page.pageNumber)} at row ${String(rowIndex + 1)}`,
         );
       }
 

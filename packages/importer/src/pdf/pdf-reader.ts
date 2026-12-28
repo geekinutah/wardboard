@@ -1,6 +1,11 @@
 import { inflateSync } from 'node:zlib';
 import { PdfParseError } from './types.ts';
 
+const MAX_STREAM_DECOMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB per stream
+const MAX_TOTAL_DECOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MiB cumulative per PDF
+const MAX_NESTING_DEPTH = 64;
+const MAX_RESOLVE_DEPTH = 64;
+
 export class PdfRef {
   readonly num: number;
   readonly gen: number;
@@ -69,6 +74,8 @@ export class PdfReader {
   private readonly text: string;
   private readonly objectOffsets = new Map<number, number>();
   private readonly resolvedObjects = new Map<number, PdfValue>();
+  private readonly resolvingObjects = new Set<number>();
+  private totalDecompressedBytes = 0;
   readonly trailer: PdfDict;
 
   constructor(buffer: Uint8Array) {
@@ -93,14 +100,12 @@ export class PdfReader {
   }
 
   private scanObjectOffsets(): void {
-    // Scan all "N G obj" in the document
-    const objRegex = /(\d+)\s+(\d+)\s+obj/g;
+    // Scan all "N G obj" in the document; later definitions win for incremental PDF updates
+    const objRegex = /\b(\d+)\s+(\d+)\s+obj\b/g;
     let match: RegExpExecArray | null;
     while ((match = objRegex.exec(this.text)) !== null) {
       const num = parseInt(match[1] ?? '0', 10);
-      if (!this.objectOffsets.has(num)) {
-        this.objectOffsets.set(num, match.index);
-      }
+      this.objectOffsets.set(num, match.index);
     }
   }
 
@@ -110,7 +115,7 @@ export class PdfReader {
     if (trailerIdx !== -1) {
       const dictStart = this.text.indexOf('<<', trailerIdx);
       if (dictStart !== -1) {
-        const val = this.parseValueAt(dictStart);
+        const val = this.parseValueAt(dictStart, 0);
         if (val instanceof PdfDict) {
           return val;
         }
@@ -141,72 +146,105 @@ export class PdfReader {
     const cached = this.resolvedObjects.get(num);
     if (cached !== undefined) return cached;
 
+    if (this.resolvingObjects.has(num)) {
+      throw new PdfParseError('INVALID_PDF', 'Cyclic PDF object reference detected');
+    }
+    if (this.resolvingObjects.size >= MAX_RESOLVE_DEPTH) {
+      throw new PdfParseError('INVALID_PDF', 'PDF object reference depth exceeds limit');
+    }
+
     const offset = this.objectOffsets.get(num);
     if (offset === undefined) return undefined;
 
-    // Skip "N G obj"
-    const objHeaderRegex = /(\d+)\s+(\d+)\s+obj\s*/y;
-    objHeaderRegex.lastIndex = offset;
-    const match = objHeaderRegex.exec(this.text);
-    if (!match) return undefined;
+    this.resolvingObjects.add(num);
+    try {
+      // Skip "N G obj"
+      const objHeaderRegex = /(\d+)\s+(\d+)\s+obj\s*/y;
+      objHeaderRegex.lastIndex = offset;
+      const match = objHeaderRegex.exec(this.text);
+      if (!match) return undefined;
 
-    const valStart = objHeaderRegex.lastIndex;
-    const val = this.parseValueAt(valStart);
+      const valStart = objHeaderRegex.lastIndex;
+      const val = this.parseValueAt(valStart, 0);
+      const afterValIndex = this.lastParsedIndex;
 
-    // Check if followed by "stream"
-    if (val instanceof PdfDict) {
-      const streamIdx = this.skipWhitespaceAndComments(this.lastParsedIndex);
-      if (this.text.startsWith('stream', streamIdx)) {
-        let streamDataStart = streamIdx + 6;
-        if (this.text.charCodeAt(streamDataStart) === 0x0d && this.text.charCodeAt(streamDataStart + 1) === 0x0a) {
-          streamDataStart += 2;
-        } else if (
-          this.text.charCodeAt(streamDataStart) === 0x0a ||
-          this.text.charCodeAt(streamDataStart) === 0x0d
-        ) {
-          streamDataStart += 1;
-        }
-
-        // Determine stream length
-        let length: number | undefined;
-        const lengthVal = this.resolve(val.get('Length'));
-        if (typeof lengthVal === 'number') {
-          length = lengthVal;
-        }
-
-        let streamDataEnd = -1;
-        if (length !== undefined && length >= 0) {
-          streamDataEnd = streamDataStart + length;
-        } else {
-          const foundEnd = this.text.indexOf('endstream', streamDataStart);
-          if (foundEnd !== -1) {
-            let end = foundEnd;
-            if (end > streamDataStart && this.text.charCodeAt(end - 1) === 0x0a) end--;
-            if (end > streamDataStart && this.text.charCodeAt(end - 1) === 0x0d) end--;
-            streamDataEnd = end;
+      // Check if followed by "stream"
+      if (val instanceof PdfDict) {
+        const streamIdx = this.skipWhitespaceAndComments(afterValIndex);
+        if (this.text.startsWith('stream', streamIdx)) {
+          let streamDataStart = streamIdx + 6;
+          if (
+            this.text.charCodeAt(streamDataStart) === 0x0d &&
+            this.text.charCodeAt(streamDataStart + 1) === 0x0a
+          ) {
+            streamDataStart += 2;
+          } else if (
+            this.text.charCodeAt(streamDataStart) === 0x0a ||
+            this.text.charCodeAt(streamDataStart) === 0x0d
+          ) {
+            streamDataStart += 1;
           }
-        }
 
-        if (streamDataEnd === -1) {
-          throw new PdfParseError('INVALID_PDF', `Corrupted stream in object ${String(num)}`);
-        }
+          if (streamDataStart > this.buffer.length) {
+            throw new PdfParseError('INVALID_PDF', `Truncated stream in object ${String(num)}`);
+          }
 
-        const rawData = this.buffer.subarray(streamDataStart, streamDataEnd);
-        const decompressed = this.decompressStream(val, rawData);
-        const streamObj = new PdfStream(val, decompressed);
-        this.resolvedObjects.set(num, streamObj);
-        return streamObj;
+          // Determine stream length
+          let streamDataEnd = -1;
+          const rawLengthEntry = val.get('Length');
+          if (rawLengthEntry !== undefined) {
+            const lengthVal = this.resolve(rawLengthEntry);
+            if (
+              typeof lengthVal !== 'number' ||
+              !Number.isInteger(lengthVal) ||
+              lengthVal < 0
+            ) {
+              throw new PdfParseError('INVALID_PDF', `Invalid stream length in object ${String(num)}`);
+            }
+            streamDataEnd = streamDataStart + lengthVal;
+            if (streamDataEnd > this.buffer.length) {
+              throw new PdfParseError('INVALID_PDF', `Truncated stream in object ${String(num)}`);
+            }
+          } else {
+            const foundEnd = this.text.indexOf('endstream', streamDataStart);
+            if (foundEnd !== -1) {
+              let end = foundEnd;
+              if (end > streamDataStart && this.text.charCodeAt(end - 1) === 0x0a) end--;
+              if (end > streamDataStart && this.text.charCodeAt(end - 1) === 0x0d) end--;
+              streamDataEnd = end;
+            }
+          }
+
+          if (streamDataEnd === -1) {
+            throw new PdfParseError('INVALID_PDF', `Corrupted stream in object ${String(num)}`);
+          }
+
+          const rawData = this.buffer.subarray(streamDataStart, streamDataEnd);
+          const decompressed = this.decompressStream(val, rawData);
+          const streamObj = new PdfStream(val, decompressed);
+          this.resolvedObjects.set(num, streamObj);
+          return streamObj;
+        }
       }
-    }
 
-    this.resolvedObjects.set(num, val);
-    return val;
+      this.resolvedObjects.set(num, val);
+      return val;
+    } finally {
+      this.resolvingObjects.delete(num);
+    }
   }
 
   private decompressStream(dict: PdfDict, raw: Uint8Array): Uint8Array {
     const filter = this.resolve(dict.get('Filter'));
     if (!filter) {
       return raw;
+    }
+
+    if (Array.isArray(filter)) {
+      if (filter.length === 0) return raw;
+      if (filter.length > 1) {
+        throw new PdfParseError('UNSUPPORTED_PDF', 'Unsupported chained compression filters');
+      }
     }
 
     const filterName =
@@ -219,14 +257,26 @@ export class PdfReader {
             : '';
 
     if (filterName === 'FlateDecode') {
+      const remaining = MAX_TOTAL_DECOMPRESSED_BYTES - this.totalDecompressedBytes;
+      if (remaining <= 0) {
+        throw new PdfParseError('INVALID_PDF', 'PDF decompressed stream size exceeds limit');
+      }
+      const maxOutputLength = Math.min(MAX_STREAM_DECOMPRESSED_BYTES, remaining);
       try {
-        return new Uint8Array(inflateSync(Buffer.from(raw)));
+        const inflated = inflateSync(Buffer.from(raw), { maxOutputLength });
+        const result = new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+        this.totalDecompressedBytes += result.byteLength;
+        if (this.totalDecompressedBytes > MAX_TOTAL_DECOMPRESSED_BYTES) {
+          throw new PdfParseError('INVALID_PDF', 'PDF decompressed stream size exceeds limit');
+        }
+        return result;
       } catch (err) {
-        throw new PdfParseError('INVALID_PDF', `Failed to decompress FlateDecode stream: ${String(err)}`);
+        if (err instanceof PdfParseError) throw err;
+        throw new PdfParseError('INVALID_PDF', 'Failed to decompress FlateDecode stream');
       }
     }
 
-    throw new PdfParseError('UNSUPPORTED_PDF', `Unsupported compression filter: ${filterName}`);
+    throw new PdfParseError('UNSUPPORTED_PDF', 'Unsupported compression filter');
   }
 
   private lastParsedIndex = 0;
@@ -254,7 +304,11 @@ export class PdfReader {
     return i;
   }
 
-  parseValueAt(startIndex: number): PdfValue {
+  parseValueAt(startIndex: number, depth = 0): PdfValue {
+    if (depth > MAX_NESTING_DEPTH) {
+      throw new PdfParseError('INVALID_PDF', 'PDF object nesting depth exceeds limit');
+    }
+
     let i = this.skipWhitespaceAndComments(startIndex);
     if (i >= this.text.length) {
       this.lastParsedIndex = i;
@@ -273,16 +327,23 @@ export class PdfReader {
           i += 2;
           break;
         }
-        if (i >= this.text.length) break;
-        // Parse key (must be a name)
-        const keyVal = this.parseValueAt(i);
-        i = this.lastParsedIndex;
-        if (!(keyVal instanceof PdfName)) {
-          break;
+        if (i >= this.text.length) {
+          throw new PdfParseError('INVALID_PDF', 'Unterminated PDF dictionary');
         }
-        // Parse val
-        const val = this.parseValueAt(i);
+        // Parse key (must be a name)
+        const keyStart = i;
+        const keyVal = this.parseValueAt(keyStart, depth + 1);
         i = this.lastParsedIndex;
+        if (i <= keyStart || !(keyVal instanceof PdfName)) {
+          throw new PdfParseError('INVALID_PDF', 'Malformed PDF dictionary key');
+        }
+        // Parse value
+        const valStart = i;
+        const val = this.parseValueAt(valStart, depth + 1);
+        i = this.lastParsedIndex;
+        if (i <= valStart) {
+          throw new PdfParseError('INVALID_PDF', 'Malformed PDF dictionary value');
+        }
         dict.set(keyVal.name, val);
       }
       this.lastParsedIndex = i;
@@ -309,9 +370,9 @@ export class PdfReader {
     // Literal string ( ... )
     if (ch === '(') {
       i++;
-      let depth = 1;
+      let depthParens = 1;
       let str = '';
-      while (i < this.text.length && depth > 0) {
+      while (i < this.text.length && depthParens > 0) {
         const c = this.text.charAt(i);
         if (c === '\\') {
           i++;
@@ -344,12 +405,12 @@ export class PdfReader {
           }
           i++;
         } else if (c === '(') {
-          depth++;
+          depthParens++;
           str += '(';
           i++;
         } else if (c === ')') {
-          depth--;
-          if (depth > 0) str += ')';
+          depthParens--;
+          if (depthParens > 0) str += ')';
           i++;
         } else {
           str += c;
@@ -370,9 +431,15 @@ export class PdfReader {
           i++;
           break;
         }
-        if (i >= this.text.length) break;
-        const val = this.parseValueAt(i);
+        if (i >= this.text.length) {
+          throw new PdfParseError('INVALID_PDF', 'Unterminated PDF array');
+        }
+        const elemStart = i;
+        const val = this.parseValueAt(elemStart, depth + 1);
         i = this.lastParsedIndex;
+        if (i <= elemStart) {
+          throw new PdfParseError('INVALID_PDF', 'Malformed PDF array element');
+        }
         arr.push(val);
       }
       this.lastParsedIndex = i;
@@ -436,6 +503,10 @@ export class PdfReader {
       }
       token += this.text.charAt(i);
       i++;
+    }
+
+    if (token.length === 0) {
+      throw new PdfParseError('INVALID_PDF', 'Unexpected delimiter in PDF object');
     }
 
     // Keywords

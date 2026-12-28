@@ -1,5 +1,5 @@
 import type { CMap } from './cmap.ts';
-import type { PdfTextItem } from './types.ts';
+import { PdfParseError, type PdfTextItem } from './types.ts';
 
 export interface FontInfo {
   readonly fontName: string;
@@ -8,6 +8,9 @@ export interface FontInfo {
   readonly cmap?: CMap | undefined;
   readonly is2Byte: boolean;
 }
+
+const MAX_INLINE_DICT_DEPTH = 64;
+const TJ_WORD_SPACE_THRESHOLD = -180;
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
@@ -27,6 +30,49 @@ function multiply(
     e1 * a2 + f1 * c2 + e2,
     e1 * b2 + f1 * d2 + f2,
   ];
+}
+
+export function estimateTextWidth(text: string, fontSize: number): number {
+  if (fontSize <= 0 || text.length === 0) return 0;
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch === 'M' || ch === 'W' || ch === '@' || ch === '#' || ch === '%' || ch === '&' || ch === '—') {
+      units += 0.88;
+    } else if (
+      ch === 'i' ||
+      ch === 'l' ||
+      ch === 'I' ||
+      ch === 'j' ||
+      ch === 't' ||
+      ch === 'f' ||
+      ch === 'r' ||
+      ch === '.' ||
+      ch === ',' ||
+      ch === ':' ||
+      ch === ';' ||
+      ch === '!' ||
+      ch === '|' ||
+      ch === '(' ||
+      ch === ')' ||
+      ch === '[' ||
+      ch === ']' ||
+      ch === '\'' ||
+      ch === '"' ||
+      ch === ' ' ||
+      ch === 'í' ||
+      ch === 'ì' ||
+      ch === 'î' ||
+      ch === 'ï'
+    ) {
+      units += 0.3;
+    } else if (ch >= 'A' && ch <= 'Z') {
+      units += 0.68;
+    } else {
+      units += 0.54;
+    }
+  }
+  return units * fontSize;
 }
 
 const WIN_ANSI_MAP: Record<number, number> = {
@@ -65,7 +111,7 @@ function decodeString(raw: string, font: FontInfo | undefined): string {
   if (raw.startsWith('<') && raw.endsWith('>')) {
     const hex = raw.slice(1, -1);
     let result = '';
-    if (font.cmap || font.is2Byte) {
+    if (font.is2Byte) {
       // 2-byte big-endian codes
       for (let i = 0; i < hex.length; i += 4) {
         const chunk = hex.slice(i, i + 4);
@@ -76,12 +122,15 @@ function decodeString(raw: string, font: FontInfo | undefined): string {
         }
       }
     } else {
-      // 1-byte hex codes
+      // 1-byte hex codes (check ToUnicode CMap first when present, then WinAnsi)
       for (let i = 0; i < hex.length; i += 2) {
         const chunk = hex.slice(i, i + 2);
         if (chunk.length === 2) {
           const code = parseInt(chunk, 16);
-          if (WIN_ANSI_MAP[code] !== undefined) {
+          const mapped = font.cmap?.lookup(code);
+          if (mapped !== undefined) {
+            result += mapped;
+          } else if (WIN_ANSI_MAP[code] !== undefined) {
             result += String.fromCharCode(WIN_ANSI_MAP[code] ?? code);
           } else {
             result += String.fromCharCode(code);
@@ -109,10 +158,130 @@ function decodeString(raw: string, font: FontInfo | undefined): string {
   return result;
 }
 
+function readLiteralString(content: string, startIndex: number): { value: string; nextIndex: number } {
+  const len = content.length;
+  let i = startIndex + 1; // skip opening '('
+  let depth = 1;
+  let str = '';
+  while (i < len && depth > 0) {
+    const c = content.charAt(i);
+    if (c === '\\') {
+      i++;
+      if (i >= len) break;
+      const next = content.charAt(i);
+      if (next === 'n') str += '\n';
+      else if (next === 'r') str += '\r';
+      else if (next === 't') str += '\t';
+      else if (next === 'b') str += '\b';
+      else if (next === 'f') str += '\f';
+      else if (next === '(') str += '(';
+      else if (next === ')') str += ')';
+      else if (next === '\\') str += '\\';
+      else if (next === '\r') {
+        if (content.charAt(i + 1) === '\n') i++;
+      } else if (next === '\n') {
+        // line continuation - ignore
+      } else if (/[0-7]/.test(next)) {
+        let octal = next;
+        if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
+          octal += content.charAt(++i);
+          if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
+            octal += content.charAt(++i);
+          }
+        }
+        str += String.fromCharCode(parseInt(octal, 8));
+      } else {
+        str += next;
+      }
+      i++;
+    } else if (c === '(') {
+      depth++;
+      str += '(';
+      i++;
+    } else if (c === ')') {
+      depth--;
+      if (depth > 0) str += ')';
+      i++;
+    } else {
+      str += c;
+      i++;
+    }
+  }
+  return { value: str, nextIndex: i };
+}
+
+function readHexString(content: string, startIndex: number): { value: string; nextIndex: number } {
+  const len = content.length;
+  let i = startIndex + 1; // skip opening '<'
+  let hex = '';
+  while (i < len && content.charAt(i) !== '>') {
+    const c = content.charAt(i);
+    if (/[0-9a-fA-F]/.test(c)) hex += c;
+    i++;
+  }
+  if (i < len && content.charAt(i) === '>') i++;
+  if (hex.length % 2 !== 0) hex += '0';
+  return { value: `<${hex}>`, nextIndex: i };
+}
+
+function skipInlineDict(content: string, startIndex: number, depth = 0): number {
+  if (depth > MAX_INLINE_DICT_DEPTH) {
+    throw new PdfParseError('INVALID_PDF', 'Content stream dictionary nesting depth exceeds limit');
+  }
+  const len = content.length;
+  let i = startIndex + 2; // skip '<<'
+  while (i < len) {
+    const code = content.charCodeAt(i);
+    if (code === 62 && i + 1 < len && content.charCodeAt(i + 1) === 62) {
+      return i + 2; // closing '>>'
+    }
+    if (code === 37) {
+      // '%' comment
+      i++;
+      while (i < len && content.charCodeAt(i) !== 10 && content.charCodeAt(i) !== 13) {
+        i++;
+      }
+      continue;
+    }
+    if (code === 40) {
+      i = readLiteralString(content, i).nextIndex;
+      continue;
+    }
+    if (code === 60) {
+      if (i + 1 < len && content.charCodeAt(i + 1) === 60) {
+        i = skipInlineDict(content, i, depth + 1);
+      } else {
+        i = readHexString(content, i).nextIndex;
+      }
+      continue;
+    }
+    i++;
+  }
+  return i;
+}
+
+function isDelimiterOrSpace(c: number): boolean {
+  return (
+    c <= 32 ||
+    c === 40 || // (
+    c === 41 || // )
+    c === 60 || // <
+    c === 62 || // >
+    c === 91 || // [
+    c === 93 || // ]
+    c === 123 || // {
+    c === 125 || // }
+    c === 47 || // /
+    c === 37 // %
+  );
+}
+
 interface MutableItem {
   text: string;
   x: number;
   y: number;
+  lastSegmentX: number;
+  estimatedEndX: number;
   fontSize: number;
   fontName: string;
   bold: boolean;
@@ -168,31 +337,37 @@ export function extractPageTextItems(
     return { x, y, fontSize };
   }
 
-  function showText(rawText: string): void {
-    const font = getFont();
-    const decoded = decodeString(rawText, font);
-    if (!decoded || decoded.length === 0) return;
+  function appendDecodedText(decoded: string, extraAdvancePts = 0): void {
+    if (decoded.length === 0) return;
 
+    const font = getFont();
     const { x, y, fontSize } = getCurrentBaseline();
     const fontName = font?.fontName ?? 'Unknown';
     const bold = font?.bold ?? false;
     const italic = font?.italic ?? false;
+    const widthPts = estimateTextWidth(decoded, fontSize) + extraAdvancePts;
 
-    if (
-      pending &&
+    const canAppend =
+      pending !== null &&
       Math.abs(y - pending.y) <= 0.5 &&
       pending.fontName === fontName &&
       pending.fontSize === fontSize &&
       pending.bold === bold &&
-      pending.italic === italic
-    ) {
+      pending.italic === italic &&
+      x >= pending.lastSegmentX - 0.5 &&
+      x - pending.estimatedEndX <= Math.max(pending.fontSize * 0.75, 4);
+
+    if (canAppend && pending) {
       pending.text += decoded;
+      pending.estimatedEndX = Math.max(pending.estimatedEndX, x) + widthPts;
     } else {
       flushPending();
       pending = {
         text: decoded,
         x,
         y,
+        lastSegmentX: x,
+        estimatedEndX: x + widthPts,
         fontSize,
         fontName,
         bold,
@@ -201,12 +376,30 @@ export function extractPageTextItems(
     }
   }
 
-  function checkYShift(): void {
+  function showText(rawText: string): void {
+    const decoded = decodeString(rawText, getFont());
+    appendDecodedText(decoded);
+  }
+
+  function checkPositionShift(): void {
     if (!pending) return;
-    const { y } = getCurrentBaseline();
+    const { x, y } = getCurrentBaseline();
     if (Math.abs(y - pending.y) > 0.5) {
       flushPending();
+      return;
     }
+    if (x < pending.lastSegmentX - 0.5) {
+      flushPending();
+      return;
+    }
+    const gap = x - pending.estimatedEndX;
+    if (gap > Math.max(pending.fontSize * 0.75, 4)) {
+      flushPending();
+      return;
+    }
+    // Normal horizontal continuation (e.g. per-glyph TD): resync anchor to prevent drift
+    pending.lastSegmentX = x;
+    pending.estimatedEndX = x;
   }
 
   // Tokenize content stream
@@ -223,6 +416,7 @@ export function extractPageTextItems(
     }
     if (code === 37) {
       // '%'
+      i++;
       while (i < len && content.charCodeAt(i) !== 10 && content.charCodeAt(i) !== 13) {
         i++;
       }
@@ -231,77 +425,27 @@ export function extractPageTextItems(
 
     // Literal string ( ... )
     if (code === 40) {
-      // '('
-      i++;
-      let depth = 1;
-      let str = '';
-      while (i < len && depth > 0) {
-        const c = content.charAt(i);
-        if (c === '\\') {
-          i++;
-          if (i >= len) break;
-          const next = content.charAt(i);
-          if (next === 'n') str += '\n';
-          else if (next === 'r') str += '\r';
-          else if (next === 't') str += '\t';
-          else if (next === 'b') str += '\b';
-          else if (next === 'f') str += '\f';
-          else if (next === '(') str += '(';
-          else if (next === ')') str += ')';
-          else if (next === '\\') str += '\\';
-          else if (next === '\r') {
-            if (content.charAt(i + 1) === '\n') i++;
-          } else if (next === '\n') {
-            // ignore
-          } else if (/[0-7]/.test(next)) {
-            let octal = next;
-            if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
-              octal += content.charAt(++i);
-              if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
-                octal += content.charAt(++i);
-              }
-            }
-            str += String.fromCharCode(parseInt(octal, 8));
-          } else {
-            str += next;
-          }
-          i++;
-        } else if (c === '(') {
-          depth++;
-          str += '(';
-          i++;
-        } else if (c === ')') {
-          depth--;
-          if (depth > 0) str += ')';
-          i++;
-        } else {
-          str += c;
-          i++;
-        }
-      }
-      operands.push(str);
+      const lit = readLiteralString(content, i);
+      i = lit.nextIndex;
+      operands.push(lit.value);
       continue;
     }
 
-    // Hex string < ... >
+    // Inline dictionary << ... >> or Hex string < ... >
     if (code === 60) {
-      // '<'
-      i++;
-      let hex = '';
-      while (i < len && content.charAt(i) !== '>') {
-        const c = content.charAt(i);
-        if (/[0-9a-fA-F]/.test(c)) hex += c;
-        i++;
+      if (i + 1 < len && content.charCodeAt(i + 1) === 60) {
+        i = skipInlineDict(content, i, 0);
+        operands.push('<<>>');
+      } else {
+        const hex = readHexString(content, i);
+        i = hex.nextIndex;
+        operands.push(hex.value);
       }
-      if (i < len && content.charAt(i) === '>') i++;
-      if (hex.length % 2 !== 0) hex += '0';
-      operands.push(`<${hex}>`);
       continue;
     }
 
     // Array [ ... ]
     if (code === 91) {
-      // '['
       i++;
       const arr: Array<number | string> = [];
       let token = '';
@@ -313,6 +457,18 @@ export function extractPageTextItems(
             token = '';
           }
           i++;
+          continue;
+        }
+        if (ch === 37) {
+          // '%' comment inside array
+          if (token.length > 0) {
+            arr.push(parseFloat(token));
+            token = '';
+          }
+          i++;
+          while (i < len && content.charCodeAt(i) !== 10 && content.charCodeAt(i) !== 13) {
+            i++;
+          }
           continue;
         }
         if (ch === 93) {
@@ -329,68 +485,23 @@ export function extractPageTextItems(
             arr.push(parseFloat(token));
             token = '';
           }
-          i++;
-          let depth = 1;
-          let str = '';
-          while (i < len && depth > 0) {
-            const c = content.charAt(i);
-            if (c === '\\') {
-              i++;
-              if (i >= len) break;
-              const next = content.charAt(i);
-              if (next === 'n') str += '\n';
-              else if (next === 'r') str += '\r';
-              else if (next === 't') str += '\t';
-              else if (next === 'b') str += '\b';
-              else if (next === 'f') str += '\f';
-              else if (next === '(') str += '(';
-              else if (next === ')') str += ')';
-              else if (next === '\\') str += '\\';
-              else if (/[0-7]/.test(next)) {
-                let octal = next;
-                if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
-                  octal += content.charAt(++i);
-                  if (i + 1 < len && /[0-7]/.test(content.charAt(i + 1))) {
-                    octal += content.charAt(++i);
-                  }
-                }
-                str += String.fromCharCode(parseInt(octal, 8));
-              } else {
-                str += next;
-              }
-              i++;
-            } else if (c === '(') {
-              depth++;
-              str += '(';
-              i++;
-            } else if (c === ')') {
-              depth--;
-              if (depth > 0) str += ')';
-              i++;
-            } else {
-              str += c;
-              i++;
-            }
-          }
-          arr.push(str);
+          const lit = readLiteralString(content, i);
+          i = lit.nextIndex;
+          arr.push(lit.value);
           continue;
         }
         if (ch === 60) {
-          // '<' hex string inside array
           if (token.length > 0) {
             arr.push(parseFloat(token));
             token = '';
           }
-          i++;
-          let hex = '';
-          while (i < len && content.charAt(i) !== '>') {
-            const c = content.charAt(i);
-            if (/[0-9a-fA-F]/.test(c)) hex += c;
-            i++;
+          if (i + 1 < len && content.charCodeAt(i + 1) === 60) {
+            i = skipInlineDict(content, i, 0);
+          } else {
+            const hex = readHexString(content, i);
+            i = hex.nextIndex;
+            arr.push(hex.value);
           }
-          if (i < len && content.charAt(i) === '>') i++;
-          if (hex.length % 2 !== 0) hex += '0';
-          arr.push(`<${hex}>`);
           continue;
         }
         token += content.charAt(i);
@@ -402,22 +513,11 @@ export function extractPageTextItems(
 
     // Name /Name
     if (code === 47) {
-      // '/'
       i++;
       let name = '';
       while (i < len) {
         const c = content.charCodeAt(i);
-        if (
-          c <= 32 ||
-          c === 40 ||
-          c === 41 ||
-          c === 60 ||
-          c === 62 ||
-          c === 91 ||
-          c === 93 ||
-          c === 47 ||
-          c === 37
-        ) {
+        if (isDelimiterOrSpace(c)) {
           break;
         }
         name += content.charAt(i);
@@ -427,25 +527,29 @@ export function extractPageTextItems(
       continue;
     }
 
+    // Stray closing/unexpected delimiters: always advance strictly so the loop can never stall
+    if (code === 41 || code === 62 || code === 93 || code === 123 || code === 125) {
+      i++;
+      operands.length = 0;
+      continue;
+    }
+
     // Regular token: number or operator keyword
     let token = '';
     while (i < len) {
       const c = content.charCodeAt(i);
-      if (
-        c <= 32 ||
-        c === 40 ||
-        c === 41 ||
-        c === 60 ||
-        c === 62 ||
-        c === 91 ||
-        c === 93 ||
-        c === 47 ||
-        c === 37
-      ) {
+      if (isDelimiterOrSpace(c)) {
         break;
       }
       token += content.charAt(i);
       i++;
+    }
+
+    if (token.length === 0) {
+      // Defensive guard: strictly advance even on any unexpected delimiter
+      i++;
+      operands.length = 0;
+      continue;
     }
 
     // Check if token is a number
@@ -454,7 +558,7 @@ export function extractPageTextItems(
       continue;
     }
 
-    // Otherwise token is an operator keyword!
+    // Otherwise token is an operator keyword
     const op = token;
 
     if (op === 'q') {
@@ -503,7 +607,7 @@ export function extractPageTextItems(
         const f = typeof slice[5] === 'number' ? slice[5] : 0;
         tm = [a, b, c, d, e, f];
         tlm = [a, b, c, d, e, f];
-        checkYShift();
+        checkPositionShift();
       }
       operands.length = 0;
     } else if (op === 'Td') {
@@ -514,7 +618,7 @@ export function extractPageTextItems(
         const tx = typeof txVal === 'number' ? txVal : parseFloat(String(txVal));
         tlm = multiply([1, 0, 0, 1, tx, ty], tlm);
         tm = [...tlm];
-        checkYShift();
+        checkPositionShift();
       }
       operands.length = 0;
     } else if (op === 'TD') {
@@ -526,13 +630,13 @@ export function extractPageTextItems(
         tl = -ty;
         tlm = multiply([1, 0, 0, 1, tx, ty], tlm);
         tm = [...tlm];
-        checkYShift();
+        checkPositionShift();
       }
       operands.length = 0;
     } else if (op === 'T*') {
       tlm = multiply([1, 0, 0, 1, 0, -tl], tlm);
       tm = [...tlm];
-      checkYShift();
+      checkPositionShift();
       operands.length = 0;
     } else if (op === 'TL') {
       if (operands.length >= 1) {
@@ -550,40 +654,37 @@ export function extractPageTextItems(
       if (operands.length >= 1) {
         const arr = operands[operands.length - 1];
         if (Array.isArray(arr)) {
+          const font = getFont();
+          const { fontSize } = getCurrentBaseline();
           let combined = '';
+          let kerningOffset = 0;
+          let extraAdvancePts = 0;
+
           for (const elem of arr) {
-            if (typeof elem === 'string') {
-              combined += decodeString(elem, getFont());
+            if (typeof elem === 'number') {
+              if (!Number.isNaN(elem)) {
+                kerningOffset += elem;
+                extraAdvancePts += (-elem / 1000) * fontSize;
+              }
+            } else if (typeof elem === 'string') {
+              const chunk = decodeString(elem, font);
+              if (chunk.length > 0) {
+                if (
+                  combined.length > 0 &&
+                  kerningOffset <= TJ_WORD_SPACE_THRESHOLD &&
+                  !combined.endsWith(' ') &&
+                  !chunk.startsWith(' ')
+                ) {
+                  combined += ' ';
+                }
+                combined += chunk;
+                kerningOffset = 0;
+              }
             }
           }
-          if (combined.length > 0) {
-            const { x, y, fontSize } = getCurrentBaseline();
-            const font = getFont();
-            const fontName = font?.fontName ?? 'Unknown';
-            const bold = font?.bold ?? false;
-            const italic = font?.italic ?? false;
 
-            if (
-              pending &&
-              Math.abs(y - pending.y) <= 0.5 &&
-              pending.fontName === fontName &&
-              pending.fontSize === fontSize &&
-              pending.bold === bold &&
-              pending.italic === italic
-            ) {
-              pending.text += combined;
-            } else {
-              flushPending();
-              pending = {
-                text: combined,
-                x,
-                y,
-                fontSize,
-                fontName,
-                bold,
-                italic,
-              };
-            }
+          if (combined.length > 0) {
+            appendDecodedText(combined, extraAdvancePts);
           }
         }
       }
@@ -592,7 +693,7 @@ export function extractPageTextItems(
       // T* then Tj
       tlm = multiply([1, 0, 0, 1, 0, -tl], tlm);
       tm = [...tlm];
-      checkYShift();
+      checkPositionShift();
       if (operands.length >= 1) {
         showText(String(operands[operands.length - 1]));
       }
@@ -601,7 +702,7 @@ export function extractPageTextItems(
       // set word spacing, char spacing, then '
       tlm = multiply([1, 0, 0, 1, 0, -tl], tlm);
       tm = [...tlm];
-      checkYShift();
+      checkPositionShift();
       if (operands.length >= 1) {
         showText(String(operands[operands.length - 1]));
       }

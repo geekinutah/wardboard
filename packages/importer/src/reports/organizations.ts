@@ -1,4 +1,5 @@
 import type { PdfDocument, PdfRow } from '../pdf/index.ts';
+import { columnBoundary, joinColumnItems } from './column-utils.ts';
 
 export type OrganizationsReportErrorCode = 'WRONG_REPORT' | 'COUNT_MISMATCH' | 'UNRECOGNIZED_LAYOUT';
 
@@ -152,10 +153,29 @@ function isHeadingRow(row: PdfRow, callingMarginX: number): boolean {
   return false;
 }
 
+interface CallingColumnBounds {
+  readonly nameStartX: number;
+  readonly nameEndX: number;
+}
+
+function callingColumnBounds(row: PdfRow): CallingColumnBounds | null {
+  const callingCol = row.items.find((it) => it.bold && it.text.trim() === 'Calling');
+  const nameCol = row.items.find((it) => it.bold && it.text.trim() === 'Name');
+  if (!callingCol || !nameCol || !(callingCol.x < nameCol.x)) {
+    return null;
+  }
+  const nextCol = row.items.find((it) => it.bold && it.x > nameCol.x);
+  return {
+    nameStartX: columnBoundary(callingCol.x, nameCol.x),
+    nameEndX: nextCol ? columnBoundary(nameCol.x, nextCol.x) : Number.POSITIVE_INFINITY,
+  };
+}
+
 interface ActiveCallingTable {
   readonly type: 'calling';
   readonly groupName: string;
   readonly positions: ReportPosition[];
+  bounds: CallingColumnBounds;
   rowCount: number;
 }
 
@@ -277,7 +297,11 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
       }
 
       if (activeTable.type === 'calling' && isCallingTableHeader(row)) {
-        // Continued table header across page break
+        // Continued table header across page break — refresh column bounds
+        const updatedBounds = callingColumnBounds(row);
+        if (updatedBounds) {
+          activeTable.bounds = updatedBounds;
+        }
         continue;
       }
 
@@ -296,25 +320,31 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
         continue;
       }
 
-      // Inside calling table
-      if (row.items.length < 2) {
+      // Inside calling table: map cells by detected column header x-bounds
+      const { nameStartX, nameEndX } = activeTable.bounds;
+      const titleItems = row.items.filter((it) => it.x < nameStartX);
+      const occupantItems = row.items.filter(
+        (it) => it.x >= nameStartX && it.x < nameEndX,
+      );
+
+      let title = joinColumnItems(titleItems);
+      if (title.length === 0) {
+        throw new OrganizationsReportError('UNRECOGNIZED_LAYOUT', page, 'Calling row is missing title');
+      }
+
+      const occupantText = joinColumnItems(occupantItems);
+      if (occupantText.length === 0) {
         throw new OrganizationsReportError('UNRECOGNIZED_LAYOUT', page, 'Calling row is missing occupant');
       }
 
-      const titleItem = row.items[0];
-      const occupantItem = row.items[1];
-      if (!titleItem || !occupantItem) {
-        throw new OrganizationsReportError('UNRECOGNIZED_LAYOUT', page, 'Calling row is missing title or occupant');
-      }
-
-      let title = titleItem.text;
       let custom = false;
       if (title.startsWith('* ')) {
         custom = true;
-        title = title.slice(2);
+        title = title.slice(2).trim();
       }
 
-      const occupant = occupantItem.text === 'Calling Vacant' ? null : occupantItem.text;
+      const isVacant = occupantText === 'Calling Vacant' && occupantItems.every((it) => it.italic);
+      const occupant = isVacant ? null : occupantText;
       activeTable.positions.push({
         title,
         custom,
@@ -365,12 +395,17 @@ export function parseOrganizationsReport(doc: PdfDocument): OrganizationsReport 
       if (!currentOrg) {
         throw new OrganizationsReportError('UNRECOGNIZED_LAYOUT', page, 'Calling table found without an active organization');
       }
+      const bounds = callingColumnBounds(row);
+      if (!bounds) {
+        throw new OrganizationsReportError('UNRECOGNIZED_LAYOUT', page, 'Calling table header has invalid column layout');
+      }
       const groupName = pendingGroupName ?? currentOrg.name;
       pendingGroupName = null;
       activeTable = {
         type: 'calling',
         groupName,
         positions: [],
+        bounds,
         rowCount: 0,
       };
       continue;

@@ -1,4 +1,5 @@
 import type { PdfDocument, PdfPage, PdfRow } from '../pdf/index.ts';
+import { columnBoundary, joinColumnItems } from './column-utils.ts';
 
 export type WithoutCallingsReportErrorCode = 'WRONG_REPORT' | 'COUNT_MISMATCH' | 'UNRECOGNIZED_LAYOUT';
 
@@ -141,7 +142,7 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     throw new WithoutCallingsReportError(
       'WRONG_REPORT',
       1,
-      `Expected document title 'Members without Callings', got '${doc.title ?? ''}'`,
+      'Expected document title "Members without Callings"',
     );
   }
 
@@ -224,9 +225,9 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
     }
 
     const { row: headerRow, layout } = headerInfo;
-    const boundNameGender = (layout.nameX + layout.genderX) / 2;
-    const boundGenderAge = (layout.genderX + layout.ageX) / 2;
-    const boundAgeBirth = (layout.ageX + layout.birthDateX) / 2;
+    const boundNameGender = columnBoundary(layout.nameX, layout.genderX);
+    const boundGenderAge = columnBoundary(layout.genderX, layout.ageX);
+    const boundAgeBirth = columnBoundary(layout.ageX, layout.birthDateX);
 
     for (const row of page.rows) {
       if (row.y < 30 || row.y > 775) continue;
@@ -258,7 +259,7 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
 
       // Member row: locate name items, gender, and age item by column bounds
       const nameItems = row.items.filter((it) => it.x < boundNameGender);
-      const name = nameItems.map((it) => it.text).join(' ').trim();
+      const name = joinColumnItems(nameItems);
       if (!name) {
         throw new WithoutCallingsReportError(
           'UNRECOGNIZED_LAYOUT',
@@ -268,7 +269,7 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
       }
 
       const genderItems = row.items.filter((it) => it.x >= boundNameGender && it.x < boundGenderAge);
-      const genderText = genderItems.map((it) => it.text).join(' ').trim();
+      const genderText = joinColumnItems(genderItems);
       if (genderText !== 'M' && genderText !== 'F') {
         throw new WithoutCallingsReportError(
           'UNRECOGNIZED_LAYOUT',
@@ -279,7 +280,7 @@ export function parseWithoutCallingsReport(doc: PdfDocument): WithoutCallingsRep
       const gender: MemberGender = genderText;
 
       const ageItems = row.items.filter((it) => it.x >= boundGenderAge && it.x < boundAgeBirth);
-      const ageText = ageItems.map((it) => it.text).join(' ').trim();
+      const ageText = joinColumnItems(ageItems);
       if (!ageText || !/^\d+$/.test(ageText)) {
         throw new WithoutCallingsReportError(
           'UNRECOGNIZED_LAYOUT',

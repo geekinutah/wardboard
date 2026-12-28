@@ -1,6 +1,6 @@
 import { parseCMap, type CMap } from './cmap.ts';
 import { extractPageTextItems, type FontInfo } from './content-stream.ts';
-import { groupPageRows } from './group-rows.ts';
+import { groupPageRows, sortPageItems } from './group-rows.ts';
 import { PdfDict, PdfName, PdfReader, PdfStream, type PdfValue } from './pdf-reader.ts';
 import {
   PdfParseError,
@@ -10,6 +10,9 @@ import {
 } from './types.ts';
 
 export { groupPageRows } from './group-rows.ts';
+
+const MAX_PAGE_TREE_DEPTH = 64;
+const MAX_PAGES = 500;
 
 interface PageNode {
   dict: PdfDict;
@@ -43,14 +46,24 @@ export function extractPdf(input: Uint8Array): PdfDocument {
     throw new PdfParseError('INVALID_PDF', 'Catalog missing or invalid /Pages object');
   }
 
-  // Traverse page tree recursively
+  // Traverse page tree recursively with cycle/DAG protection, depth cap, and page cap
   const pageNodes: PageNode[] = [];
+  const visitedNodes = new Set<PdfDict>();
 
   function traversePages(
     nodeDict: PdfDict,
+    depth: number,
     inheritedMediaBox?: [number, number, number, number],
     inheritedResources?: PdfDict,
   ): void {
+    if (depth > MAX_PAGE_TREE_DEPTH) {
+      throw new PdfParseError('INVALID_PDF', 'PDF page tree depth exceeds limit');
+    }
+    if (visitedNodes.has(nodeDict)) {
+      throw new PdfParseError('INVALID_PDF', 'Cyclic or duplicate node in PDF page tree');
+    }
+    visitedNodes.add(nodeDict);
+
     const mediaBox = parseMediaBox(reader.resolve(nodeDict.get('MediaBox'))) ?? inheritedMediaBox;
     const resources = resolveDict(reader, nodeDict.get('Resources')) ?? inheritedResources;
 
@@ -64,11 +77,14 @@ export function extractPdf(input: Uint8Array): PdfDocument {
         for (const kid of kids) {
           const kidDict = resolveDict(reader, kid);
           if (kidDict) {
-            traversePages(kidDict, mediaBox, resources);
+            traversePages(kidDict, depth + 1, mediaBox, resources);
           }
         }
       }
     } else if (isPage) {
+      if (pageNodes.length >= MAX_PAGES) {
+        throw new PdfParseError('INVALID_PDF', 'PDF page count exceeds limit');
+      }
       pageNodes.push({
         dict: nodeDict,
         mediaBox,
@@ -77,7 +93,7 @@ export function extractPdf(input: Uint8Array): PdfDocument {
     }
   }
 
-  traversePages(pagesRootVal);
+  traversePages(pagesRootVal, 0);
 
   if (pageNodes.length === 0) {
     throw new PdfParseError('INVALID_PDF', 'PDF contains no /Type /Page leaf nodes');
@@ -150,13 +166,19 @@ export function extractPdf(input: Uint8Array): PdfDocument {
               cmap = parseCMap(cmapText);
             }
 
-            // Encoding
+            // Encoding and Subtype
             const encodingVal = reader.resolve(fontObj.get('Encoding'));
             let encodingName = '';
             if (encodingVal instanceof PdfName) encodingName = encodingVal.name;
             else if (typeof encodingVal === 'string') encodingName = encodingVal;
 
-            const is2Byte = encodingName === 'Identity-H' || Boolean(cmap);
+            const subtypeVal = reader.resolve(fontObj.get('Subtype'));
+            const isType0 = reader.nameEquals(subtypeVal, 'Type0');
+            const cmapIs2Byte = cmap?.isTwoByte();
+            const is2Byte =
+              encodingName === 'Identity-H' ||
+              encodingName === 'Identity-V' ||
+              (cmapIs2Byte !== undefined ? cmapIs2Byte : isType0);
 
             fonts.set(resName, {
               fontName,
@@ -170,17 +192,9 @@ export function extractPdf(input: Uint8Array): PdfDocument {
       }
     }
 
-    // Extract positioned items
+    // Extract positioned items and sort deterministically by y-bucket then x
     const rawItems = extractPageTextItems(content, height, fonts);
-
-    // Sort items top-to-bottom by y (1.5 pt tolerance), then left-to-right by x
-    const sortedItems = [...rawItems].sort((a, b) => {
-      if (Math.abs(a.y - b.y) > 1.5) {
-        return a.y - b.y;
-      }
-      return a.x - b.x;
-    });
-
+    const sortedItems = sortPageItems(rawItems);
     const rows: PdfRow[] = groupPageRows(sortedItems);
 
     pages.push({

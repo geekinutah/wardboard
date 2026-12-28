@@ -9,6 +9,8 @@ import {
   extractPdf,
   importReports,
   OrganizationsReportError,
+  OutOfUnitReportError,
+  WithoutCallingsReportError,
   type PdfDocument,
   type PdfTextItem,
 } from '../src/index.ts';
@@ -607,6 +609,107 @@ describe('T-056: allow-list and leakage checks', () => {
       },
     );
     assert.deepEqual(logs, []);
+  });
+
+  it('parser errors on malformed or shifted PDFs never leak canary PII in error messages or logs', () => {
+    const assertNoCanaries = (err: Error, logs: readonly string[]): void => {
+      assert.deepEqual(logs, []);
+      for (const canary of CANARIES) {
+        assert.equal(err.message.includes(canary), false, `Error message leaked ${canary}: ${err.message}`);
+      }
+      assert.equal(err.message.includes('CANARY'), false, `Error message leaked CANARY: ${err.message}`);
+    };
+
+    // 1. Canary PII in out-of-unit /Title
+    {
+      const logs: string[] = [];
+      const outOfUnit: PdfDocument = { ...fixtureDocs.outOfUnit, title: CANARIES.join(' ') };
+      assert.throws(
+        () =>
+          importReports(
+            {
+              organizations: fixtureDocs.organizations,
+              withoutCallings: fixtureDocs.withoutCallings,
+              outOfUnit,
+              memberList: fixtureDocs.memberList,
+            },
+            (line) => logs.push(line),
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof OutOfUnitReportError);
+          assert.equal(err.code, 'WRONG_REPORT');
+          assertNoCanaries(err, logs);
+          return true;
+        },
+      );
+    }
+
+    // 2. Canary PII in shifted out-of-unit row outside any section
+    {
+      const logs: string[] = [];
+      const outOfUnit = structuredClone(fixtureDocs.outOfUnit);
+      const page1 = outOfUnit.pages[0];
+      assert.ok(page1);
+      const bodyIdx = page1.rows.findIndex((r) => r.y >= 30);
+      assert.ok(bodyIdx >= 0);
+      const shiftedRows = [...page1.rows];
+      shiftedRows.splice(bodyIdx, 0, {
+        y: 38,
+        items: CANARIES.map((text, idx) => ({
+          text,
+          x: 42 + idx * 80,
+          y: 38,
+          fontSize: 9,
+          fontName: 'LiberationSans',
+          bold: false,
+          italic: false,
+        })),
+      });
+      (page1 as unknown as { rows: typeof shiftedRows }).rows = shiftedRows;
+
+      assert.throws(
+        () =>
+          importReports(
+            {
+              organizations: fixtureDocs.organizations,
+              withoutCallings: fixtureDocs.withoutCallings,
+              outOfUnit,
+              memberList: fixtureDocs.memberList,
+            },
+            (line) => logs.push(line),
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof OutOfUnitReportError);
+          assert.equal(err.code, 'UNRECOGNIZED_LAYOUT');
+          assertNoCanaries(err, logs);
+          return true;
+        },
+      );
+    }
+
+    // 3. Canary PII in without-callings /Title
+    {
+      const logs: string[] = [];
+      const withoutCallings: PdfDocument = { ...fixtureDocs.withoutCallings, title: CANARIES.join(' ') };
+      assert.throws(
+        () =>
+          importReports(
+            {
+              organizations: fixtureDocs.organizations,
+              withoutCallings,
+              outOfUnit: fixtureDocs.outOfUnit,
+              memberList: fixtureDocs.memberList,
+            },
+            (line) => logs.push(line),
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof WithoutCallingsReportError);
+          assert.equal(err.code, 'WRONG_REPORT');
+          assertNoCanaries(err, logs);
+          return true;
+        },
+      );
+    }
   });
 
   it('is deterministic and does not use the console', () => {
