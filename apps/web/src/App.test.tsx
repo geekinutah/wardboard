@@ -298,7 +298,7 @@ describe('preview gating and Settings navigation state (B-105, B-041)', () => {
     expect(healthClient).toHaveBeenCalledTimes(1);
   });
 
-  it('hidden BoardShell while Settings is open does not swallow Escape meant for Settings dialogs', async () => {
+  it('hidden BoardShell while Settings is open blurs Canvas and does not handle Escape meant for Settings', async () => {
     vi.stubGlobal('WebSocket', InteractiveSocket);
     vi.stubGlobal(
       'fetch',
@@ -354,24 +354,43 @@ describe('preview gating and Settings navigation state (B-105, B-041)', () => {
     const card = document.querySelector<HTMLElement>('[data-member-id]');
     if (card === null) throw new Error('expected a member card on Level 2');
     await user.click(card);
-    expect(screen.getByRole('complementary', { name: /^Person:/ })).toBeInTheDocument();
+    const inspector = screen.getByRole('complementary', { name: /^Person:/ });
+    const inspectorLabel = inspector.getAttribute('aria-label');
+    expect(inspectorLabel).toBeTruthy();
 
-    // Navigate to Settings, open a tag delete dialog, and press Escape.
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    // Put focus directly on the Canvas (which listens for Escape on itself to zoom out),
+    // then navigate to Settings programmatically so no click steals focus from Canvas first.
+    const canvas = screen.getByRole('region', { name: 'Board canvas' });
+    canvas.focus();
+    expect(document.activeElement).toBe(canvas);
+
+    act(() => {
+      window.history.pushState({}, '', '/settings');
+      window.dispatchEvent(new Event('wardboard:navigate'));
+    });
     expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
+
+    // BoardShell's hidden effect must have blurred Canvas so Escape cannot zoom it out.
+    expect(document.activeElement).not.toBe(canvas);
+    expect(canvas.contains(document.activeElement)).toBe(false);
+
+    // Press Escape directly on Settings (reaches window without stopPropagation):
+    // hidden Canvas must not zoom out and hidden PersonPanel must not clear selection.
+    await user.keyboard('{Escape}');
+
+    // Also verify a Settings dialog receives Escape cleanly.
     const firstDelete = screen.getAllByRole('button', { name: /^Delete / })[0];
     if (firstDelete === undefined) throw new Error('expected a tag Delete button');
     await user.click(firstDelete);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-
     await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    // Return to board: Escape while in Settings must NOT have zoomed the hidden canvas out or cleared PersonPanel selection.
+    // Return to board: exact Organization zoom level and exact PersonPanel selection survived.
     await user.click(screen.getByRole('button', { name: '← Back to board' }));
     expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
-    expect(screen.getByRole('complementary', { name: /^Person:/ })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: inspectorLabel ?? /^Person:/ })).toBeInTheDocument();
   });
 });

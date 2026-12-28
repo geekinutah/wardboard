@@ -145,6 +145,12 @@ export function BoardShell({
     const active = document.activeElement;
     if (active instanceof HTMLElement && shellRef.current?.contains(active) === true) {
       active.blur();
+      if (document.activeElement === active) {
+        const hadTabIndex = document.body.hasAttribute('tabindex');
+        if (!hadTabIndex) document.body.setAttribute('tabindex', '-1');
+        document.body.focus({ preventScroll: true });
+        if (!hadTabIndex) document.body.removeAttribute('tabindex');
+      }
     }
   }, [hidden]);
 
@@ -285,7 +291,13 @@ export function BoardShell({
   }
 
   return (
-    <div className="shell" ref={shellRef}>
+    <div
+      className="shell"
+      ref={shellRef}
+      onKeyDownCapture={(event) => {
+        if (hidden) event.stopPropagation();
+      }}
+    >
       <header className="shell-header">
         <div className="shell-brand">
           <BrandMark />
