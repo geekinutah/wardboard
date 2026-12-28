@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type SyntheticEvent } from 'react';
-import { accessErrorText, restoreErrorText } from './messages.ts';
-import type { AccessData, AccessUser, BackupSummary, Me, Role, SettingsActions } from './types.ts';
+import { useEffect, useId, useState, type ReactElement, type ReactNode, type SyntheticEvent } from 'react';
+import { accessErrorText } from './messages.ts';
+import { RestoreBackupControl } from './RestoreBackupControl.tsx';
+import type { AccessData, AccessUser, Me, Role, SettingsActions } from './types.ts';
 import './settings.css';
 
 export interface SettingsPageProps {
@@ -26,17 +27,6 @@ function getInitials(name: string): string {
   const c1 = first[0] ?? '';
   const c2 = last[0] ?? '';
   return (c1 + c2).toUpperCase() || '?';
-}
-
-function formatCurrentDate(createdAt: string): string | null {
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(date);
 }
 
 export function SettingsPage({
@@ -73,15 +63,6 @@ export function SettingsPage({
   const [isTogglingApproval, setIsTogglingApproval] = useState(false);
   const [presentationError, setPresentationError] = useState<string | null>(null);
 
-  // Backup & restore state
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [checkingFileName, setCheckingFileName] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [restoreSuccess, setRestoreSuccess] = useState(false);
-  const [pendingRestore, setPendingRestore] = useState<{ file: File; summary: BackupSummary } | null>(null);
-  const [isApplyingRestore, setIsApplyingRestore] = useState(false);
-  const [restoreDialogError, setRestoreDialogError] = useState<string | null>(null);
-
   // Escape key handler for dialogs
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -93,9 +74,6 @@ export function SettingsPage({
             setShowTransferDialog(false);
             setSelectedTransferTarget(null);
           }
-        } else if (pendingRestore && !isApplyingRestore) {
-          setPendingRestore(null);
-          setRestoreDialogError(null);
         }
       }
     };
@@ -104,7 +82,7 @@ export function SettingsPage({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [userToRemove, isRemovingUser, showTransferDialog, isTransferring, pendingRestore, isApplyingRestore]);
+  }, [userToRemove, isRemovingUser, showTransferDialog, isTransferring]);
 
   // Active users & sole admin calculation
   const activeUsers = access ? access.users.filter((u) => u.revokedAt === null) : [];
@@ -221,51 +199,9 @@ export function SettingsPage({
     }
   };
 
-  // Handlers for Backup & restore
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-
-    setCheckingFileName(file.name);
-    setRestoreError(null);
-    setRestoreSuccess(false);
-
-    try {
-      const result = await actions.validateRestore(file);
-      if (result.ok) {
-        setPendingRestore({ file, summary: result.summary });
-      } else {
-        setRestoreError(restoreErrorText(result.code));
-      }
-    } finally {
-      setCheckingFileName(null);
-    }
-  };
-
-  const handleApplyRestore = async () => {
-    if (!pendingRestore || isApplyingRestore) return;
-    setIsApplyingRestore(true);
-    setRestoreDialogError(null);
-
-    try {
-      const result = await actions.applyRestore(pendingRestore.file);
-      if (result.ok) {
-        setPendingRestore(null);
-        setRestoreSuccess(true);
-        onRestored();
-      } else {
-        setRestoreDialogError(restoreErrorText(result.code));
-      }
-    } finally {
-      setIsApplyingRestore(false);
-    }
-  };
-
   const switchLabelId = useId();
   const removeDialogTitleId = useId();
   const transferDialogTitleId = useId();
-  const restoreDialogTitleId = useId();
 
   return (
     <main aria-labelledby="settings-heading" className="wb-settings-page">
@@ -576,72 +512,52 @@ export function SettingsPage({
 
           {/* Section 3: Backup & restore */}
           <section id="backup" aria-labelledby="backup-heading" className="wb-settings-card">
-            <div className="wb-settings-section-header">
-              <div className="wb-settings-header-text">
-                <h2 id="backup-heading" className="wb-settings-section-title">
-                  Backup &amp; restore
-                </h2>
-                {isAdmin ? (
-                  <span className="wb-settings-section-sub">
-                    Backups include members, photos, Current, every proposal and settings. Treat
-                    them as confidential.
-                  </span>
-                ) : null}
-              </div>
-
-              {isAdmin ? (
-                <div className="wb-settings-backup-buttons">
-                  <button
-                    type="button"
-                    className="wb-settings-btn wb-settings-btn-secondary"
-                    onClick={() => {
-                      fileInputRef.current?.click();
-                    }}
-                    disabled={checkingFileName !== null}
-                  >
-                    Restore from file…
-                  </button>
-                  <a href={backupUrl} download className="wb-settings-btn wb-settings-btn-primary">
-                    Create backup
-                  </a>
-                </div>
-              ) : null}
-            </div>
-
-            {!isAdmin ? (
-              <p className="wb-settings-editor-note">
-                Only an Admin can create or restore backups.
-              </p>
+            {isAdmin ? (
+              <RestoreBackupControl
+                validateRestore={(file) => actions.validateRestore(file)}
+                applyRestore={(file) => actions.applyRestore(file)}
+                onRestored={onRestored}
+                showSuccessStatus
+                disableEscape={Boolean(userToRemove || showTransferDialog)}
+                renderTrigger={({ disabled, onClick }) => (
+                  <div className="wb-settings-section-header">
+                    <div className="wb-settings-header-text">
+                      <h2 id="backup-heading" className="wb-settings-section-title">
+                        Backup &amp; restore
+                      </h2>
+                      <span className="wb-settings-section-sub">
+                        Backups include members, photos, Current, every proposal and settings. Treat
+                        them as confidential.
+                      </span>
+                    </div>
+                    <div className="wb-settings-backup-buttons">
+                      <button
+                        type="button"
+                        className="wb-settings-btn wb-settings-btn-secondary"
+                        onClick={onClick}
+                        disabled={disabled}
+                      >
+                        Restore from file…
+                      </button>
+                      <a href={backupUrl} download className="wb-settings-btn wb-settings-btn-primary">
+                        Create backup
+                      </a>
+                    </div>
+                  </div>
+                )}
+              />
             ) : (
               <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".backup,.tar,application/x-tar"
-                  aria-label="Backup file"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    void handleFileChange(e);
-                  }}
-                />
-
-                {checkingFileName ? (
-                  <div role="status" className="wb-settings-status">
-                    Checking {checkingFileName}…
+                <div className="wb-settings-section-header">
+                  <div className="wb-settings-header-text">
+                    <h2 id="backup-heading" className="wb-settings-section-title">
+                      Backup &amp; restore
+                    </h2>
                   </div>
-                ) : null}
-
-                {restoreError && !pendingRestore ? (
-                  <div role="alert" className="wb-settings-alert">
-                    {restoreError}
-                  </div>
-                ) : null}
-
-                {restoreSuccess ? (
-                  <div role="status" className="wb-settings-status">
-                    Restore complete.
-                  </div>
-                ) : null}
+                </div>
+                <p className="wb-settings-editor-note">
+                  Only an Admin can create or restore backups.
+                </p>
               </>
             )}
           </section>
@@ -767,85 +683,6 @@ export function SettingsPage({
         </div>
       ) : null}
 
-      {/* Restore Confirmation Dialog */}
-      {pendingRestore ? (
-        <div
-          className="wb-settings-backdrop"
-          onClick={() => {
-            if (!isApplyingRestore) {
-              setPendingRestore(null);
-              setRestoreDialogError(null);
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={restoreDialogTitleId}
-            className="wb-settings-dialog"
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
-          >
-            <h3 id={restoreDialogTitleId} className="wb-settings-dialog-title">
-              Restore {pendingRestore.file.name}?
-            </h3>
-
-            <div className="wb-settings-summary-chips">
-              <span className="wb-settings-chip wb-settings-chip-valid">✓ Archive valid</span>
-              <span className="wb-settings-chip">{pendingRestore.summary.members} members</span>
-              <span className="wb-settings-chip">{pendingRestore.summary.photos} photos</span>
-              <span className="wb-settings-chip">
-                {pendingRestore.summary.proposals} proposals
-              </span>
-              <span className="wb-settings-chip">{pendingRestore.summary.users} users</span>
-              <span className="wb-settings-chip">
-                {pendingRestore.summary.hasCurrent
-                  ? (() => {
-                      const formatted = formatCurrentDate(pendingRestore.summary.createdAt);
-                      return formatted === null ? 'Current board' : `Current from ${formatted}`;
-                    })()
-                  : 'No Current board'}
-              </span>
-            </div>
-
-            <p className="wb-settings-dialog-text">
-              Replaces everything in WardBoard for everyone. Open boards reload. If anything
-              fails, nothing changes.
-            </p>
-
-            {restoreDialogError ? (
-              <div role="alert" className="wb-settings-alert">
-                {restoreDialogError}
-              </div>
-            ) : null}
-
-            <div className="wb-settings-dialog-actions">
-              <button
-                type="button"
-                className="wb-settings-btn wb-settings-btn-secondary"
-                onClick={() => {
-                  setPendingRestore(null);
-                  setRestoreDialogError(null);
-                }}
-                disabled={isApplyingRestore}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="wb-settings-btn wb-settings-btn-danger"
-                onClick={() => {
-                  void handleApplyRestore();
-                }}
-                disabled={isApplyingRestore}
-              >
-                {isApplyingRestore ? 'Restoring…' : 'Replace all data'}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </main>
   );
 }

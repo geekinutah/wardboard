@@ -42,7 +42,7 @@ test('the switcher opens a proposal', async ({ page }, testInfo) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Current' })).toBeVisible();
   await page.getByRole('button', { name: /Switch board/ }).click();
   const sheet = page.getByRole('dialog', { name: 'Boards' });
-  await sheet.getByRole('button', { name: /Spring adjustments/ }).click();
+  await sheet.getByRole('button', { name: /^Spring adjustments/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
   await expect(page.getByText('PROPOSED', { exact: true })).toBeVisible();
   await expect(page.getByText(/\+\d+ callings? · −\d+ releases? · \d+ vacant/)).toBeVisible();

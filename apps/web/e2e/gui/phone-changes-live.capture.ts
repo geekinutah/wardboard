@@ -53,7 +53,7 @@ test('live phone changes draft', async ({ page }, testInfo) => {
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 
   await page.getByRole('button', { name: /^Primary,/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary' })).toBeVisible();
   await page.getByRole('button', { name: 'Bea Placeholder, Primary Teacher' }).click();
   await page
     .getByRole('dialog', { name: /^Bea Placeholder/ })
@@ -62,7 +62,7 @@ test('live phone changes draft', async ({ page }, testInfo) => {
   await expect(page.getByRole('status').filter({ hasText: 'Released Bea Placeholder' })).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Board sections' }).getByRole('button', { name: /^Changes/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Changes', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Changes', exact: true })).toBeVisible();
   await expect(page.getByText('Bea Placeholder')).toBeVisible();
   await expect(page.getByText(/vs\. its .+ baseline/)).toBeVisible();
   const accept = page.getByRole('button', { name: 'Accept proposal' });

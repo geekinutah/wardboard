@@ -51,6 +51,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   // State 1: Board tab
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
   await expect(page.getByText('PROPOSED')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
   await expect(page.getByText(/\+\d+ callings? · \u2212\d+ releases? · \d+ vacant/)).toBeVisible();
   await expect(page.getByText('Board tab content')).toBeVisible();
@@ -85,6 +86,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   await expect(dialog.getByText('Read-only · imported Oct 24')).toBeVisible();
   await expect(dialog.getByText('Spring adjustments')).toBeVisible();
   await expect(dialog.getByText('Viewing')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Options for Spring adjustments' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Start proposal' })).toBeVisible();
   await expect(dialog.getByText("Each person picks their own board; switching here never changes anyone else's view.")).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -92,4 +94,10 @@ test('phone shell preview', async ({ page }, testInfo) => {
     await expectTouchTargetsAtLeast44(page);
   }
   await shot('switcher');
+
+  // State 4: Proposal options menu open
+  await dialog.getByRole('button', { name: 'Options for Spring adjustments' }).click();
+  await expect(dialog.getByRole('menu', { name: 'Options for Spring adjustments' })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await shot('switcher-options');
 });

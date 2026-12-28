@@ -60,9 +60,9 @@ export function PhoneDugout({
   return (
     <div className="wb-phone-dugout">
       <header className="wb-phone-dugout-header">
-        <h1 className="wb-phone-dugout-title">
+        <h2 className="wb-phone-dugout-title">
           Dugout <span className="wb-phone-dugout-count">· {filteredRows.length}</span>
-        </h1>
+        </h2>
         <span className="wb-phone-dugout-subtitle">
           No calling in this proposal, or placed here on purpose. Not a measure of availability.
         </span>

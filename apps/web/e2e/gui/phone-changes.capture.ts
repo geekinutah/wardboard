@@ -37,9 +37,9 @@ test('phone changes preview', async ({ page }, testInfo) => {
   });
 
   // State 1: blocked (initial state with Removed from Current · 2, open Suggested callings, disabled Accept button with reason)
-  await expect(page.getByRole('heading', { level: 1, name: 'Changes' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Changes', exact: true })).toBeVisible();
   await expect(page.getByText('Spring adjustments vs. its Jan 4 baseline \u00B7 net only')).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2, name: 'Removed from Current · 2' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Removed from Current · 2' })).toBeVisible();
   await expect(page.getByText('Flo Madeup')).toBeVisible();
   await expect(page.getByText('REMOVED', { exact: true })).toBeVisible();
   await expect(page.getByText('POSITION REMOVED', { exact: true })).toBeVisible();

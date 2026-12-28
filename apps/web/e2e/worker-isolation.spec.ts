@@ -11,7 +11,7 @@ async function openCalProfile(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'Current' })).toBeVisible();
   await page.getByRole('button', { name: /^Bishopric,/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Bishopric' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Bishopric' })).toBeVisible();
   await page.getByRole('button', { name: 'Cal Sample, Second Counselor' }).click();
   await page.getByRole('dialog', { name: /^Cal Sample/ }).getByRole('button', { name: 'Profile, note & photo' }).click();
   await expect(page.getByRole('dialog', { name: 'Profile · Cal Sample' })).toBeVisible();

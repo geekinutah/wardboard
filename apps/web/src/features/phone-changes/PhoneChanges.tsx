@@ -13,7 +13,7 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
     return (
       <div className="wb-phone-changes">
         <header className="wb-phone-changes-header">
-          <h1 className="wb-phone-changes-title">Changes</h1>
+          <h2 className="wb-phone-changes-title">Changes</h2>
         </header>
         <div className="wb-phone-changes-content">
           <p className="wb-phone-changes-current-note">
@@ -27,7 +27,7 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
   return (
     <div className="wb-phone-changes">
       <header className="wb-phone-changes-header">
-        <h1 className="wb-phone-changes-title">Changes</h1>
+        <h2 className="wb-phone-changes-title">Changes</h2>
         <span className="wb-phone-changes-subtitle">{model.subtitle}</span>
       </header>
 
@@ -37,12 +37,12 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
             aria-labelledby="wb-phone-changes-removed-heading"
             className="wb-phone-changes-removed"
           >
-            <h2
+            <h3
               id="wb-phone-changes-removed-heading"
               className="wb-phone-changes-removed-title"
             >
               Removed from Current · {model.removedItems.length}
-            </h2>
+            </h3>
             {model.removedItems.map((item) => (
               <div key={item.key} className="wb-phone-changes-removed-row">
                 <div className="wb-phone-changes-removed-text">

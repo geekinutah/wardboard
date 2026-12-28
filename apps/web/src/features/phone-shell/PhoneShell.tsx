@@ -12,6 +12,14 @@ import './phone-shell.css';
 
 export type PhoneTab = 'board' | 'search' | 'dugout' | 'changes';
 
+export type PhoneConnectionStatus = 'live' | 'reconnecting' | 'offline';
+
+const CONNECTION_LABEL: Readonly<Record<PhoneConnectionStatus, string>> = {
+  live: 'Live',
+  reconnecting: 'Reconnecting…',
+  offline: 'Offline',
+};
+
 export interface PhoneShellProps {
   boards: readonly BoardEntry[];
   activeBoardId: string;
@@ -22,6 +30,10 @@ export interface PhoneShellProps {
   onSelectBoard: (id: string) => void;
   onStartProposal: () => void;
   canStartProposal: boolean;
+  connectionStatus?: PhoneConnectionStatus | undefined;
+  onDuplicateProposal?: ((boardId: string) => void) | undefined;
+  onViewProposalChanges?: ((boardId: string) => void) | undefined;
+  onReopenProposal?: ((boardId: string) => void) | undefined;
   settingsHref?: string | undefined;
   onOpenSettings?: (() => void) | undefined;
   children: ReactNode;
@@ -82,6 +94,16 @@ function PlusIcon(): ReactElement {
   );
 }
 
+function DotsIcon(): ReactElement {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
+    </svg>
+  );
+}
+
 export function PhoneShell({
   boards,
   activeBoardId,
@@ -92,11 +114,16 @@ export function PhoneShell({
   onSelectBoard,
   onStartProposal,
   canStartProposal,
+  connectionStatus,
+  onDuplicateProposal,
+  onViewProposalChanges,
+  onReopenProposal,
   settingsHref,
   onOpenSettings,
   children,
 }: PhoneShellProps): ReactElement {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
+  const [openMenuBoardId, setOpenMenuBoardId] = useState<string | null>(null);
   const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -126,6 +153,7 @@ export function PhoneShell({
   }, [isSwitcherOpen]);
 
   const closeSwitcher = () => {
+    setOpenMenuBoardId(null);
     setIsSwitcherOpen(false);
     triggerButtonRef.current?.focus();
   };
@@ -145,7 +173,11 @@ export function PhoneShell({
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      closeSwitcher();
+      if (openMenuBoardId !== null) {
+        setOpenMenuBoardId(null);
+      } else {
+        closeSwitcher();
+      }
     }
   };
 
@@ -187,14 +219,36 @@ export function PhoneShell({
             <h1 className="wb-phone-board-title">{boardName}</h1>
             <ChevronDownIcon />
           </button>
-          {settingsHref !== undefined && (
-            <a
-              href={settingsHref}
-              className="wb-phone-settings-link"
-              onClick={handleSettingsClick}
-            >
-              Settings
-            </a>
+          {(connectionStatus !== undefined || settingsHref !== undefined) && (
+            <div className="wb-phone-header-right">
+              {connectionStatus !== undefined && (
+                <span
+                  role="status"
+                  className={`wb-phone-connection wb-phone-connection-${connectionStatus}`}
+                  data-state={connectionStatus}
+                >
+                  <svg
+                    width="8"
+                    height="8"
+                    viewBox="0 0 10 10"
+                    aria-hidden="true"
+                    className="wb-phone-connection-dot"
+                  >
+                    <circle cx="5" cy="5" r="4" />
+                  </svg>
+                  <span>{CONNECTION_LABEL[connectionStatus]}</span>
+                </span>
+              )}
+              {settingsHref !== undefined && (
+                <a
+                  href={settingsHref}
+                  className="wb-phone-settings-link"
+                  onClick={handleSettingsClick}
+                >
+                  Settings
+                </a>
+              )}
+            </div>
           )}
         </div>
         <p className="wb-phone-header-summary">{summary}</p>
@@ -312,29 +366,106 @@ export function PhoneShell({
               <p className="wb-phone-switcher-empty">No proposals yet.</p>
             ) : (
               <div className="wb-phone-switcher-proposals-list">
-                {proposals.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`wb-phone-board-option ${
-                      entry.id === activeBoardId ? 'wb-active' : ''
-                    }`}
-                    aria-current={entry.id === activeBoardId ? 'page' : undefined}
-                    onClick={() => {
-                      handleSelect(entry.id);
-                    }}
-                  >
-                    <div className="wb-phone-board-option-info">
-                      <span className="wb-phone-board-option-name">{entry.name}</span>
-                      <span className="wb-phone-board-option-sub">
-                        {switcherSubtitle(entry)}
-                      </span>
+                {proposals.map((entry) => {
+                  const hasOptions =
+                    onDuplicateProposal !== undefined ||
+                    onViewProposalChanges !== undefined ||
+                    (entry.status === 'accepted' && onReopenProposal !== undefined);
+                  const isMenuOpen = openMenuBoardId === entry.id;
+
+                  return (
+                    <div key={entry.id} className="wb-phone-proposal-item">
+                      <div
+                        className={`wb-phone-board-row ${
+                          entry.id === activeBoardId ? 'wb-active' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="wb-phone-board-option-select"
+                          aria-current={entry.id === activeBoardId ? 'page' : undefined}
+                          onClick={() => {
+                            handleSelect(entry.id);
+                          }}
+                        >
+                          <div className="wb-phone-board-option-info">
+                            <span className="wb-phone-board-option-name">{entry.name}</span>
+                            <span className="wb-phone-board-option-sub">
+                              {switcherSubtitle(entry)}
+                            </span>
+                          </div>
+                          {entry.id === activeBoardId && (
+                            <span className="wb-phone-switcher-viewing-badge">Viewing</span>
+                          )}
+                        </button>
+                        {hasOptions && (
+                          <button
+                            type="button"
+                            className="wb-phone-board-options-btn"
+                            aria-label={`Options for ${entry.name}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            onClick={() => {
+                              setOpenMenuBoardId((current) =>
+                                current === entry.id ? null : entry.id,
+                              );
+                            }}
+                          >
+                            <DotsIcon />
+                          </button>
+                        )}
+                      </div>
+
+                      {hasOptions && isMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label={`Options for ${entry.name}`}
+                          className="wb-phone-board-options-menu"
+                        >
+                          {onDuplicateProposal !== undefined && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="wb-phone-board-options-menuitem"
+                              onClick={() => {
+                                onDuplicateProposal(entry.id);
+                                closeSwitcher();
+                              }}
+                            >
+                              Duplicate proposal
+                            </button>
+                          )}
+                          {onViewProposalChanges !== undefined && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="wb-phone-board-options-menuitem"
+                              onClick={() => {
+                                onViewProposalChanges(entry.id);
+                                closeSwitcher();
+                              }}
+                            >
+                              View changes
+                            </button>
+                          )}
+                          {entry.status === 'accepted' && onReopenProposal !== undefined && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="wb-phone-board-options-menuitem"
+                              onClick={() => {
+                                onReopenProposal(entry.id);
+                                closeSwitcher();
+                              }}
+                            >
+                              Return to Draft
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {entry.id === activeBoardId && (
-                      <span className="wb-phone-switcher-viewing-badge">Viewing</span>
-                    )}
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
 

@@ -998,4 +998,12 @@ describe('SettingsPage', () => {
     if (labelledBy === null) throw new Error('missing aria-labelledby');
     expect(document.getElementById(labelledBy)).toHaveTextContent('Remove access for Ben Editor?');
   });
+
+  it('T-141: phone layout CSS removes min-width: 560px table overflow and stacks user rows cleanly', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.join(import.meta.dirname, 'settings.css'), 'utf8');
+    expect(css).toMatch(/@media\s*\(\s*max-width:\s*640px\s*\)/);
+    expect(css).toMatch(/\.wb-settings-table\s*\{[^}]*min-width:\s*0/);
+  });
 });

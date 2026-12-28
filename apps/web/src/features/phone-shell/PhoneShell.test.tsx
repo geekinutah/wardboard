@@ -438,4 +438,202 @@ describe('PhoneShell', () => {
     );
     expect(screen.getAllByRole('main')).toHaveLength(1);
   });
+
+  it('T-141: renders Live, Reconnecting…, and Offline connection status indicators with role="status"', () => {
+    const { rerender } = renderShell({ connectionStatus: 'live' });
+    const liveStatus = screen.getByRole('status');
+    expect(liveStatus).toHaveTextContent('Live');
+    expect(liveStatus).toHaveAttribute('data-state', 'live');
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="board"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+        connectionStatus="reconnecting"
+      >
+        <div>Content</div>
+      </PhoneShell>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting…');
+    expect(screen.getByRole('status')).toHaveAttribute('data-state', 'reconnecting');
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="board"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+        connectionStatus="offline"
+      >
+        <div>Content</div>
+      </PhoneShell>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Offline');
+    expect(screen.getByRole('status')).toHaveAttribute('data-state', 'offline');
+  });
+
+  it('T-141: switcher shows footnote and per-proposal options menu', async () => {
+    const user = userEvent.setup();
+    const onDuplicateProposal = vi.fn();
+    const onViewProposalChanges = vi.fn();
+    const onReopenProposal = vi.fn();
+
+    renderShell({
+      onDuplicateProposal,
+      onViewProposalChanges,
+      onReopenProposal,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Switch board, current board Spring adjustments' }));
+    const dialog = screen.getByRole('dialog', { name: 'Boards' });
+
+    // Switcher footnote
+    expect(
+      within(dialog).getByText(
+        "Each person picks their own board; switching here never changes anyone else's view.",
+      ),
+    ).toBeInTheDocument();
+
+    // Draft proposal options: Duplicate & View changes (no Return to Draft)
+    const springOptionsBtn = within(dialog).getByRole('button', { name: 'Options for Spring adjustments' });
+    expect(springOptionsBtn).toHaveAttribute('aria-haspopup', 'menu');
+    expect(springOptionsBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(springOptionsBtn);
+    expect(springOptionsBtn).toHaveAttribute('aria-expanded', 'true');
+
+    const springMenu = within(dialog).getByRole('menu', { name: 'Options for Spring adjustments' });
+    expect(within(springMenu).getByRole('menuitem', { name: 'Duplicate proposal' })).toBeInTheDocument();
+    expect(within(springMenu).getByRole('menuitem', { name: 'View changes' })).toBeInTheDocument();
+    expect(within(springMenu).queryByRole('menuitem', { name: 'Return to Draft' })).not.toBeInTheDocument();
+
+    await user.click(within(springMenu).getByRole('menuitem', { name: 'Duplicate proposal' }));
+    expect(onDuplicateProposal).toHaveBeenCalledTimes(1);
+    expect(onDuplicateProposal).toHaveBeenCalledWith('b-spring');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Accepted proposal options include Return to Draft
+    await user.click(screen.getByRole('button', { name: 'Switch board, current board Spring adjustments' }));
+    const reopenedDialog = screen.getByRole('dialog', { name: 'Boards' });
+    await user.click(within(reopenedDialog).getByRole('button', { name: 'Options for Youth focus' }));
+    const youthMenu = within(reopenedDialog).getByRole('menu', { name: 'Options for Youth focus' });
+    await user.click(within(youthMenu).getByRole('menuitem', { name: 'Return to Draft' }));
+    expect(onReopenProposal).toHaveBeenCalledTimes(1);
+    expect(onReopenProposal).toHaveBeenCalledWith('b-youth');
+  });
+
+  it('T-141: renders strictly one h1 across PhoneBoard, PhoneChanges, and PhoneDugout', () => {
+    const data = buildPreviewData({ steps: [] });
+    const primaryGroup = Object.values(data.proposal.board.boardGroups).find((g) => g.name === 'Primary');
+    if (primaryGroup === undefined) throw new Error('missing Primary');
+    const changesModel = buildPhoneChangesModel(data.proposal, data.current, data.ward);
+
+    const { rerender } = renderShell({
+      activeTab: 'board',
+      children: (
+        <PhoneBoard
+          board={data.proposal.board}
+          baseline={data.proposal.baseline}
+          ward={data.ward}
+          editable
+          initialScreen={{ kind: 'organization', boardGroupId: primaryGroup.id }}
+          onOpenPerson={vi.fn()}
+          onOpenVacancy={vi.fn()}
+        />
+      ),
+    });
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="changes"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneChanges model={changesModel} onAccept={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Changes' })).toBeInTheDocument();
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-current"
+        summary="20 vacant"
+        activeTab="changes"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneChanges model={null} onAccept={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Changes' })).toBeInTheDocument();
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="dugout"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneDugout board={data.proposal.board} ward={data.ward} editable onPlaceMember={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: /Dugout/ })).toBeInTheDocument();
+  });
+
+  it('T-141 edge case: header with a long proposal name, Live indicator, and Settings link renders all controls cleanly', () => {
+    const longName = 'Very long quarterly ward leadership reorganization and youth realignment proposal';
+    const longBoards: BoardEntry[] = [
+      {
+        id: 'b-long',
+        kind: 'proposal',
+        name: longName,
+        status: 'draft',
+        importedAt: null,
+        changeCount: 3,
+        removedCount: 0,
+      },
+    ];
+    renderShell({
+      boards: longBoards,
+      activeBoardId: 'b-long',
+      connectionStatus: 'live',
+      settingsHref: '/settings',
+      onOpenSettings: vi.fn(),
+    });
+
+    expect(screen.getByRole('heading', { level: 1, name: longName })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Live');
+    expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+  });
 });

@@ -10,6 +10,7 @@ import { SyncClient, type SyncDeps, type WebSocketLike } from '../sync/client.ts
 import type { CurrentInfo, ProposalView } from '../sync/protocol.ts';
 import { SyncProvider, useSyncClient } from '../sync/react.tsx';
 import { BoardShell } from './BoardShell.tsx';
+import { StartProposal } from './StartProposal.tsx';
 
 const IMPORTED_AT = '2026-07-01T00:00:00.000Z';
 const FALL_BOARD = 'board-fall';
@@ -457,6 +458,42 @@ describe('start proposal', () => {
     });
 
     expect(typedFrames(harness.sockets, 'subscribe').map((frame) => frame.boardId)).not.toContain(FALL_BOARD);
+  });
+
+  it('T-141: hides CurrentReadOnlyBar when showCurrentBar is false while still opening StartProposalDialog', () => {
+    const harness = mount();
+    harness.client.start();
+    const { rerender } = render(
+      <SyncProvider client={harness.client}>
+        <StartProposal isOpen={false} showCurrentBar={false} onOpen={vi.fn()} onClose={vi.fn()} />
+      </SyncProvider>,
+    );
+    const socket = lastSocket(harness);
+    act(() => {
+      socket.open();
+    });
+    showBoards(socket, [springSummary]);
+    showSnapshot(socket, data.current, null);
+    act(() => {
+      harness.client.open(data.current.id);
+    });
+
+    expect(screen.queryByRole('region', { name: 'Current is read-only' })).not.toBeInTheDocument();
+
+    rerender(
+      <SyncProvider client={harness.client}>
+        <StartProposal
+          isOpen
+          showCurrentBar={false}
+          initialSource={{ kind: 'proposal', proposalId: data.proposal.id }}
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </SyncProvider>,
+    );
+    expect(screen.queryByRole('region', { name: 'Current is read-only' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Start a proposal' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Duplicate “Spring adjustments”' })).toBeChecked();
   });
 });
 

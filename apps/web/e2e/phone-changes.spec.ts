@@ -11,8 +11,8 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 test('shows removed items, net changes, and blocked Accept button on the preview', async ({ page }) => {
   await page.goto('/__preview/phone-changes');
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Changes' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2, name: 'Removed from Current · 2' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Changes', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Removed from Current · 2' })).toBeVisible();
   await expect(page.getByText('Flo Madeup')).toBeVisible();
   await expect(page.getByText('REMOVED', { exact: true })).toBeVisible();
   await expect(page.getByText('POSITION REMOVED', { exact: true })).toBeVisible();

@@ -55,7 +55,7 @@ async function startProposal(page: Page, name: string): Promise<void> {
 
 async function openOrg(page: Page, name: string, editable: boolean): Promise<void> {
   await page.getByRole('button', { name: new RegExp(`^${name},`) }).click();
-  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
   const hint = editable ? 'Tap a person for options · tap a vacancy to fill it' : 'This board is read-only';
   await expect(page.getByText(hint)).toBeVisible();
 }

@@ -114,7 +114,7 @@ describe('PhoneBoard', () => {
     expect(screen.getAllByText(/\d+ vacant/).length).toBeGreaterThan(0);
 
     await user.click(primary);
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     expect(screen.getByText('Yara Fictional')).toBeInTheDocument();
     expect(screen.getAllByText('Vacant').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Board' })).toBeInTheDocument();
@@ -126,11 +126,11 @@ describe('PhoneBoard', () => {
     renderBoard(data, {
       initialScreen: { kind: 'organization', boardGroupId: boardGroupNamed(data.proposal.board, 'Primary') },
     });
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Board' }));
     expect(screen.getByRole('region', { name: 'Organizations' })).toBeInTheDocument();
     expect(screen.queryByRole('main')).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: 'Primary' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Primary' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Primary,/ })).toBeInTheDocument();
   });
 
@@ -213,7 +213,7 @@ describe('PhoneBoard', () => {
         onOpenVacancy={vi.fn()}
       />,
     );
-    expect(screen.getByRole('heading', { level: 1, name: 'Empty Org' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Empty Org' })).toBeInTheDocument();
     expect(screen.getByText('No positions in this organization.')).toBeInTheDocument();
   });
 

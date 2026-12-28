@@ -15,6 +15,10 @@ export type StartProposalProps = {
   readonly isOpen: boolean;
   readonly onOpen: () => void;
   readonly onClose: () => void;
+  /** Whether to show the Current read-only banner when on Current. Defaults to true. */
+  readonly showCurrentBar?: boolean;
+  /** Optional override for the dialog's initially selected source (e.g. duplicating a proposal). */
+  readonly initialSource?: StartProposalSource;
 };
 
 export function StartProposalTabButton({ onClick }: { onClick: () => void }): ReactElement {
@@ -80,7 +84,13 @@ function waitForBoard(client: SyncClient, boardId: string, signal: AbortSignal):
   });
 }
 
-export function StartProposal({ isOpen, onOpen, onClose }: StartProposalProps): ReactElement | null {
+export function StartProposal({
+  isOpen,
+  onOpen,
+  onClose,
+  showCurrentBar = true,
+  initialSource: initialSourceOverride,
+}: StartProposalProps): ReactElement | null {
   const client = useSyncClient();
   const { boards, subscribedBoardId, open } = useSync();
   const waitsRef = useRef<Set<AbortController>>(new Set());
@@ -104,8 +114,9 @@ export function StartProposal({ isOpen, onOpen, onClose }: StartProposalProps): 
       tabOrder: item.tabOrder,
     })) ?? [];
   const activeProposal = boards?.proposals.find((item) => item.boardId === subscribedBoardId);
-  const initialSource: StartProposalSource =
+  const defaultInitialSource: StartProposalSource =
     activeProposal === undefined ? { kind: 'current' } : { kind: 'proposal', proposalId: activeProposal.id };
+  const initialSource = initialSourceOverride ?? defaultInitialSource;
 
   const onCreate = useCallback(
     async (request: CreateProposalRequest): Promise<CreateProposalResult> => {
@@ -131,11 +142,12 @@ export function StartProposal({ isOpen, onOpen, onClose }: StartProposalProps): 
     [client, open],
   );
 
-  if (!onCurrent && !isOpen) return null;
+  const showBar = onCurrent && showCurrentBar;
+  if (!showBar && !isOpen) return null;
 
   return (
     <>
-      {onCurrent ? <CurrentReadOnlyBar importedAt={importedAt} onStartProposal={onOpen} /> : null}
+      {showBar ? <CurrentReadOnlyBar importedAt={importedAt} onStartProposal={onOpen} /> : null}
       {isOpen ? (
         <div style={{ position: 'fixed', inset: 0, zIndex: 80 }}>
           <StartProposalDialog

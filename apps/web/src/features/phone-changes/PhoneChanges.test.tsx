@@ -52,11 +52,11 @@ describe('PhoneChanges component', () => {
     render(<PhoneChanges model={blockedModel} onAccept={vi.fn()} />);
 
     // Header
-    expect(screen.getByRole('heading', { level: 1, name: 'Changes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Changes' })).toBeInTheDocument();
     expect(screen.getByText('Spring adjustments vs. its Jan 4 baseline · net only')).toBeInTheDocument();
 
     // Removed section
-    expect(screen.getByRole('heading', { level: 2, name: 'Removed from Current · 2' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Removed from Current · 2' })).toBeInTheDocument();
     expect(screen.getByText('Flo Madeup')).toBeInTheDocument();
     expect(screen.getByText('Member removed · Music Coordinator here')).toBeInTheDocument();
     expect(screen.getByText('REMOVED')).toBeInTheDocument();
@@ -149,7 +149,7 @@ describe('PhoneChanges component', () => {
   it('null model on Current shows the baseline reference message', () => {
     render(<PhoneChanges model={null} onAccept={vi.fn()} />);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Changes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Changes' })).toBeInTheDocument();
     expect(
       screen.getByText('Current is the baseline reference board and has no proposed changes.'),
     ).toBeInTheDocument();

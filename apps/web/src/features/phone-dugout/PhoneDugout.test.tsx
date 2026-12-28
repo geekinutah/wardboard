@@ -41,6 +41,10 @@ describe('PhoneDugout', () => {
       />,
     );
 
+    // Heading is h2 (so PhoneShell keeps the page's sole h1)
+    expect(screen.getByRole('heading', { level: 2, name: /Dugout/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+
     // Jay Storybook is an automatic dugout member with tag 'Weekday availability' and category adult
     const jayRow = screen.getByRole('button', { name: 'Place Jay Storybook' });
     expect(jayRow).toHaveTextContent(/Jay Storybook/);

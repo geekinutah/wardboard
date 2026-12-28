@@ -33,6 +33,7 @@ test('phone app at the root', async ({ page }, testInfo) => {
   }
 
   await expect(page.getByRole('heading', { level: 1, name: 'Current' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Primary,/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Current is read-only' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -40,9 +41,10 @@ test('phone app at the root', async ({ page }, testInfo) => {
 
   await page.getByRole('button', { name: /Switch board/ }).click();
   await expect(page.getByRole('dialog', { name: 'Boards' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Boards' }).getByRole('button', { name: 'Options for Spring adjustments' })).toBeVisible();
   await shot('switcher');
 
-  await page.getByRole('dialog', { name: 'Boards' }).getByRole('button', { name: /Spring adjustments/ }).click();
+  await page.getByRole('dialog', { name: 'Boards' }).getByRole('button', { name: /^Spring adjustments/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
   await expect(page.getByText(/\+\d+ callings? · −\d+ releases? · \d+ vacant/)).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -56,6 +58,7 @@ test('phone app at the root', async ({ page }, testInfo) => {
   await expect(
     page.getByText('Current is the baseline reference board and has no proposed changes.'),
   ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Current is read-only' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Use desktop layout' })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await shot('changes-current');

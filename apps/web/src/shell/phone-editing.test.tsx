@@ -928,7 +928,7 @@ describe('phone board editing', () => {
         <PhoneBoardEditing {...props} initialScreen={{ kind: 'organization', boardGroupId: primary.id }} />
       </SyncProvider>,
     );
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Primary,/ })).not.toBeInTheDocument();
     opened.unmount();
     render(

@@ -6,7 +6,8 @@ import { PhoneChanges } from '../features/phone-changes/PhoneChanges.tsx';
 import { PhoneDugout } from '../features/phone-dugout/PhoneDugout.tsx';
 import type { PhoneBoardScreen } from '../features/phone-board/PhoneBoard.tsx';
 import { PhoneSearch, type PhoneSearchTarget } from '../features/phone-search/PhoneSearch.tsx';
-import { PhoneShell, type PhoneTab } from '../features/phone-shell/PhoneShell.tsx';
+import { PhoneShell, type PhoneConnectionStatus, type PhoneTab } from '../features/phone-shell/PhoneShell.tsx';
+import type { StartProposalSource } from '../features/proposals/StartProposalDialog.tsx';
 import { changeCount, headerSummary, type BoardEntry } from '../features/phone-shell/summary.ts';
 import type { CurrentInfo, ProposalView } from '../sync/protocol.ts';
 import { SyncBanner, useBaseline, useMe, useSync, useSyncClient } from '../sync/react.tsx';
@@ -88,7 +89,7 @@ function parentBoardGroupId(source: Board, callingGroup: string): string | null 
 
 export function PhoneApp(): ReactElement {
   const client = useSyncClient();
-  const { boards, board, ward, proposal, subscribedBoardId, open, send, fetchBoard } = useSync();
+  const { status, boards, board, ward, proposal, subscribedBoardId, open, send, fetchBoard } = useSync();
   const me = useMe();
   const baseline = useBaseline();
   const currentBoard = useCurrentBoard();
@@ -96,6 +97,7 @@ export function PhoneApp(): ReactElement {
 
   const [activeTab, setActiveTab] = useState<PhoneTab>('board');
   const [startProposalOpen, setStartProposalOpen] = useState(false);
+  const [duplicateSource, setDuplicateSource] = useState<StartProposalSource | null>(null);
   const [listResetKey, setListResetKey] = useState(0);
   const [focusMemberId, setFocusMemberId] = useState<string | null>(null);
   const [pendingOrg, setPendingOrg] = useState<PendingOrg | null>(null);
@@ -211,17 +213,18 @@ export function PhoneApp(): ReactElement {
 
   const editable = proposal !== null && proposal.status === 'draft' && me !== null && baseline !== null;
   const boardName = proposal?.name ?? 'Current';
+  const connectionStatus: PhoneConnectionStatus =
+    status === 'live' ? 'live' : status === 'connecting' ? 'reconnecting' : 'offline';
 
   function clearTransient(): void {
     setFocusMemberId(null);
     setPendingOrg(null);
   }
 
-  function changeStatus(status: 'accepted' | 'draft'): void {
-    if (me === null || proposal === null || statusBusy.current) return;
-    const proposalId = proposal.id;
+  function changeProposalStatus(proposalId: string, nextStatus: 'accepted' | 'draft'): void {
+    if (me === null || statusBusy.current) return;
     statusBusy.current = true;
-    void client.setProposalStatus(proposalId, status).then((result) => {
+    void client.setProposalStatus(proposalId, nextStatus).then((result) => {
       statusBusy.current = false;
       if (!result.ok && result.message !== '') {
         setStatusAlert({ proposalId, message: result.message });
@@ -229,6 +232,35 @@ export function PhoneApp(): ReactElement {
       }
       setStatusAlert(null);
     });
+  }
+
+  function changeStatus(nextStatus: 'accepted' | 'draft'): void {
+    if (proposal === null) return;
+    changeProposalStatus(proposal.id, nextStatus);
+  }
+
+  function duplicateProposalByBoardId(boardId: string): void {
+    if (me === null || boards === null) return;
+    const item = boards.proposals.find((entry) => entry.boardId === boardId);
+    if (item === undefined) return;
+    setDuplicateSource({ kind: 'proposal', proposalId: item.id });
+    setStartProposalOpen(true);
+  }
+
+  function viewProposalChangesByBoardId(boardId: string): void {
+    if (subscribedBoardId !== boardId) {
+      open(boardId);
+      setListResetKey((key) => key + 1);
+    }
+    setActiveTab('changes');
+    clearTransient();
+  }
+
+  function reopenProposalByBoardId(boardId: string): void {
+    if (me === null || boards === null) return;
+    const item = boards.proposals.find((entry) => entry.boardId === boardId);
+    if (item === undefined || item.status !== 'accepted') return;
+    changeProposalStatus(item.id, 'draft');
   }
 
   function knownBoard(id: string): Board | null {
@@ -374,9 +406,14 @@ export function PhoneApp(): ReactElement {
           clearTransient();
         }}
         onStartProposal={() => {
+          setDuplicateSource(null);
           setStartProposalOpen(true);
         }}
         canStartProposal={me !== null}
+        connectionStatus={connectionStatus}
+        onDuplicateProposal={me === null ? undefined : duplicateProposalByBoardId}
+        onViewProposalChanges={viewProposalChangesByBoardId}
+        onReopenProposal={me === null ? undefined : reopenProposalByBoardId}
         settingsHref={me === null ? undefined : SETTINGS_PATH}
         onOpenSettings={
           me === null
@@ -389,11 +426,15 @@ export function PhoneApp(): ReactElement {
         <SyncBanner />
         <StartProposal
           isOpen={startProposalOpen}
+          showCurrentBar={activeTab === 'board'}
+          {...(duplicateSource === null ? {} : { initialSource: duplicateSource })}
           onOpen={() => {
+            setDuplicateSource(null);
             setStartProposalOpen(true);
           }}
           onClose={() => {
             setStartProposalOpen(false);
+            setDuplicateSource(null);
           }}
         />
         {tabBody}

@@ -59,13 +59,13 @@ test('search, dugout, and changes on the live phone', async ({ page }) => {
 
   await search.fill('Primary Teacher');
   await page.getByRole('button', { name: /^Primary Teacher(?!s)/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary' })).toBeVisible();
   await expect(page.getByRole('searchbox', { name: 'Search' })).toHaveCount(0);
 
   await nav.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search' }).fill('Nursery');
   await page.getByRole('button', { name: /^Nursery.*Group ·/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Nursery/ })).toBeVisible();
 
   await nav.getByRole('button', { name: 'Search', exact: true }).click();

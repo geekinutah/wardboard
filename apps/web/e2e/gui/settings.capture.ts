@@ -13,6 +13,38 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 }
 
+async function expectSettingsRowsWithinViewport(page: Page): Promise<void> {
+  const viewportWidth = page.viewportSize()?.width ?? 0;
+  expect(viewportWidth).toBeGreaterThan(0);
+
+  const wrapperOverflow = await page.locator('.wb-settings-table-wrapper').evaluateAll((nodes) =>
+    nodes.map((node) => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth })),
+  );
+  for (const wrapper of wrapperOverflow) {
+    expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
+  }
+
+  const rowControls = await page
+    .locator('.wb-settings-role-badge, .wb-settings-row-btn')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          text: node.textContent.trim(),
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        };
+      }),
+    );
+  expect(rowControls.length).toBeGreaterThan(0);
+  for (const item of rowControls) {
+    expect(item.left, item.text).toBeGreaterThanOrEqual(0);
+    expect(item.right, item.text).toBeLessThanOrEqual(viewportWidth + 0.5);
+  }
+}
+
 async function expectButtonsAtLeast44(page: Page): Promise<void> {
   const buttons = await page.getByRole('button').evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -47,6 +79,9 @@ test('settings preview screens', async ({ page }, testInfo) => {
   await expect(page.getByRole('heading', { name: 'Presentation', level: 2 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Backup & restore', level: 2 })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  if (project.startsWith('phone')) {
+    await expectSettingsRowsWithinViewport(page);
+  }
   await expectButtonsAtLeast44(page);
 
   await shot('admin-page');

@@ -23,7 +23,7 @@ describe('PhoneBoard optional Add position', () => {
     };
 
     const { rerender } = render(<PhoneBoard {...common} />);
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     // Still editable: vacancies open, but there is no dead Add position control.
     expect(screen.getByRole('button', { name: 'Vacant, Secretary' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add (a )?position/ })).not.toBeInTheDocument();

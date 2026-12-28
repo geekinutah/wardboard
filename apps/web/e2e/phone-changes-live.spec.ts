@@ -50,7 +50,7 @@ test('a created draft accepts and returns to draft', async ({ page }, testInfo) 
   await startProposal(page, name);
 
   await page.getByRole('button', { name: /^Primary,/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary' })).toBeVisible();
   await page.getByRole('button', { name: 'Bea Placeholder, Primary Teacher' }).click();
   await page
     .getByRole('dialog', { name: /^Bea Placeholder/ })

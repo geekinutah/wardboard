@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactElement } from 'react';
+import { useEffect, useId, useState, type ReactElement } from 'react';
 import { avatarColor, initials } from '../../design/person.ts';
 import type { PhoneFillCandidateRow } from './model.ts';
 import './phone-person.css';
@@ -8,9 +8,13 @@ export interface PhoneFillSheetProps {
   readonly title: string;
   /** Its organization, as the move sheet labels it. */
   readonly orgLabel: string;
-  /** Rows already filtered by `query` (see `buildFillCandidates`). */
+  /** Eligible candidate rows (either full unfiltered list or pre-filtered by `query`). */
   readonly candidates: readonly PhoneFillCandidateRow[];
   readonly query: string;
+  /** Unfiltered eligible candidate count when the caller pre-filters `candidates`. */
+  readonly unfilteredCount?: number | undefined;
+  /** Total dugout members before excluding members already in this list. */
+  readonly dugoutCount?: number | undefined;
   readonly onQueryChange: (query: string) => void;
   readonly onSelect: (memberId: string) => void;
   readonly onCancel: () => void;
@@ -31,11 +35,32 @@ export function PhoneFillSheet({
   orgLabel,
   candidates,
   query,
+  unfilteredCount,
+  dugoutCount,
   onQueryChange,
   onSelect,
   onCancel,
 }: PhoneFillSheetProps): ReactElement {
   const titleId = useId();
+  const q = query.trim().toLowerCase();
+  const [observedUnfiltered, setObservedUnfiltered] = useState<{
+    readonly target: string;
+    readonly count: number;
+  } | null>(() => (q === '' ? { target: `${title}\u0000${orgLabel}`, count: candidates.length } : null));
+
+  const targetKey = `${title}\u0000${orgLabel}`;
+
+  useEffect(() => {
+    if (q === '') {
+      setObservedUnfiltered({ target: targetKey, count: candidates.length });
+    } else if (candidates.length > 0) {
+      setObservedUnfiltered((prev) =>
+        prev !== null && prev.target === targetKey && prev.count >= candidates.length
+          ? prev
+          : { target: targetKey, count: candidates.length },
+      );
+    }
+  }, [q, candidates.length, targetKey]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -50,7 +75,32 @@ export function PhoneFillSheet({
     };
   }, [onCancel]);
 
-  const empty = query.trim() === '' ? 'No one in the dugout.' : 'No matching people.';
+  const visible =
+    q === ''
+      ? candidates
+      : candidates.filter(
+          (row) =>
+            row.name.toLowerCase().includes(q) ||
+            row.matchedTagNames.some((tag) => tag.toLowerCase().includes(q)),
+        );
+
+  const trackedCount =
+    observedUnfiltered !== null && observedUnfiltered.target === targetKey ? observedUnfiltered.count : 0;
+  const effectiveUnfilteredCount =
+    unfilteredCount !== undefined
+      ? unfilteredCount
+      : candidates.length > 0
+        ? candidates.length
+        : q === ''
+          ? 0
+          : trackedCount;
+
+  const empty =
+    effectiveUnfilteredCount > 0
+      ? 'No matching people.'
+      : dugoutCount !== undefined && dugoutCount > 0
+        ? 'Everyone in the dugout is already in this list.'
+        : 'No one in the dugout.';
 
   return (
     <>
@@ -81,11 +131,11 @@ export function PhoneFillSheet({
 
         <span className="wb-section-label">Dugout</span>
 
-        {candidates.length === 0 ? (
+        {visible.length === 0 ? (
           <p className="wb-phone-move-empty">{empty}</p>
         ) : (
           <div className="wb-phone-move-destinations">
-            {candidates.map((row) => {
+            {visible.map((row) => {
               const matches = row.matchedTagNames.join(', ');
               const matchSuffix = matches === '' ? '' : `, Matches ${matches}`;
               return (

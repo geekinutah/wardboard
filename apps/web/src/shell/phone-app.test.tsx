@@ -250,7 +250,9 @@ async function openProposal(
   if (signIn) await receiveMe(socket, harness.sockets);
   await user.click(screen.getByRole('button', { name: /Switch board/ }));
   await user.click(
-    within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: new RegExp(data.proposal.name) }),
+    within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', {
+      name: new RegExp(`^${data.proposal.name}`),
+    }),
   );
   showSnapshot(socket, data.proposal.board, { ...springView(), status });
   if (answerCurrent) await receiveBaseline(socket, harness.sockets);
@@ -288,7 +290,7 @@ describe('PhoneApp', () => {
     await user.click(screen.getByRole('button', { name: /Switch board/ }));
     const sheet = screen.getByRole('dialog', { name: 'Boards' });
     const names = within(sheet)
-      .getAllByRole('button', { name: /Current|plan|adjustments/ })
+      .getAllByRole('button', { name: /^(Current|Early plan|Spring adjustments|Later plan)/ })
       .map((b) => b.querySelector('.wb-phone-board-option-name')?.textContent)
       .filter((n): n is string => typeof n === 'string');
     expect(names).toEqual(['Current', 'Early plan', data.proposal.name, 'Later plan']);
@@ -313,9 +315,9 @@ describe('PhoneApp', () => {
     expect(expected).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: /Switch board/ }));
     const sheet = screen.getByRole('dialog', { name: 'Boards' });
-    const spring = within(sheet).getByRole('button', { name: new RegExp(data.proposal.name) });
+    const spring = within(sheet).getByRole('button', { name: new RegExp(`^${data.proposal.name}`) });
     expect(spring).toHaveTextContent(new RegExp(`${String(expected)} change`));
-    const later = within(sheet).getByRole('button', { name: /Later plan/ });
+    const later = within(sheet).getByRole('button', { name: /^Later plan/ });
     expect(later).toHaveTextContent('Draft');
     expect(later).not.toHaveTextContent(/change/);
   });
@@ -372,7 +374,11 @@ describe('PhoneApp', () => {
     expect(screen.queryByRole('button', { name: /^Primary,/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Switch board/ }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: new RegExp(data.proposal.name) }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', {
+        name: new RegExp(`^${data.proposal.name}`),
+      }),
+    );
     expect(openFrames(harness.sockets).at(-1)).toMatchObject({ boardId: data.proposal.board.id });
     showSnapshot(socket, data.proposal.board, springView());
     expect(screen.getByRole('button', { name: /^Primary,/ })).toBeInTheDocument();
@@ -501,7 +507,7 @@ describe('PhoneApp', () => {
     showSnapshot(socket, data.current, null);
     await searchFor(user, 'Primary Teacher');
     await user.click(screen.getByRole('button', { name: /^Primary Teacher(?!s)/ }));
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     expect(screen.queryByRole('searchbox', { name: 'Search' })).not.toBeInTheDocument();
   });
 
@@ -514,7 +520,7 @@ describe('PhoneApp', () => {
     showSnapshot(socket, data.current, null);
     await searchFor(user, 'Nursery');
     await user.click(screen.getByRole('button', { name: /^Nursery[\s\S]*Group ·/ }));
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^Nursery/ })).toBeInTheDocument();
     expect(screen.queryByText('Organization not found')).not.toBeInTheDocument();
   });
@@ -576,7 +582,7 @@ describe('PhoneApp', () => {
     expect(openFrames(harness.sockets).at(-1)).toMatchObject({ boardId: data.proposal.board.id });
     showSnapshot(socket, data.proposal.board, springView());
     await flush();
-    expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Primary' })).toBeInTheDocument();
     expect(screen.queryByRole('searchbox', { name: 'Search' })).not.toBeInTheDocument();
     expect(boardReads(harness.sockets).filter((frame) => frame.boardId === data.proposal.board.id)).toHaveLength(1);
   });
@@ -823,7 +829,7 @@ describe('PhoneApp', () => {
     // Open proposal A (Spring adjustments) and go to Changes tab.
     await user.click(screen.getByRole('button', { name: /Switch board/ }));
     await user.click(
-      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /Spring adjustments/ }),
+      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /^Spring adjustments/ }),
     );
     showSnapshot(socket, data.proposal.board, springView());
     await receiveBoard(socket, harness.sockets, data.proposal.baseline.id, data.proposal.baseline);
@@ -837,7 +843,7 @@ describe('PhoneApp', () => {
     // Switch to proposal B while staying on Changes tab (do NOT answer reqA yet).
     await user.click(screen.getByRole('button', { name: /Switch board/ }));
     await user.click(
-      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /Second plan/ }),
+      within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: /^Second plan/ }),
     );
     showSnapshot(socket, secondBoard, secondView);
 
@@ -887,5 +893,71 @@ describe('PhoneApp', () => {
     });
 
     expect(screen.getByText(/Oct 19 baseline/)).toBeInTheDocument();
+  });
+
+  it('T-141: CurrentReadOnlyBar renders on Current Board tab and is hidden on Changes, Search, and Dugout tabs', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderApp(harness.client);
+    const socket = goLive(harness);
+    showBoards(socket, [springSummary]);
+    showSnapshot(socket, data.current, null);
+
+    // Visible on Current Board tab
+    expect(screen.getByRole('region', { name: 'Current is read-only' })).toBeInTheDocument();
+
+    // Hidden on Changes tab
+    await user.click(sections().getByRole('button', { name: 'Changes' }));
+    expect(screen.queryByRole('region', { name: 'Current is read-only' })).not.toBeInTheDocument();
+
+    // Hidden on Search tab
+    await user.click(sections().getByRole('button', { name: 'Search' }));
+    expect(screen.queryByRole('region', { name: 'Current is read-only' })).not.toBeInTheDocument();
+
+    // Hidden on Dugout tab
+    await user.click(sections().getByRole('button', { name: /^Dugout · / }));
+    expect(screen.queryByRole('region', { name: 'Current is read-only' })).not.toBeInTheDocument();
+
+    // Visible again on Board tab
+    await user.click(sections().getByRole('button', { name: 'Board' }));
+    expect(screen.getByRole('region', { name: 'Current is read-only' })).toBeInTheDocument();
+  });
+
+  it('T-141: PhoneApp wires connection status and proposal options (Duplicate and Return to Draft)', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderApp(harness.client);
+    const socket = goLive(harness);
+    const accepted = summary('pr-accepted', 'Youth focus', 'accepted', 2, 'b-accepted');
+    showBoards(socket, [springSummary, accepted]);
+    showSnapshot(socket, data.current, null);
+    await receiveMe(socket, harness.sockets);
+
+    // Live indicator visible in PhoneShell header
+    expect(screen.getByRole('status')).toHaveTextContent('Live');
+
+    // Open switcher -> Duplicate Spring adjustments opens StartProposalDialog with Duplicate preselected
+    await user.click(screen.getByRole('button', { name: /Switch board/ }));
+    const sheet = screen.getByRole('dialog', { name: 'Boards' });
+    await user.click(within(sheet).getByRole('button', { name: `Options for ${data.proposal.name}` }));
+    await user.click(within(sheet).getByRole('menuitem', { name: 'Duplicate proposal' }));
+
+    const startDialog = screen.getByRole('dialog', { name: 'Start a proposal' });
+    expect(within(startDialog).getByRole('radio', { name: `Duplicate “${data.proposal.name}”` })).toBeChecked();
+    await user.click(within(startDialog).getByRole('button', { name: 'Cancel' }));
+
+    // Open switcher -> Return to Draft on accepted proposal sends setProposalStatus draft
+    await user.click(screen.getByRole('button', { name: /Switch board/ }));
+    const reopened = screen.getByRole('dialog', { name: 'Boards' });
+    await user.click(within(reopened).getByRole('button', { name: 'Options for Youth focus' }));
+    await user.click(within(reopened).getByRole('menuitem', { name: 'Return to Draft' }));
+
+    const statusFrames = typedFrames(harness.sockets, 'setProposalStatus');
+    expect(statusFrames).toHaveLength(1);
+    expect(statusFrames[0]).toMatchObject({
+      type: 'setProposalStatus',
+      proposalId: 'pr-accepted',
+      status: 'draft',
+    });
   });
 });

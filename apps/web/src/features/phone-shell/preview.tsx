@@ -17,6 +17,7 @@ function PhoneShellPreview({ data }: { readonly data: PreviewData }): ReactEleme
   const [activeBoardId, setActiveBoardId] = useState<string>(data.proposal.id);
   const [activeTab, setActiveTab] = useState<PhoneTab>('board');
   const [startProposalRequested, setStartProposalRequested] = useState(false);
+  const [lastAction, setLastAction] = useState<string | null>(null);
 
   const fixtureRemoved = removedState(data.proposal, data.current, data.ward);
   const fixtureRemovedCount = fixtureRemoved.members.length + fixtureRemoved.positions.length;
@@ -98,12 +99,24 @@ function PhoneShellPreview({ data }: { readonly data: PreviewData }): ReactEleme
         setStartProposalRequested(true);
       }}
       canStartProposal={true}
+      connectionStatus="live"
+      onDuplicateProposal={(boardId) => {
+        setLastAction(`Duplicate ${boardId}`);
+      }}
+      onViewProposalChanges={(boardId) => {
+        setActiveBoardId(boardId);
+        setActiveTab('changes');
+      }}
+      onReopenProposal={(boardId) => {
+        setLastAction(`Return ${boardId} to Draft`);
+      }}
       settingsHref="/settings"
     >
       <div style={{ padding: '16px' }}>
         <p>{tabTitle} tab content</p>
         <p>Active board: {activeBoardEntry?.name ?? 'Unknown'}</p>
         {startProposalRequested && <p>Start proposal requested</p>}
+        {lastAction !== null && <p>{lastAction}</p>}
       </div>
     </PhoneShell>
   );

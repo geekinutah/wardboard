@@ -142,7 +142,7 @@ describe('PhoneFillSheet', () => {
     expect(screen.getByText('No one in the dugout.')).toBeInTheDocument();
     expect(screen.queryByText('No matching people.')).not.toBeInTheDocument();
 
-    rerender(<PhoneFillSheet {...props} candidates={[]} query="zz" />);
+    rerender(<PhoneFillSheet {...props} candidates={rows} query="zz" />);
     expect(screen.getByText('No matching people.')).toBeInTheDocument();
     expect(screen.queryByText('No one in the dugout.')).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Find a person' })).toHaveValue('zz');
@@ -183,6 +183,51 @@ describe('PhoneFillSheet', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(2);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('T-141: distinguishes empty dugout, all dugout members already in list, and non-matching query', () => {
+    const props = {
+      title: 'Primary Teacher',
+      orgLabel: 'Primary · Primary Teachers',
+      onQueryChange: vi.fn(),
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    };
+
+    // 1. Genuinely empty dugout
+    const { rerender } = render(<PhoneFillSheet {...props} candidates={[]} dugoutCount={0} query="" />);
+    expect(screen.getByText('No one in the dugout.')).toBeInTheDocument();
+
+    // 2. Edge case: non-blank query when dugout is genuinely empty still says "No one in the dugout."
+    rerender(<PhoneFillSheet {...props} candidates={[]} dugoutCount={0} query="zz" />);
+    expect(screen.getByText('No one in the dugout.')).toBeInTheDocument();
+    expect(screen.queryByText('No matching people.')).not.toBeInTheDocument();
+
+    // 3. Dugout has members, but all are already in this list (zero eligible candidates)
+    rerender(<PhoneFillSheet {...props} candidates={[]} dugoutCount={3} unfilteredCount={0} query="" />);
+    expect(screen.getByText('Everyone in the dugout is already in this list.')).toBeInTheDocument();
+    expect(screen.queryByText('No one in the dugout.')).not.toBeInTheDocument();
+
+    // 4. Non-matching search query when unfiltered candidates exist
+    rerender(<PhoneFillSheet {...props} candidates={rows} query="zz" />);
+    expect(screen.getByText('No matching people.')).toBeInTheDocument();
+    expect(screen.queryByText('No one in the dugout.')).not.toBeInTheDocument();
+  });
+
+  it('T-141 edge case: non-blank query after opening an empty dugout without explicit counts still says "No one in the dugout."', () => {
+    const props = {
+      title: 'Chorister',
+      orgLabel: 'Ward-wide Callings · Music',
+      onQueryChange: vi.fn(),
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    };
+    const { rerender } = render(<PhoneFillSheet {...props} candidates={[]} query="" />);
+    expect(screen.getByText('No one in the dugout.')).toBeInTheDocument();
+
+    rerender(<PhoneFillSheet {...props} candidates={[]} query="zz" />);
+    expect(screen.getByText('No one in the dugout.')).toBeInTheDocument();
+    expect(screen.queryByText('No matching people.')).not.toBeInTheDocument();
   });
 });
 

@@ -50,7 +50,7 @@ test('phone board preview', async ({ page }, testInfo) => {
   await shot('list');
 
   await primary.click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary', exact: true })).toBeVisible();
   await expect(page.getByText(/Overseen by (Bishop|First Counselor|Second Counselor)/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Primary Presidency' })).toBeVisible();
   await expect(page.getByText('Yara Fictional')).toBeVisible();

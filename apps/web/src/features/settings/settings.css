@@ -529,3 +529,80 @@
   color: #24572E;
   font-weight: 600;
 }
+
+@media (max-width: 640px) {
+  .wb-settings-page {
+    padding: 16px 12px 32px;
+  }
+
+  .wb-settings-nav {
+    max-width: none;
+    width: 100%;
+  }
+
+  .wb-settings-card {
+    padding: 16px;
+  }
+
+  .wb-settings-invite-form {
+    width: 100%;
+  }
+
+  .wb-settings-input {
+    flex: 1 1 180px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .wb-settings-table-wrapper {
+    overflow-x: visible;
+  }
+
+  .wb-settings-table {
+    min-width: 0;
+  }
+
+  .wb-settings-row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 8px;
+    align-items: start;
+  }
+
+  .wb-settings-avatar {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .wb-settings-user-info {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .wb-settings-user-name,
+  .wb-settings-user-login {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .wb-settings-role-badge {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    white-space: nowrap;
+  }
+
+  .wb-settings-row-actions {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .wb-settings-row-btn {
+    flex: 0 1 auto;
+    white-space: nowrap;
+  }
+}

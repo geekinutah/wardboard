@@ -15,12 +15,12 @@ test('opens Primary and comes back', async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 
   await primary.click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary', exact: true })).toBeVisible();
   await expect(page.getByText('Yara Fictional')).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await page.locator('.wb-phone-org').getByRole('button', { name: 'Board', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Primary', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 2, name: 'Primary', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Organizations' }).getByRole('button', { name: /^Primary,/ })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

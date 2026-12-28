@@ -71,7 +71,7 @@ test('phone dugout capture', async ({ page }, testInfo) => {
     await document.fonts.ready;
   });
 
-  await expect(page.getByRole('heading', { level: 1, name: /Dugout/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: /Dugout/ })).toBeVisible();
   await expect(page.getByText(/Placed here · still/)).toBeVisible();
   await expectNoHorizontalOverflow(page);
   if (project.startsWith('phone')) {

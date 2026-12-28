@@ -37,14 +37,16 @@ test('settings route on the real server', async ({ page }, testInfo) => {
   };
 
   // 1. Board header with the Settings link in the account area.
-  await page.goto('/?layout=desktop');
+  await page.goto('/');
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
   await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
   const link = page.getByRole('banner').getByRole('link', { name: 'Settings' });
   await expect(link).toBeVisible();
-  await expect(page.locator('.wb-canvas-level')).toHaveText('Ward');
+  if (!project.startsWith('phone')) {
+    await expect(page.locator('.wb-canvas-level')).toHaveText('Ward');
+  }
   await expectNoHorizontalOverflow(page);
   await expectTargetsAtLeast44(link);
   await shot('board-header');
@@ -58,6 +60,25 @@ test('settings route on the real server', async ({ page }, testInfo) => {
   await expect(page.getByRole('heading', { name: 'Backup & restore', level: 2 })).toBeVisible();
   await expect(page.locator('.wb-settings-row', { hasText: 'e2e-editor@example.test' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  if (project.startsWith('phone')) {
+    const viewportWidth = page.viewportSize()?.width ?? 0;
+    const wrapperOverflow = await page.locator('.wb-settings-table-wrapper').evaluateAll((nodes) =>
+      nodes.map((node) => ({ scrollWidth: node.scrollWidth, clientWidth: node.clientWidth })),
+    );
+    for (const wrapper of wrapperOverflow) {
+      expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
+    }
+    const items = await page.locator('.wb-settings-role-badge, .wb-settings-row-btn').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { text: node.textContent.trim(), left: rect.left, right: rect.right };
+      }),
+    );
+    for (const item of items) {
+      expect(item.left, item.text).toBeGreaterThanOrEqual(0);
+      expect(item.right, item.text).toBeLessThanOrEqual(viewportWidth + 0.5);
+    }
+  }
   await expectTargetsAtLeast44(page.getByRole('button'));
   await expectTargetsAtLeast44(page.getByRole('link', { name: 'Create backup' }));
   await shot('admin-page');

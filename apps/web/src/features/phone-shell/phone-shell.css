@@ -24,16 +24,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .wb-phone-board-switcher-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex: 0 1 auto;
   min-height: 44px;
-  min-width: 0;
+  min-width: 44px;
   max-width: 100%;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--wb-accent, #1D5C68);
   background-color: var(--wb-accent-soft, #E3EEEF);
   border-radius: 8px;
@@ -44,11 +46,58 @@
   cursor: pointer;
   box-sizing: border-box;
   text-align: left;
+  overflow: hidden;
 }
 
 .wb-phone-board-switcher-btn:focus-visible {
   outline: 2px solid var(--wb-accent, #1D5C68);
   outline-offset: 2px;
+}
+
+.wb-phone-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wb-phone-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.wb-phone-connection-dot {
+  flex-shrink: 0;
+  fill: currentColor;
+}
+
+.wb-phone-connection-live {
+  color: #2E6B3A;
+}
+
+.wb-phone-connection-live .wb-phone-connection-dot {
+  fill: #2E7D44;
+}
+
+.wb-phone-connection-reconnecting {
+  color: var(--wb-vacancy-text, #8A4209);
+}
+
+.wb-phone-connection-reconnecting .wb-phone-connection-dot {
+  fill: var(--wb-vacancy-border, #C9772E);
+}
+
+.wb-phone-connection-offline {
+  color: #8A3B12;
+}
+
+.wb-phone-connection-offline .wb-phone-connection-dot {
+  fill: #8A3B12;
 }
 
 .wb-phone-settings-link {
@@ -58,7 +107,7 @@
   justify-content: center;
   min-height: 44px;
   min-width: 44px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--wb-line, #D9DDD8);
   border-radius: 8px;
   background-color: var(--wb-surface, #FFFFFF);
@@ -69,6 +118,7 @@
   line-height: 1.2;
   text-decoration: none;
   box-sizing: border-box;
+  white-space: nowrap;
 }
 
 .wb-phone-settings-link:hover {
@@ -109,6 +159,7 @@
 
 .wb-phone-board-title {
   margin: 0;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   color: inherit;
@@ -337,6 +388,115 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.wb-phone-proposal-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-phone-board-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--wb-line, #D9DDD8);
+  background: #FFFFFF;
+  border-radius: 12px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.wb-phone-board-row.wb-active {
+  border: 2px solid var(--wb-accent, #1D5C68);
+  background-color: var(--wb-accent-soft, #E3EEEF);
+}
+
+.wb-phone-board-option-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  padding: 4px 4px 4px 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: var(--wb-ink, #18212B);
+  box-sizing: border-box;
+}
+
+.wb-phone-board-option-select:focus-visible {
+  outline: 2px solid var(--wb-accent, #1D5C68);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.wb-phone-board-options-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--wb-ink-2, #3A444F);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.wb-phone-board-options-btn:hover {
+  background: rgba(24, 33, 43, 0.06);
+}
+
+.wb-phone-board-options-btn:focus-visible {
+  outline: 2px solid var(--wb-accent, #1D5C68);
+  outline-offset: 2px;
+}
+
+.wb-phone-board-options-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--wb-line, #D9DDD8);
+  border-radius: 10px;
+  background: var(--wb-ground, #F3F4F1);
+  box-sizing: border-box;
+}
+
+.wb-phone-board-options-menuitem {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--wb-line, #D9DDD8);
+  border-radius: 8px;
+  background: var(--wb-surface, #FFFFFF);
+  color: var(--wb-ink, #18212B);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.wb-phone-board-options-menuitem:focus-visible {
+  outline: 2px solid var(--wb-accent, #1D5C68);
+  outline-offset: 2px;
 }
 
 .wb-phone-start-proposal-btn {

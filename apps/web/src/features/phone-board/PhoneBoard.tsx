@@ -235,7 +235,7 @@ function OrgSection({
   return (
     <section className="wb-phone-org-section" aria-labelledby={headingId}>
       <div className="wb-phone-org-section-head">
-        <h2 id={headingId}>{section.heading}</h2>
+        <h3 id={headingId}>{section.heading}</h3>
         {editable && onAddPosition !== undefined ? (
           <button
             type="button"
@@ -277,7 +277,7 @@ export function PhoneOrganizationScreen({
       <header className="wb-phone-org-header">
         <BackButton onBack={onBack} />
         <div className="wb-phone-org-title-row">
-          <h1 className="wb-phone-org-title">{organization.name}</h1>
+          <h2 className="wb-phone-org-title">{organization.name}</h2>
           <span className="wb-phone-org-vacant">{organization.vacantLabel}</span>
         </div>
         <p className="wb-phone-org-overseer">{organization.overseerText}</p>
