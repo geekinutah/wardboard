@@ -42,7 +42,7 @@ New dependencies allowed: none.
 - **B-103 & B-047 (Accessibility & focus):**
   - Desktop canvas (`WardOverview.tsx`, `OrganizationView.tsx`, `Canvas.tsx`): add `tabIndex={0}` and `Enter`/`Space` keyboard activation to org tiles (`data-zoom-target="org:..."`), group rows (`data-zoom-target="group:..."`), and member cards (`data-member-id`) so keyboard-only users can select, drill Level 1 → 2 → 3, and open notes/inspector without a mouse.
   - Phone landmarks (`PhoneBoard.tsx`, `PhoneChanges.tsx`, `PhoneDugout.tsx`): eliminate nested `<main>` inside `PhoneShell`'s `<main>` (use `<section>` / `<div>`) and avoid duplicate `<h1>` headings (`<h2>` inside child tabs); add `aria-hidden="true"` on `PhoneDugout` avatar spans and make rows interactive when `!editable` so users can inspect profiles on Current/Accepted.
-  - Modal focus-trapping & Escape: add Escape handling + focus trap + focus restoration on close to `PhotoCompareDialog`, `NotesDialog`, `StartProposalDialog`, and `dnd/dialogs.tsx` (matching `TagLibrary.tsx:105-127`).
+  - Modal focus-trapping & Escape: add Escape handling + focus trap + focus restoration on close to `PhotoCompareDialog`, `NotesDialog`, `StartProposalDialog`, and `dnd/dialogs.tsx` (matching `TagLibrary.tsx:105-127`). Also in `StartProposalDialog.tsx` (`B-104`), guard `onCreate` promise rejection in `try/finally` so `pendingRef` never stays stuck.
   - `B-047`: In `Canvas.tsx`, do not steal focus onto `.wb-canvas` on `pointerdown` when the pointer lands inside an interactive control, dialog, or transient picker inside the canvas.
 - **B-032 & B-108 (DnD polish & PersonPanel):**
   - `B-032`: polish invalid/can't-drop hover indicator, touch-action on phones, null-label lockout, and human-friendly alert wording in `features/dnd/`.
