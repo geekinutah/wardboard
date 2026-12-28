@@ -2,9 +2,9 @@
 
 **Priority:** P2
 **Area:** core fixtures
-**State:** candidate
+**State:** accepted
 **Found:** 2026-10-26, T-013 independent verification
-**Promoted to:** —
+**Promoted to:** T-143
 
 ## Finding
 

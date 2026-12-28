@@ -4,7 +4,7 @@
 **Area:** web e2e / fixtures  
 **State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** T-125 (partial: e2e isolation & project filtering)
+**Promoted to:** T-125 (partial: e2e isolation & project filtering), T-143
 
 ## Finding
 
