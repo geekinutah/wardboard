@@ -409,4 +409,29 @@ describe('secondCallingNotices', () => {
       },
     ]);
   });
+
+  it('existing callings break sibling-order ties by intermediate group id with en localeCompare and return frozen notices', () => {
+    const ward = smallWard();
+    const m1 = memberId('m-1');
+    const cgA = callingGroup('cg-a', { order: 0, name: 'Group a' });
+    const cgB = callingGroup('cg-B', { order: 0, name: 'Group B' });
+    const aInA = assignment('a-late', { groupId: cgA.id, order: 5, title: 'In cg-a' });
+    const aInB = assignment('a-early', { groupId: cgB.id, order: 0, title: 'In cg-B' });
+    const added = assignment('a-new', { groupId: cgA.id, order: 6, title: 'New' });
+    const pInA = position('p-z', 'a-late');
+    const pInB = position('p-a', 'a-early');
+    const pNew = position('p-new', 'a-new');
+
+    const before = smallBoard(ward, {
+      callingGroups: { [cgA.id]: cgA, [cgB.id]: cgB },
+      assignments: { [aInA.id]: aInA, [aInB.id]: aInB, [added.id]: added },
+      positions: { [pInA.id]: pInA, [pInB.id]: pInB, [pNew.id]: pNew },
+      placements: { [pInA.id]: m1, [pInB.id]: m1 },
+    });
+    const after = expectOk(placeInPosition(before, contextFor(ward), { memberId: m1, from: null, to: pNew.id }));
+
+    const notices = secondCallingNotices(before, after);
+    expect(notices[0]?.existing.map((c) => c.positionId)).toEqual([pInA.id, pInB.id]);
+    expect(isDeeplyFrozen(notices)).toBe(true);
+  });
 });

@@ -1,3 +1,4 @@
+import { deepFreeze } from '../model/freeze.ts';
 import type { AssignmentId, MemberId, PositionId } from '../model/ids.ts';
 import type { Board, CallingAssignment, Position } from '../model/types.ts';
 import {
@@ -152,7 +153,7 @@ function validateOccupied(
 
   if (swapping) {
     if (source === null) {
-      throw new Error('swap requires a source position');
+      return refuse(INVALID_OPERATION, 'swap requires a source position');
     }
     const fromAssignment = requireAssignment(board, source);
     if (!fromAssignment.enabled) {
@@ -271,5 +272,5 @@ export function occupiedDropOptions(
   if (releaseOccupant(board, ctx, request).ok) {
     options.push('release_occupant');
   }
-  return options;
+  return deepFreeze(options);
 }

@@ -495,4 +495,25 @@ describe('tags', () => {
 
     expect(preferenceMatches(current, ward, bishop.id, ivy)).toEqual([]);
   });
+
+  it('prototype keys like toString and constructor return not_found without throwing', () => {
+    const { ward, current } = buildFixtureWard();
+    const proposal = buildFixtureProposal(current, ward);
+    const ivy = memberNamed(ward, 'Ivy Notreal');
+    const organist = assignmentNamed(proposal.board, 'Music', 'Organist');
+
+    for (const key of ['toString', 'constructor'] as const) {
+      const protoTag = tagId(key);
+      expect(expectError(renameTag(ward, protoTag, 'Renamed')).code).toBe('not_found');
+      expect(expectError(deleteTag(ward, [current, proposal.board], protoTag)).code).toBe('not_found');
+      expect(expectError(setMemberTags(ward, ivy, [protoTag])).code).toBe('not_found');
+      expect(expectError(setCallingTags(proposal.board, ward, organist.id, [protoTag])).code).toBe('not_found');
+      expect(expectError(setCallingPreferences(proposal.board, ward, organist.id, [protoTag])).code).toBe('not_found');
+      expect(preferenceMatches(proposal.board, ward, assignmentId(key), ivy)).toEqual([]);
+    }
+
+    const usage = tagUsage(ward, [current], tagByName(ward, 'Teaches well'));
+    expect(isDeeplyFrozen(usage)).toBe(true);
+    expect(isDeeplyFrozen(preferenceMatches(current, ward, organist.id, ivy))).toBe(true);
+  });
 });

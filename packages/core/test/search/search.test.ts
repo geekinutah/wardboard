@@ -5,16 +5,29 @@ import {
   addAssignment,
   addCallingGroup,
   addToDugout,
+  assignmentId,
+  boardGroupId,
+  boardId,
+  callingGroupId,
+  createBoard,
   createWard,
   filterMatches,
+  lineageId,
+  memberId,
   placeInPosition,
+  positionId,
   search,
   setBoardGroupVisible,
+  tagId,
   type Board,
   type BoardGroup,
+  type CallingAssignment,
   type CallingGroup,
   type CallingGroupId,
+  type Member,
   type MemberId,
+  type Position,
+  type PositionId,
   type TagId,
   type Ward,
 } from '../../src/index.ts';
@@ -711,7 +724,7 @@ describe('search', () => {
       dugout: [],
     };
     expect(() => {
-      results.people.push(sample);
+      (results.people as unknown as (typeof sample)[]).push(sample);
     }).toThrow(TypeError);
 
     const highlights = filterMatches(current, ward, { vacant: true, tagIds: [tagNamed(ward, 'Teaches well')] });
@@ -795,5 +808,125 @@ describe('search', () => {
     expect(byName.get('Hal Testwell')).toEqual(['name']);
     expect(byName.get('Bea Placeholder')).toEqual(['tag']);
     expect(byName.get('Vera Testwell')).toEqual(['name']);
+  });
+
+  it('broad search on a 400-member, 150-position ward completes in under 50ms', () => {
+    const tMusic = tagId('t-music');
+    const tTeach = tagId('t-teach');
+    const members: Record<MemberId, Member> = {};
+    for (let i = 0; i < 400; i += 1) {
+      const id = memberId(`m-${String(i).padStart(4, '0')}`);
+      members[id] = member(id, {
+        name: `Aaron Member ${String(i).padStart(4, '0')}`,
+        category: i < 320 ? 'adult' : 'youth',
+        tagIds: i % 3 === 0 ? [tMusic] : i % 5 === 0 ? [tTeach] : [],
+      });
+    }
+    const ward = valueOf(
+      createWard({
+        tags: {
+          [tMusic]: { id: tMusic, name: 'Musical' },
+          [tTeach]: { id: tTeach, name: 'Teacher' },
+        },
+        members,
+      }),
+    );
+
+    const boardGroups: Record<BoardGroup['id'], BoardGroup> = {};
+    const callingGroups: Record<CallingGroupId, CallingGroup> = {};
+    const assignments: Record<CallingAssignment['id'], CallingAssignment> = {};
+    const positions: Record<PositionId, Position> = {};
+    const placements: Record<PositionId, MemberId> = {};
+
+    for (let g = 0; g < 6; g += 1) {
+      const bgId = boardGroupId(`bg-${String(g)}`);
+      boardGroups[bgId] = { id: bgId, name: `Area ${String(g)}`, order: g, visible: true, key: null };
+      for (let cg = 0; cg < 5; cg += 1) {
+        const cgId = callingGroupId(`cg-${String(g)}-${String(cg)}`);
+        callingGroups[cgId] = {
+          id: cgId,
+          name: `Area Group ${String(g)}-${String(cg)}`,
+          order: cg,
+          parent: { kind: 'boardGroup', id: bgId },
+          kind: 'other',
+          key: null,
+        };
+        const aId = assignmentId(`a-${String(g)}-${String(cg)}`);
+        assignments[aId] = {
+          id: aId,
+          groupId: cgId,
+          title: `Area Calling ${String(g)}-${String(cg)}`,
+          type: 'list',
+          order: 0,
+          enabled: true,
+          prominent: false,
+          origin: 'standard',
+          leadershipRole: null,
+          callingTagIds: [],
+          preferredMemberTagIds: [],
+        };
+        for (let p = 0; p < 5; p += 1) {
+          const index = (g * 5 + cg) * 5 + p;
+          const pId = positionId(`p-${String(index).padStart(4, '0')}`);
+          positions[pId] = {
+            id: pId,
+            assignmentId: aId,
+            lineageId: lineageId(`ln-${String(index).padStart(4, '0')}`),
+            order: p,
+          };
+          if (index < 120) {
+            placements[pId] = memberId(`m-${String(index).padStart(4, '0')}`);
+          }
+        }
+      }
+    }
+
+    const board = valueOf(
+      createBoard(
+        {
+          id: boardId('b-large'),
+          kind: 'proposal',
+          version: 1,
+          boardGroups,
+          callingGroups,
+          assignments,
+          positions,
+          placements,
+          oversight: [],
+          dugoutInclusions: [memberId('m-0000'), memberId('m-0001')],
+          approvals: [],
+        },
+        ward,
+      ),
+    );
+
+    // Warm up JIT, then measure median of 3 runs to avoid single OS-preemption noise under parallel test load
+    search({ query: 'a', boards: [board] }, ward);
+
+    const measureMedianMs = (fn: () => ReturnType<typeof search>): { result: ReturnType<typeof search>; medianMs: number } => {
+      const times: number[] = [];
+      let result: ReturnType<typeof search> | undefined;
+      for (let run = 0; run < 3; run += 1) {
+        const start = performance.now();
+        result = fn();
+        times.push(performance.now() - start);
+      }
+      times.sort((a, b) => a - b);
+      return { result: result as ReturnType<typeof search>, medianMs: times[1] ?? Infinity };
+    };
+
+    const { result: broadText, medianMs: textMs } = measureMedianMs(() => search({ query: 'a', boards: [board] }, ward));
+    const { result: broadFilter, medianMs: filterMs } = measureMedianMs(() =>
+      search({ query: '', boards: [board], filters: { category: 'adult' } }, ward),
+    );
+
+    expect(broadText.people).toHaveLength(400);
+    expect(broadText.callings).toHaveLength(30);
+    expect(broadText.groups).toHaveLength(36);
+    expect(broadFilter.people).toHaveLength(320);
+    expect(broadText.people[0]?.dugout).toEqual([{ boardId: board.id, explicit: true }]);
+    expect(broadText.people[150]?.dugout).toEqual([{ boardId: board.id, explicit: false }]);
+    expect(textMs).toBeLessThan(50);
+    expect(filterMs).toBeLessThan(50);
   });
 });

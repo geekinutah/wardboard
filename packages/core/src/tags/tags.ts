@@ -1,4 +1,5 @@
 import { createBoard } from '../model/board.ts';
+import { deepFreeze } from '../model/freeze.ts';
 import { tagId, type AssignmentId, type IdGenerator, type MemberId, type TagId } from '../model/ids.ts';
 import type { Board, CallingAssignment, Member, Tag, Ward } from '../model/types.ts';
 import { createWard } from '../model/ward.ts';
@@ -16,6 +17,18 @@ import type { BoardTagResult, TagError, TagResult, TagUsage } from './types.ts';
 
 function fail<C extends string>(code: C, message: string): { readonly ok: false; readonly error: TagError<C> } {
   return { ok: false, error: { code, message } };
+}
+
+function hasOwnTag(ward: Ward, id: TagId): boolean {
+  return Object.hasOwn(ward.tags, id);
+}
+
+function ownMember(ward: Ward, id: MemberId): Member | undefined {
+  return Object.hasOwn(ward.members, id) ? ward.members[id] : undefined;
+}
+
+function ownAssignment(board: Board, id: AssignmentId): CallingAssignment | undefined {
+  return Object.hasOwn(board.assignments, id) ? board.assignments[id] : undefined;
 }
 
 /** Throws when a tag edit produces a ward `createWard` rejects. That is a programming error. */
@@ -90,7 +103,7 @@ export function createTag(
     return duplicate;
   }
   const id = tagId(ids());
-  if (ward.tags[id] !== undefined) {
+  if (hasOwnTag(ward, id)) {
     throw new Error(`tag operation was given an id that already exists: ${id}`);
   }
   const next: Ward = {
@@ -101,7 +114,7 @@ export function createTag(
 }
 
 export function renameTag(ward: Ward, id: TagId, name: string): TagResult<Ward> {
-  if (ward.tags[id] === undefined) {
+  if (!hasOwnTag(ward, id)) {
     return fail('not_found', `tag ${id} does not exist`);
   }
   const trimmedName = name.trim();
@@ -121,12 +134,12 @@ export function renameTag(ward: Ward, id: TagId, name: string): TagResult<Ward> 
 }
 
 export function setMemberTags(ward: Ward, memberId: MemberId, tagIds: readonly TagId[]): TagResult<Ward> {
-  const person = ward.members[memberId];
+  const person = ownMember(ward, memberId);
   if (person === undefined) {
     return fail('not_found', `member ${memberId} does not exist`);
   }
   const unique = uniqueTagIds(tagIds);
-  const missing = unique.find((id) => ward.tags[id] === undefined);
+  const missing = unique.find((id) => !hasOwnTag(ward, id));
   if (missing !== undefined) {
     return fail('not_found', `tag ${missing} does not exist`);
   }
@@ -156,34 +169,25 @@ export function tagUsage(ward: Ward, boards: readonly Board[], id: TagId): TagUs
       }
     }
   }
-  return { members, callingPreferences, callingTags };
+  return deepFreeze({ members, callingPreferences, callingTags });
 }
 
 function omitTag(tags: Ward['tags'], id: TagId): Ward['tags'] {
-  const next: Record<string, Tag> = {};
-  for (const [key, tag] of Object.entries(tags)) {
-    if (key !== id) {
-      next[key] = tag;
-    }
-  }
-  return next;
+  return Object.fromEntries(Object.entries(tags).filter(([key]) => key !== id));
 }
 
 function membersWithout(members: Ward['members'], id: TagId): Ward['members'] {
-  const next: Record<string, Member> = {};
-  for (const [key, person] of Object.entries(members)) {
-    if (person.tagIds.includes(id)) {
-      next[key] = { ...person, tagIds: person.tagIds.filter((tag) => tag !== id) };
-    } else {
-      next[key] = person;
-    }
-  }
-  return next;
+  return Object.fromEntries(
+    Object.entries(members).map(([key, person]) => [
+      key,
+      person.tagIds.includes(id) ? { ...person, tagIds: person.tagIds.filter((tag) => tag !== id) } : person,
+    ]),
+  );
 }
 
 function boardWithoutTag(board: Board, id: TagId): Board {
   let changed = false;
-  const assignments: Record<string, CallingAssignment> = {};
+  const entries: [string, CallingAssignment][] = [];
   for (const [key, calling] of Object.entries(board.assignments)) {
     const callingTagIds = calling.callingTagIds.filter((tag) => tag !== id);
     const preferredMemberTagIds = calling.preferredMemberTagIds.filter((tag) => tag !== id);
@@ -192,15 +196,15 @@ function boardWithoutTag(board: Board, id: TagId): Board {
       preferredMemberTagIds.length !== calling.preferredMemberTagIds.length
     ) {
       changed = true;
-      assignments[key] = { ...calling, callingTagIds, preferredMemberTagIds };
+      entries.push([key, { ...calling, callingTagIds, preferredMemberTagIds }]);
     } else {
-      assignments[key] = calling;
+      entries.push([key, calling]);
     }
   }
   if (!changed) {
     return board;
   }
-  return { ...board, assignments };
+  return { ...board, assignments: Object.fromEntries(entries) };
 }
 
 export function deleteTag(
@@ -208,7 +212,7 @@ export function deleteTag(
   boards: readonly Board[],
   id: TagId,
 ): TagResult<{ readonly ward: Ward; readonly boards: readonly Board[] }> {
-  if (ward.tags[id] === undefined) {
+  if (!hasOwnTag(ward, id)) {
     return fail('not_found', `tag ${id} does not exist`);
   }
   const nextWard = finalizeWard({
@@ -237,12 +241,12 @@ function setAssignmentTags(
   if (blocked !== undefined) {
     return blocked;
   }
-  const calling = board.assignments[id];
+  const calling = ownAssignment(board, id);
   if (calling === undefined) {
     return fail('not_found', `assignment ${id} does not exist`);
   }
   const unique = uniqueTagIds(tagIds);
-  const missing = unique.find((tag) => ward.tags[tag] === undefined);
+  const missing = unique.find((tag) => !hasOwnTag(ward, tag));
   if (missing !== undefined) {
     return fail('not_found', `tag ${missing} does not exist`);
   }
@@ -280,11 +284,11 @@ export function preferenceMatches(
   assignmentId: AssignmentId,
   memberId: MemberId,
 ): readonly TagId[] {
-  const calling = board.assignments[assignmentId];
-  const person = ward.members[memberId];
+  const calling = ownAssignment(board, assignmentId);
+  const person = ownMember(ward, memberId);
   if (calling === undefined || person === undefined) {
-    return [];
+    return deepFreeze([]);
   }
   const carried = new Set<string>(person.tagIds);
-  return calling.preferredMemberTagIds.filter((id) => carried.has(id));
+  return deepFreeze(calling.preferredMemberTagIds.filter((id) => carried.has(id)));
 }

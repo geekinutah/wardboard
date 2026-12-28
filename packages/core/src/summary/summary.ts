@@ -1,19 +1,20 @@
-import { rootBoardGroupOf } from '../derive/views.ts';
 import { proposalDiff } from '../diff/diff.ts';
 import type { DiffPlacement } from '../diff/types.ts';
 import { deepFreeze } from '../model/freeze.ts';
 import type { MemberId } from '../model/ids.ts';
 import type { Board, BoardGroup, CallingAssignment, CallingGroup, Position, Proposal, Ward } from '../model/types.ts';
 import { assertNever } from '../util/assert-never.ts';
+import { locateGroupChain } from '../util/structural-order.ts';
 import { overseerOf } from './oversight.ts';
 import { SUMMARY_GROUP_KEYS, type SummaryGroup, type SummaryGroupKey, type SummaryLine } from './types.ts';
 
 /*
  * Accepted callings-and-releases summary (SPEC §3, §12). Lines come from
  * `proposalDiff` and are grouped by who oversees the position's calling group.
- * Elders Quorum is the exception: its presidency is reported for the stake
- * presidency, and its other callings for the elders quorum president. Added
- * and removed positions are not lines. The proposal's status is ignored.
+ * Elders Quorum is the exception: its presidency (president and counselors,
+ * Handbook 30.8.1 / 8.3.4) is reported for the stake presidency, and its
+ * secretary and other callings for the elders quorum president. Added and
+ * removed positions are not lines. The proposal's status is ignored.
  */
 
 const EM_DASH = '\u2014';
@@ -41,7 +42,9 @@ function positionByLineage(board: Board, lineageId: DiffPlacement['lineageId']):
 }
 
 function requirePosition(board: Board, placement: DiffPlacement): Position {
-  const position = positionByLineage(board, placement.lineageId) ?? board.positions[placement.positionId];
+  const position =
+    positionByLineage(board, placement.lineageId) ??
+    (Object.hasOwn(board.positions, placement.positionId) ? board.positions[placement.positionId] : undefined);
   if (position === undefined) {
     throw new TypeError(`position ${placement.positionId} does not exist on board ${board.id}`);
   }
@@ -49,50 +52,46 @@ function requirePosition(board: Board, placement: DiffPlacement): Position {
 }
 
 function requireAssignment(board: Board, position: Position): CallingAssignment {
-  const assignment = board.assignments[position.assignmentId];
+  const assignment = Object.hasOwn(board.assignments, position.assignmentId)
+    ? board.assignments[position.assignmentId]
+    : undefined;
   if (assignment === undefined) {
     throw new TypeError(`assignment ${position.assignmentId} does not exist on board ${board.id}`);
   }
   return assignment;
 }
 
-function requireCallingGroup(board: Board, assignment: CallingAssignment): CallingGroup {
-  const group = board.callingGroups[assignment.groupId];
-  if (group === undefined) {
-    throw new TypeError(`calling group ${assignment.groupId} does not exist on board ${board.id}`);
-  }
-  return group;
-}
-
-function requireBoardGroup(board: Board, callingGroup: CallingGroup): BoardGroup {
-  const rootId = rootBoardGroupOf(board, callingGroup.id);
-  const group = board.boardGroups[rootId];
-  if (group === undefined) {
-    throw new TypeError(`board group ${rootId} does not exist on board ${board.id}`);
-  }
-  return group;
-}
-
 function memberName(ward: Ward, memberId: MemberId): string {
-  const member = ward.members[memberId];
+  const member = Object.hasOwn(ward.members, memberId) ? ward.members[memberId] : undefined;
   if (member === undefined) {
     throw new TypeError(`member ${memberId} does not exist`);
   }
   return member.name;
 }
 
-function lineText(name: string, boardGroupName: string, callingGroupName: string, title: string): string {
+function lineText(name: string, boardGroupName: string, callingGroupChain: readonly CallingGroup[], title: string): string {
   const segments = [boardGroupName];
-  if (callingGroupName !== boardGroupName) {
-    segments.push(callingGroupName);
+  for (const group of callingGroupChain) {
+    if (group.name !== segments[segments.length - 1]) {
+      segments.push(group.name);
+    }
   }
   segments.push(title);
   return `${name} ${EM_DASH} ${segments.join(SEPARATOR)}`;
 }
 
-function groupKeyFor(board: Board, callingGroup: CallingGroup, root: BoardGroup): SummaryGroupKey {
+function groupKeyFor(
+  board: Board,
+  callingGroup: CallingGroup,
+  root: BoardGroup,
+  assignment: CallingAssignment,
+): SummaryGroupKey {
   if (root.key === 'elders_quorum') {
-    return callingGroup.kind === 'presidency' ? 'eq_presidency_stake' : 'eq_president';
+    const isStakePresidencySeat =
+      callingGroup.kind === 'presidency' &&
+      assignment.type === 'single' &&
+      (assignment.leadershipRole === 'president' || assignment.leadershipRole === 'counselor');
+    return isStakePresidencySeat ? 'eq_presidency_stake' : 'eq_president';
   }
   return overseerOf(board, { kind: 'callingGroup', id: callingGroup.id });
 }
@@ -100,16 +99,19 @@ function groupKeyFor(board: Board, callingGroup: CallingGroup, root: BoardGroup)
 function classify(board: Board, placement: DiffPlacement, ward: Ward): { key: SummaryGroupKey; line: SummaryLine } {
   const position = requirePosition(board, placement);
   const assignment = requireAssignment(board, position);
-  const callingGroup = requireCallingGroup(board, assignment);
-  const root = requireBoardGroup(board, callingGroup);
+  const { boardGroup: root, groups: chain } = locateGroupChain(board, assignment.groupId);
+  const callingGroup = chain[chain.length - 1];
+  if (callingGroup === undefined) {
+    throw new TypeError(`calling group ${assignment.groupId} does not exist on board ${board.id}`);
+  }
   const name = memberName(ward, placement.memberId);
   return {
-    key: groupKeyFor(board, callingGroup, root),
+    key: groupKeyFor(board, callingGroup, root, assignment),
     line: {
       memberId: placement.memberId,
       name,
-      positionId: placement.positionId,
-      text: lineText(name, root.name, callingGroup.name, assignment.title),
+      positionId: position.id,
+      text: lineText(name, root.name, chain, assignment.title),
     },
   };
 }

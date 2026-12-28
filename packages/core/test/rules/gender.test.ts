@@ -494,4 +494,56 @@ describe('calling gender', () => {
     expect(invalid.code).toBe('invalid_operation');
     expect(invalid.message).toBe('genderRule must be M, F, any, or presidency_aligned');
   });
+
+  it('classifyCallingGender matches inclusive org variants, young men, bare counselor, and temple leader', () => {
+    expectClass('Primary Presidency', 'President', 'F');
+    expectClass('Ward Primary', 'Counselor', 'F');
+    expectClass('Primary', 'Counselor', 'F');
+    expectClass('Primary Presidency', 'Primary Teacher', 'any');
+    expectClass('Sunday School Presidency', 'President', 'presidency_aligned');
+    expectClass('Ward Sunday School', 'Counselor', 'presidency_aligned');
+    expectClass('Sunday School', 'Counselor', 'presidency_aligned');
+    expectClass('Sunday School Presidency', 'Sunday School Teacher', 'any');
+    expectClass('Young Men', 'Adviser', 'M');
+    expectClass('Ward Young Men', 'Specialist', 'M');
+    expectClass('Temple and Family History', 'Temple and Family History Leader', 'M');
+  });
+
+  it('presidency_aligned error text does not hardcode Sunday School presidency for other groups', () => {
+    const ward = genderedWard();
+    const base = proposalBoard(ward);
+    const ctx = contextFor(ward);
+    const withFirst = expectOk(
+      addAssignment(base, ctx, {
+        groupId: OPEN,
+        title: 'Chair',
+        type: 'single',
+        positionCount: 1,
+        genderRule: 'presidency_aligned',
+      }),
+    );
+    const withSecond = expectOk(
+      addAssignment(withFirst, ctx, {
+        groupId: OPEN,
+        title: 'Vice Chair',
+        type: 'single',
+        positionCount: 1,
+        genderRule: 'presidency_aligned',
+      }),
+    );
+    const chair = Object.values(withSecond.assignments).find((a) => a.title === 'Chair');
+    const vice = Object.values(withSecond.assignments).find((a) => a.title === 'Vice Chair');
+    if (chair === undefined || vice === undefined) throw new Error('expected custom assignments');
+    const chairPos = Object.values(withSecond.positions).find((p) => p.assignmentId === chair.id);
+    if (chairPos === undefined) throw new Error('expected chair position');
+    const occupied = expectOk(place(withSecond, ward, FEMALE, chairPos.id));
+
+    const check = canPlaceMemberInAssignment(occupied, ward, MALE, vice.id);
+    expect(check.ok).toBe(false);
+    if (!check.ok) {
+      expect(check.requiredGender).toBe('F');
+      expect(check.message).not.toContain('Sunday School');
+      expect(check.message).toContain('Music');
+    }
+  });
 });

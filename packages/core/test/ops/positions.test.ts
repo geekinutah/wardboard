@@ -835,4 +835,18 @@ describe('position operation invariants', () => {
     expect(board).toEqual(snapshot);
     expect(results.every((result) => result !== board && isDeeplyFrozen(result))).toBe(true);
   });
+
+  it('addAssignment returns invalid_operation for an invalid runtime type', () => {
+    const { ward, board } = fixtureSetup();
+    const music = callingGroupNamed(board, 'Music');
+
+    const result = addAssignment(board, contextFor(ward), {
+      groupId: music.id,
+      title: 'Bogus Type',
+      type: 'bogus' as unknown as 'single',
+      positionCount: 2,
+    });
+
+    expect(expectError(result).code).toBe('invalid_operation');
+  });
 });

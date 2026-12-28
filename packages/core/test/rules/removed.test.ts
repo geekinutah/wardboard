@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createBoard, createWard, lineageId, positionId,
+  boardId, callingGroupId, createBoard, createProposal, createWard, lineageId, memberId, positionId, userId,
   type Board, type MemberId, type PositionId, type Proposal, type Ward,
 } from '../../src/index.ts';
 import { buildFixtureProposal, buildFixtureWard } from '../../src/fixtures/ward.ts';
 import { acceptanceEligibility, removedState } from '../../src/rules/removed.ts';
-import { valueOf } from '../model/helpers.ts';
+import { assignment, callingGroup, member, position, valueOf } from '../model/helpers.ts';
 import { isDeeplyFrozen, memberNamed, positionNamed } from '../ops/helpers.ts';
 
 function setup() {
@@ -209,5 +209,75 @@ describe('removed state and acceptance eligibility', () => {
     const latest = without(current, changed, rs, nursery);
     const state = removedState(withBoard(proposal, board), latest, changed);
     expect(state).toEqual({ members: [{ memberId: jo, positionIds: [nursery, rs] }], positions: [nursery, rs] });
+  });
+
+  it('accepted proposals return empty removedState and eligible acceptanceEligibility', () => {
+    const { ward, current, proposal } = setup();
+    const ada = memberNamed(ward, 'Ada Fictional');
+    const bishop = positionNamed(current, 'Bishopric', 'Bishop');
+    const changed = removed(ward, ada);
+    const latest = without(current, changed, bishop);
+    const accepted = valueOf(
+      createProposal(
+        {
+          ...proposal,
+          status: 'accepted',
+          accepted: { by: userId('u-1'), at: '2026-01-05T00:00:00Z', summary: 'Frozen summary' },
+        },
+        changed,
+      ),
+    );
+
+    expect(removedState(accepted, latest, changed)).toEqual({ members: [], positions: [] });
+    expect(acceptanceEligibility(accepted, latest, changed)).toEqual({ eligible: true, reasons: [] });
+  });
+
+  it('breaks sibling calling-group ties by intermediate group id and member id ties with en localeCompare', () => {
+    const mA = member('m-a', { name: 'Same Name', removedDate: '2026-02-01' });
+    const mB = member('m-B', { name: 'Same Name', removedDate: '2026-02-01' });
+    const ward = valueOf(createWard({ tags: {}, members: { [mA.id]: mA, [mB.id]: mB } }));
+    const bg = { id: callingGroupId('bg-1') as unknown as Board['boardGroups'][keyof Board['boardGroups']]['id'], name: 'Org', order: 0, visible: true, key: null };
+    const cgA = callingGroup('cg-a', { order: 0, parent: { kind: 'boardGroup', id: bg.id } });
+    const cgB = callingGroup('cg-B', { order: 0, parent: { kind: 'boardGroup', id: bg.id } });
+    const aA = assignment('a-a', { groupId: cgA.id, order: 5, title: 'Late in cg-a' });
+    const aB = assignment('a-b', { groupId: cgB.id, order: 0, title: 'Early in cg-B' });
+    const pA = position('p-z', 'a-a', { lineageId: lineageId('ln-a') });
+    const pB = position('p-a', 'a-b', { lineageId: lineageId('ln-b') });
+
+    const baseInput = {
+      version: 1,
+      boardGroups: { [bg.id]: bg },
+      callingGroups: { [cgA.id]: cgA, [cgB.id]: cgB },
+      assignments: { [aA.id]: aA, [aB.id]: aB },
+      positions: { [pA.id]: pA, [pB.id]: pB },
+      placements: { [pA.id]: mA.id, [pB.id]: mB.id },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const current = valueOf(createBoard({ ...baseInput, id: boardId('b-cur'), kind: 'current', assignments: {}, positions: {}, placements: {} }, ward));
+    const baseline = valueOf(createBoard({ ...baseInput, id: boardId('b-base'), kind: 'baseline' }, ward));
+    const board = valueOf(createBoard({ ...baseInput, id: boardId('b-prop'), kind: 'proposal' }, ward));
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: setup().proposal.id,
+          name: 'Tie break',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    const state = removedState(proposal, current, ward);
+    expect(state.positions).toEqual([pA.id, pB.id]);
+    expect(state.members.map((m) => m.memberId)).toEqual([memberId('m-a'), memberId('m-B')]);
   });
 });

@@ -187,6 +187,8 @@ export interface Board {
   readonly id: BoardId;
   readonly kind: BoardKind;
   readonly version: number;
+  /** Optional ISO date (`YYYY-MM-DD`) or ISO timestamp recording when this board was captured/imported. */
+  readonly capturedAt?: string | null;
   readonly boardGroups: Readonly<Record<BoardGroupId, BoardGroup>>;
   readonly callingGroups: Readonly<Record<CallingGroupId, CallingGroup>>;
   readonly assignments: Readonly<Record<AssignmentId, CallingAssignment>>;
@@ -211,6 +213,12 @@ export interface ProposalAcceptance {
   readonly summary: string;
 }
 
+export interface ProposalReopen {
+  readonly by: UserId;
+  /** ISO timestamp. */
+  readonly at: string;
+}
+
 export interface Proposal {
   readonly id: ProposalId;
   readonly name: string;
@@ -218,6 +226,8 @@ export interface Proposal {
   readonly status: ProposalStatus;
   /** Non-null iff `status` is `accepted`. */
   readonly accepted: ProposalAcceptance | null;
+  /** Optional audit record of the most recent reopen from Accepted back to Draft. */
+  readonly reopened?: ProposalReopen | null;
   /** Snapshot of Current when the proposal started (kind `baseline`). */
   readonly baseline: Board;
   /** The editable proposed arrangement (kind `proposal`). */

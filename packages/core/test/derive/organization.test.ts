@@ -232,4 +232,41 @@ describe('organizationView', () => {
     expect(emptyView.leadership).toEqual([]);
     expect(emptyView.groups).toEqual([]);
   });
+
+  it('includes calling groups nested under a presidency or bishopric rather than dropping them', () => {
+    const { board, ward, baseline } = fixtureSetup();
+    const ctx = contextFor(ward);
+    const rsId = findBoardGroupByKey(board, 'relief_society');
+    const rsPres = findCallingGroupByKey(board, 'relief_society_presidency');
+
+    const addedGroup = addCallingGroup(board, ctx, {
+      parent: { kind: 'callingGroup', id: rsPres.id },
+      name: 'Ministering Committee',
+      kind: 'committee',
+    });
+    expect(addedGroup.ok).toBe(true);
+    if (!addedGroup.ok) return;
+    const committee = required(
+      Object.values(addedGroup.board.callingGroups).find((cg) => cg.name === 'Ministering Committee'),
+      'Ministering Committee not found',
+    );
+    const addedAsg = addAssignment(addedGroup.board, ctx, {
+      groupId: committee.id,
+      title: 'Coordinator',
+      type: 'single',
+      positionCount: 1,
+    });
+    expect(addedAsg.ok).toBe(true);
+    if (!addedAsg.ok) return;
+
+    const view = organizationView(addedAsg.board, rsId, baseline);
+    const committeeRow = view.groups.find((g) => g.callingGroupId === committee.id);
+    expect(committeeRow).toEqual({
+      callingGroupId: committee.id,
+      name: 'Ministering Committee',
+      filledCount: 0,
+      vacantCount: 1,
+      overseer: 'bishop',
+    });
+  });
 });

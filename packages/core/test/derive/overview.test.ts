@@ -2,15 +2,21 @@ import { describe, expect, it } from 'vitest';
 import {
   addListPosition,
   addToList,
+  assignmentId,
   boardGroupId,
+  callingGroupId,
+  lineageId,
   placeInPosition,
+  positionId,
   releaseCalling,
   removePosition,
+  renameGroup,
   setBoardGroupVisible,
   vacancyCountsByBoardGroup,
   wardOverview,
   type Board,
   type BoardGroup,
+  type BoardGroupId,
   type BoardGroupKey,
 } from '../../src/index.ts';
 import {
@@ -18,6 +24,7 @@ import {
   contextFor,
   expectOk,
   fixtureSetup,
+  isDeeplyFrozen,
   memberNamed,
   positionNamed,
   rebuild,
@@ -329,5 +336,106 @@ describe('wardOverview', () => {
 
     const tiles = wardOverview(hiddenBoard, baseline);
     expect(tiles).toEqual([]);
+  });
+
+  it('maps baseline releases and removed positions across distinct BoardGroupIds', () => {
+    const { ward, baseline, board } = fixtureSetup();
+    const ctx = contextFor(ward);
+
+    // Rekey all BoardGroupIds on baseline to prove cross-ID independence
+    const bgMap = new Map<BoardGroupId, BoardGroupId>();
+    for (const bg of Object.values(baseline.boardGroups)) {
+      bgMap.set(bg.id, boardGroupId(`${bg.id}-base`));
+    }
+    const mapBg = (id: BoardGroupId): BoardGroupId => {
+      const mapped = bgMap.get(id);
+      if (mapped === undefined) throw new Error(`missing mapped board group ${id}`);
+      return mapped;
+    };
+    const rekeyedBaseline = rebuild(baseline, ward, {
+      boardGroups: Object.fromEntries(
+        Object.values(baseline.boardGroups).map((bg) => {
+          const id = mapBg(bg.id);
+          return [id, { ...bg, id }];
+        }),
+      ),
+      callingGroups: Object.fromEntries(
+        Object.values(baseline.callingGroups).map((cg) => [
+          cg.id,
+          cg.parent.kind === 'boardGroup' ? { ...cg, parent: { kind: 'boardGroup' as const, id: mapBg(cg.parent.id) } } : cg,
+        ]),
+      ),
+      oversight: baseline.oversight.map((o) =>
+        o.target.kind === 'boardGroup' ? { ...o, target: { kind: 'boardGroup' as const, id: mapBg(o.target.id) } } : o,
+      ),
+    });
+
+    const primaryGroup = findGroupByKey(board, 'primary');
+    const teacherPos = positionNamed(board, 'Primary Teachers', 'Primary Teacher', 0);
+    const vacantPos = positionNamed(board, 'Primary Teachers', 'Primary Teacher', 2);
+    const occupant = board.placements[teacherPos];
+    if (occupant === undefined) throw new Error('expected occupant');
+    const afterRelease = expectOk(releaseCalling(board, ctx, { memberId: occupant, positionId: teacherPos }));
+    const afterRemove = expectOk(removePosition(afterRelease, ctx, { positionId: vacantPos }));
+
+    const tiles = wardOverview(afterRemove, rekeyedBaseline);
+    const primaryTile = tiles.find((t) => t.boardGroupId === primaryGroup.id);
+    expect(primaryTile?.changeCount).toBe(2);
+    expect(isDeeplyFrozen(tiles)).toBe(true);
+  });
+
+  it('matches leadership presidency by key even when board group is renamed and another presidency precedes it', () => {
+    const { ward, board } = fixtureSetup();
+    const ctx = contextFor(ward);
+    const yw = findGroupByKey(board, 'young_women');
+
+    // Rename Young Women board group so `${boardGroup.name} Presidency` no longer matches
+    const renamed = expectOk(renameGroup(board, ctx, { target: { kind: 'boardGroup', id: yw.id }, name: 'Ward YW' }));
+    const mainPresidency = Object.values(renamed.callingGroups).find((cg) => cg.key === 'young_women_presidency');
+    if (mainPresidency === undefined) throw new Error('expected young_women_presidency');
+    const extraGroupId = callingGroupId('cg-yw-class-pres');
+    const extraAsgId = assignmentId('a-yw-class-pres');
+    const extraPosId = positionId('p-yw-class-pres');
+    const withClassPres = rebuild(renamed, ward, {
+      callingGroups: {
+        ...renamed.callingGroups,
+        [mainPresidency.id]: { ...mainPresidency, order: 9 },
+        [extraGroupId]: {
+          id: extraGroupId,
+          name: 'Class Presidency',
+          order: 0,
+          parent: { kind: 'boardGroup', id: yw.id },
+          kind: 'presidency',
+          key: null,
+        },
+      },
+      assignments: {
+        ...renamed.assignments,
+        [extraAsgId]: {
+          id: extraAsgId,
+          groupId: extraGroupId,
+          title: 'Class President',
+          type: 'single',
+          order: 0,
+          enabled: true,
+          prominent: true,
+          origin: 'custom',
+          leadershipRole: 'president',
+          callingTagIds: [],
+          preferredMemberTagIds: [],
+        },
+      },
+      positions: {
+        ...renamed.positions,
+        [extraPosId]: {
+          id: extraPosId,
+          assignmentId: extraAsgId,
+          lineageId: lineageId('ln-yw-class-pres'),
+          order: 0,
+        },
+      },
+    });
+    const tile = wardOverview(withClassPres, null).find((t) => t.boardGroupId === yw.id);
+    expect(tile?.leaders.map((l) => l.title)).toEqual(['President', 'First Counselor', 'Second Counselor']);
   });
 });

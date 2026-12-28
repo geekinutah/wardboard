@@ -3,6 +3,7 @@ import { deepFreeze } from '../model/freeze.ts';
 import type { AssignmentId, BoardGroupId, CallingGroupId, MemberId, PositionId } from '../model/ids.ts';
 import type { Board, CallingAssignment, CallingGroup, Overseer, Position } from '../model/types.ts';
 import { overseerOf } from '../summary/oversight.ts';
+import { compareGroupLocations, compareOrderThenId, locateGroup } from '../util/structural-order.ts';
 
 export interface OrgLeadershipCard {
   readonly positionId: PositionId;
@@ -26,13 +27,6 @@ export interface OrganizationView {
   readonly overseer: Overseer;
   readonly leadership: readonly OrgLeadershipCard[];
   readonly groups: readonly OrgGroupRow[];
-}
-
-function compareOrderThenId<T extends { readonly order: number; readonly id: string }>(a: T, b: T): number {
-  if (a.order !== b.order) {
-    return a.order - b.order;
-  }
-  return a.id.localeCompare(b.id, 'en');
 }
 
 function isLeadershipGroup(group: CallingGroup): boolean {
@@ -63,7 +57,7 @@ export function organizationView(
   boardGroupId: BoardGroupId,
   baseline: Board | null,
 ): OrganizationView {
-  const boardGroup = board.boardGroups[boardGroupId];
+  const boardGroup = Object.hasOwn(board.boardGroups, boardGroupId) ? board.boardGroups[boardGroupId] : undefined;
   if (boardGroup === undefined) {
     throw new TypeError(`board group ${boardGroupId} does not exist`);
   }
@@ -79,8 +73,9 @@ export function organizationView(
       ? new Set(diffBoards(baseline, board).callings.map((c) => c.positionId))
       : new Set();
 
-  // Leadership groups
+  // Leadership groups (top-level presidency/bishopric)
   const leadershipGroups = topCallingGroups.filter(isLeadershipGroup);
+  const leadershipGroupIds = new Set<CallingGroupId>(leadershipGroups.map((g) => g.id));
   const leadership: OrgLeadershipCard[] = [];
 
   for (const group of leadershipGroups) {
@@ -94,7 +89,7 @@ export function organizationView(
         .sort(compareOrderThenId);
 
       for (const pos of positions) {
-        const memberId = board.placements[pos.id] ?? null;
+        const memberId = Object.hasOwn(board.placements, pos.id) ? (board.placements[pos.id] ?? null) : null;
         leadership.push({
           positionId: pos.id,
           assignmentId: assignment.id,
@@ -106,8 +101,13 @@ export function organizationView(
     }
   }
 
-  // Rows (every other top-level calling group)
-  const rowGroups = topCallingGroups.filter((g) => !isLeadershipGroup(g));
+  // Rows: every non-leadership top-level group PLUS any calling groups nested directly under a leadership group.
+  const nestedUnderLeadership = Object.values(board.callingGroups).filter(
+    (g) => g.parent.kind === 'callingGroup' && leadershipGroupIds.has(g.parent.id),
+  );
+  const rowGroups = [...topCallingGroups.filter((g) => !isLeadershipGroup(g)), ...nestedUnderLeadership].sort(
+    (a, b) => compareGroupLocations(locateGroup(board, a.id), locateGroup(board, b.id)),
+  );
   const groups: OrgGroupRow[] = [];
 
   for (const group of rowGroups) {

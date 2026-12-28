@@ -626,5 +626,17 @@ describe('net diff', () => {
       expect(placed(result.callings)).toEqual([`${ted}@${to}`]);
       expect(placed(result.releases)).toEqual([`${cal}@${to}`, `${ted}@${from}`]);
     });
+
+    it('matches a list when position 0 has a new lineage while later positions retain their lineages', () => {
+      const { ward, baseline, board } = fixtureSetup();
+      const firstPos = pid(board, RS_TEACHER, 0);
+      const relineaged = relineage(board, ward, [firstPos]);
+
+      const result = diffBoards(baseline, relineaged);
+      expect(result.callings).toEqual([]);
+      expect(result.releases).toEqual([]);
+      expect(positionIds(result.addedPositions)).toEqual([firstPos]);
+      expect(positionIds(result.removedPositions)).toEqual([firstPos]);
+    });
   });
 });

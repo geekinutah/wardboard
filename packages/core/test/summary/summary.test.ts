@@ -3,14 +3,18 @@ import { buildFixtureProposal, buildFixtureWard } from '../../src/fixtures/index
 import {
   SUMMARY_GROUP_KEYS,
   acceptedSummary,
+  addAssignment,
+  addCallingGroup,
   addListPosition,
   boardGroupId,
   callingGroupId,
   clearOversight,
+  createBoard,
   createProposal,
   createWard,
   overseerOf,
   placeInPosition,
+  positionId,
   proposalDiff,
   releaseCalling,
   removePosition,
@@ -21,6 +25,7 @@ import {
   type Board,
   type BoardGroup,
   type CallingGroup,
+  type PositionId,
   type Proposal,
   type SummaryGroup,
   type Ward,
@@ -152,14 +157,45 @@ describe('acceptedSummary', () => {
 
   it('Elders Quorum presidency changes go to the stake presidency group', () => {
     const { ward, proposal } = started();
-    const pete = memberNamed(ward, 'Pete Placeholder');
-    const secretary = positionNamed(proposal.board, 'Elders Quorum Presidency', 'Secretary');
-    const released = expectOk(releaseCalling(proposal.board, contextFor(ward), { memberId: pete, positionId: secretary }));
+    const ned = memberNamed(ward, 'Ned Example');
+    const firstCounselor = positionNamed(proposal.board, 'Elders Quorum Presidency', 'First Counselor');
+    const released = expectOk(releaseCalling(proposal.board, contextFor(ward), { memberId: ned, positionId: firstCounselor }));
     const summary = acceptedSummary(withBoard(proposal, ward, released), ward);
 
     expect(summary).toHaveLength(1);
     expect(summary[0]?.key).toBe('eq_presidency_stake');
     expect(summary[0]?.heading).toBe(STAKE_HEADING);
+    expect(summary[0]?.releases.map((line) => line.text)).toEqual([
+      'Ned Example \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 First Counselor',
+    ]);
+  });
+
+  it('Elders Quorum Secretary and custom seats in EQ Presidency go to the Elders Quorum president group', () => {
+    const { ward, proposal } = started();
+    const ctx = contextFor(ward);
+    const pete = memberNamed(ward, 'Pete Placeholder');
+    const ivy = memberNamed(ward, 'Ivy Notreal');
+    const secretary = positionNamed(proposal.board, 'Elders Quorum Presidency', 'Secretary');
+    const eqPresidency = callingGroupByKey(proposal.board, 'elders_quorum_presidency');
+
+    const releasedSec = expectOk(releaseCalling(proposal.board, ctx, { memberId: pete, positionId: secretary }));
+    const withCustom = expectOk(
+      addAssignment(releasedSec, ctx, {
+        groupId: eqPresidency.id,
+        title: 'Assistant Secretary',
+        type: 'single',
+        positionCount: 1,
+      }),
+    );
+    const customPos = positionNamed(withCustom, 'Elders Quorum Presidency', 'Assistant Secretary');
+    const placedCustom = expectOk(placeInPosition(withCustom, ctx, { memberId: ivy, from: null, to: customPos }));
+    const summary = acceptedSummary(withBoard(proposal, ward, placedCustom), ward);
+
+    expect(summary.map((group) => group.key)).toEqual(['eq_president']);
+    expect(summary[0]?.heading).toBe('Elders Quorum president');
+    expect(summary[0]?.callings.map((line) => line.text)).toEqual([
+      'Ivy Notreal \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 Assistant Secretary',
+    ]);
     expect(summary[0]?.releases.map((line) => line.text)).toEqual([
       'Pete Placeholder \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 Secretary',
     ]);
@@ -378,7 +414,7 @@ describe('acceptedSummary', () => {
     const released = expectOk(releaseCalling(proposal.board, contextFor(ward), { memberId: max, positionId: president }));
     const summary = acceptedSummary(withBoard(proposal, ward, released), ward);
 
-    expect(summary).toHaveLength(1);
+    expect(summary).toHaveLength(2);
     expect(summary[0]?.key).toBe('eq_presidency_stake');
     expect(summary[0]?.heading).toBe(STAKE_HEADING);
     expect(summary[0]?.callings).toEqual([]);
@@ -386,8 +422,82 @@ describe('acceptedSummary', () => {
       'Max Fictional \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 President',
       'Ned Example \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 First Counselor',
       'Otto Sample \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 Second Counselor',
+    ]);
+    expect(summary[1]?.key).toBe('eq_president');
+    expect(summary[1]?.heading).toBe('Elders Quorum president');
+    expect(summary[1]?.callings).toEqual([]);
+    expect(summary[1]?.releases.map((line) => line.text)).toEqual([
       'Pete Placeholder \u2014 Elders Quorum \u00b7 Elders Quorum Presidency \u00b7 Secretary',
     ]);
+  });
+
+  it('includes the full ancestor calling-group chain in lineText for nested groups', () => {
+    const { ward, proposal } = started();
+    const ctx = contextFor(ward);
+    const ywClass = callingGroupNamed(proposal.board, 'Young Women Class');
+    const ivy = memberNamed(ward, 'Ivy Notreal');
+
+    const withNested = expectOk(
+      addCallingGroup(proposal.board, ctx, {
+        parent: { kind: 'callingGroup', id: ywClass.id },
+        name: 'Class Presidency',
+        kind: 'presidency',
+      }),
+    );
+    const nestedGroup = callingGroupNamed(withNested, 'Class Presidency');
+    const withAsg = expectOk(
+      addAssignment(withNested, ctx, {
+        groupId: nestedGroup.id,
+        title: 'Secretary',
+        type: 'single',
+        positionCount: 1,
+      }),
+    );
+    const pos = positionNamed(withAsg, 'Class Presidency', 'Secretary');
+    const placed = expectOk(placeInPosition(withAsg, ctx, { memberId: ivy, from: null, to: pos }));
+    const summary = acceptedSummary(withBoard(proposal, ward, placed), ward);
+
+    expect(summary[0]?.callings.map((line) => line.text)).toEqual([
+      'Ivy Notreal \u2014 Young Women \u00b7 Young Women Class \u00b7 Class Presidency \u00b7 Secretary',
+    ]);
+  });
+
+  it('release positionId matches proposal.board when baseline and proposal position ids differ', () => {
+    const { ward, proposal } = started();
+    const ctx = contextFor(ward);
+    const bea = memberNamed(ward, 'Bea Placeholder');
+    const teacher = positionNamed(proposal.board, 'Primary Teachers', 'Primary Teacher', 0);
+
+    // Rekey every position id on baseline while keeping lineageIds intact
+    const rekey = (id: PositionId): PositionId => positionId(`${id}-base`);
+    const rekeyedBaselineResult = createBoard(
+      {
+        ...proposal.baseline,
+        positions: Object.fromEntries(
+          Object.values(proposal.baseline.positions).map((p) => {
+            const id = rekey(p.id);
+            return [id, { ...p, id }];
+          }),
+        ),
+        placements: Object.fromEntries(
+          Object.entries(proposal.baseline.placements).map(([id, m]) => [rekey(positionId(id)), m]),
+        ),
+        approvals: proposal.baseline.approvals.map((a) => ({ ...a, positionId: rekey(a.positionId) })),
+      },
+      ward,
+    );
+    if (!rekeyedBaselineResult.ok) {
+      throw new Error(`baseline invalid: ${JSON.stringify(rekeyedBaselineResult.errors)}`);
+    }
+
+    const released = expectOk(releaseCalling(proposal.board, ctx, { memberId: bea, positionId: teacher }));
+    const edited = createProposal({ ...proposal, baseline: rekeyedBaselineResult.value, board: released }, ward);
+    if (!edited.ok) {
+      throw new Error(`proposal invalid: ${JSON.stringify(edited.errors)}`);
+    }
+
+    const summary = acceptedSummary(edited.value, ward);
+    expect(summary[0]?.releases[0]?.positionId).toBe(teacher);
   });
 
   it('a renamed ward member is shown under the shared name', () => {

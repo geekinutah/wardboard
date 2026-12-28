@@ -98,4 +98,58 @@ describe('createProposal', () => {
       (proposal as { name: string }).name = 'changed';
     }).toThrow(TypeError);
   });
+
+  it('createProposal strips unknown keys from accepted and rejects baseline.id === board.id', () => {
+    const accepted = {
+      by: userId('u-1'),
+      at: '2026-01-05T09:30:00Z',
+      summary: 'Call Ada Fictional.',
+      extra: 'should-be-dropped',
+    } as ProposalInput['accepted'];
+    const proposal = valueOf(createProposal(proposalInput({ status: 'accepted', accepted }), ward));
+    expect(proposal.accepted).toEqual({
+      by: userId('u-1'),
+      at: '2026-01-05T09:30:00Z',
+      summary: 'Call Ada Fictional.',
+    });
+    expect(Object.keys(proposal.accepted ?? {}).sort()).toEqual(['at', 'by', 'summary']);
+
+    const sameId = boardId('b-same');
+    const sharedIds = proposalInput({
+      baseline: minimalBoard({ id: sameId, kind: 'baseline' }),
+      board: minimalBoard({ id: sameId, kind: 'proposal' }),
+    });
+    expect(described(sharedIds)).toEqual(['invalid_field board.id']);
+  });
+
+  it('createProposal reports invalid_field rather than board_kind for a non-BoardKind nested board kind', () => {
+    const input = proposalInput({
+      baseline: minimalBoard({ id: boardId('b-base'), kind: 'bogus' as unknown as 'baseline' }),
+    });
+    expect(described(input)).toEqual(['invalid_field baseline.kind']);
+  });
+
+  it('createProposal supports optional reopened audit metadata and strips unknown keys', () => {
+    const omitted = valueOf(createProposal(proposalInput(), ward));
+    expect(Object.hasOwn(omitted, 'reopened')).toBe(false);
+
+    const asNull = valueOf(createProposal(proposalInput({ reopened: null }), ward));
+    expect(asNull.reopened).toBeNull();
+
+    const withExtra = {
+      by: userId('u-2'),
+      at: '2026-01-06T15:00:00Z',
+      sneaky: true,
+    } as NonNullable<ProposalInput['reopened']>;
+    const reopened = valueOf(createProposal(proposalInput({ reopened: withExtra }), ward));
+    expect(reopened.reopened).toEqual({ by: userId('u-2'), at: '2026-01-06T15:00:00Z' });
+    expect(Object.keys(reopened.reopened ?? {}).sort()).toEqual(['at', 'by']);
+
+    expect(
+      described(proposalInput({ reopened: { by: userId(''), at: 'not-a-timestamp' } })),
+    ).toEqual(['invalid_field reopened.by', 'invalid_field reopened.at']);
+    expect(
+      described(proposalInput({ reopened: 'bad' as unknown as NonNullable<ProposalInput['reopened']> })),
+    ).toEqual(['invalid_field reopened']);
+  });
 });

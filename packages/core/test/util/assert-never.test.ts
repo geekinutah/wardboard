@@ -45,10 +45,18 @@ describe('assertNever', () => {
     expect((error as Error).message).toContain('"mystery"');
   });
 
-  it('assertNever names values JSON cannot represent, such as undefined', () => {
-    const error = captureError(() => assertNever(undefined as never));
+  it('assertNever names values JSON cannot represent, such as undefined, symbols, and functions', () => {
+    const undefError = captureError(() => assertNever(undefined as never));
+    expect(undefError).toBeInstanceOf(Error);
+    expect((undefError as Error).message).toMatch(/: undefined$/);
 
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(/: undefined$/);
+    const symbolError = captureError(() => assertNever(Symbol('mystery') as never));
+    expect(symbolError).toBeInstanceOf(Error);
+    expect((symbolError as Error).message).toContain('Symbol(mystery)');
+
+    function mysteryFn(): void {}
+    const fnError = captureError(() => assertNever(mysteryFn as never));
+    expect(fnError).toBeInstanceOf(Error);
+    expect((fnError as Error).message).toContain('mysteryFn');
   });
 });

@@ -596,4 +596,17 @@ describe('purity', () => {
     expect(current).toEqual(reference.current);
     expect(ward).toEqual(reference.ward);
   });
+
+  it('vacancies, callingsOf, and dugout return deeply frozen results', () => {
+    const { ward, current } = buildFixtureWard();
+    const jo = memberNamed(ward, 'Jo Testwell');
+    const isFrozen = (value: unknown): boolean => {
+      if (typeof value !== 'object' || value === null) return true;
+      return Object.isFrozen(value) && Object.values(value).every(isFrozen);
+    };
+
+    expect(isFrozen(vacancies(current))).toBe(true);
+    expect(isFrozen(callingsOf(current, jo))).toBe(true);
+    expect(isFrozen(dugout(current, ward))).toBe(true);
+  });
 });

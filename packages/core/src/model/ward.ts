@@ -42,9 +42,20 @@ function copyMember(input: Member): Member {
   };
 }
 
+function setOwnProperty<V>(record: Record<string, V>, key: string, value: V): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function validateMember(key: string, member: Member, tags: ReadonlySet<string>, errors: ErrorCollector): void {
   const path = `members.${key}`;
-  if (member.id !== key) {
+  if (!isNonEmptyString(key)) {
+    errors.add('invalid_field', `${path}.id`, 'member id must be a non-empty string');
+  } else if (member.id !== key) {
     errors.add('invalid_field', `${path}.id`, `member id must equal its record key ${key}`);
   }
   if (!isNonEmptyString(member.name)) {
@@ -91,13 +102,16 @@ export function createWard(input: WardInput): Result<Ward> {
   const tags: Record<string, Tag> = {};
   const tagNames = new Map<string, string>();
   for (const [key, tag] of recordEntries(input.tags, 'tags', errors)) {
+    const path = `tags.${key}`;
     const copy: Tag = { id: tag.id, name: trimmed(tag.name) };
-    tags[key] = copy;
-    if (copy.id !== key) {
-      errors.add('invalid_field', `tags.${key}.id`, `tag id must equal its record key ${key}`);
+    setOwnProperty(tags, key, copy);
+    if (!isNonEmptyString(key)) {
+      errors.add('invalid_field', `${path}.id`, 'tag id must be a non-empty string');
+    } else if (copy.id !== key) {
+      errors.add('invalid_field', `${path}.id`, `tag id must equal its record key ${key}`);
     }
     if (!isNonEmptyString(copy.name)) {
-      errors.add('invalid_field', `tags.${key}.name`, 'tag name must not be empty');
+      errors.add('invalid_field', `${path}.name`, 'tag name must not be empty');
       continue;
     }
     const folded = copy.name.toLowerCase();
@@ -105,7 +119,7 @@ export function createWard(input: WardInput): Result<Ward> {
     if (existing === undefined) {
       tagNames.set(folded, key);
     } else {
-      errors.add('duplicate_tag_name', `tags.${key}.name`, `tag name "${copy.name}" duplicates tag ${existing}`);
+      errors.add('duplicate_tag_name', `${path}.name`, `tag name "${copy.name}" duplicates tag ${existing}`);
     }
   }
 
@@ -113,7 +127,7 @@ export function createWard(input: WardInput): Result<Ward> {
   const members: Record<string, Member> = {};
   for (const [key, member] of recordEntries(input.members, 'members', errors)) {
     const copy = copyMember(member);
-    members[key] = copy;
+    setOwnProperty(members, key, copy);
     validateMember(key, copy, tagIds, errors);
   }
 

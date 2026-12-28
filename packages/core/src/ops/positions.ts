@@ -10,6 +10,7 @@ import {
   type PositionId,
 } from '../model/ids.ts';
 import {
+  ASSIGNMENT_TYPES,
   CALLING_GENDER_RULES,
   CALLING_GROUP_KINDS,
   type AssignmentType,
@@ -23,6 +24,7 @@ import {
   type Position,
 } from '../model/types.ts';
 import { isOneOf } from '../model/validate.ts';
+import { compareOrderThenId } from '../util/structural-order.ts';
 import {
   checkEditable,
   dropStaleApprovals,
@@ -174,16 +176,6 @@ function copyParent(parent: CallingGroupParent): CallingGroupParent {
     case 'callingGroup':
       return { kind: 'callingGroup', id: parent.id };
   }
-}
-
-function compareOrderThenId(
-  left: { readonly order: number; readonly id: string },
-  right: { readonly order: number; readonly id: string },
-): number {
-  if (left.order !== right.order) {
-    return left.order - right.order;
-  }
-  return left.id.localeCompare(right.id);
 }
 
 function callingSiblings(board: Board, parent: CallingGroupParent): CallingGroup[] {
@@ -511,7 +503,11 @@ export function addAssignment(
   if (title === '') {
     return operationError('invalid_name', 'title must not be empty');
   }
-  const countMessage = positionCountMessage(request.type, request.positionCount);
+  const suppliedType: unknown = request.type;
+  if (!isOneOf(ASSIGNMENT_TYPES, suppliedType)) {
+    return operationError(INVALID_OPERATION, `type must be one of ${ASSIGNMENT_TYPES.join(', ')}`);
+  }
+  const countMessage = positionCountMessage(suppliedType, request.positionCount);
   if (countMessage !== null) {
     return operationError(INVALID_OPERATION, countMessage);
   }

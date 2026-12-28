@@ -525,4 +525,56 @@ describe('both operations', () => {
     expect(placed.placements[SMALL.S3]).toBe(removed);
     expect(listed.placements[SMALL.L1b]).toBe(removed);
   });
+
+  it('addToList validates gender_mismatch before consuming ctx.ids on a full list', () => {
+    const baseWard = smallWard();
+    const m1 = memberId('m-1');
+    const m2 = memberId('m-2');
+    const m3 = memberId('m-3');
+    const m4 = memberId('m-4');
+    const m5 = memberId('m-5');
+    const baseM1 = baseWard.members[m1];
+    const baseM2 = baseWard.members[m2];
+    const baseM3 = baseWard.members[m3];
+    const baseM4 = baseWard.members[m4];
+    if (!baseM1 || !baseM2 || !baseM3 || !baseM4) throw new Error('missing smallWard members');
+    const ward = {
+      ...baseWard,
+      members: {
+        ...baseWard.members,
+        [m1]: { ...baseM1, gender: 'M' as const },
+        [m2]: { ...baseM2, gender: 'M' as const },
+        [m3]: { ...baseM3, gender: 'F' as const },
+        [m4]: { ...baseM4, gender: 'M' as const },
+        [m5]: { ...baseM1, id: m5, name: 'Fifth Example', gender: 'M' as const },
+      },
+    };
+    const baseBoard = smallBoard(ward);
+    const listAssignment = baseBoard.assignments[SMALL.L1];
+    if (listAssignment === undefined) throw new Error('missing SMALL.L1');
+    const board = smallBoard(ward, {
+      assignments: {
+        ...baseBoard.assignments,
+        [SMALL.L1]: { ...listAssignment, genderRule: 'M' },
+      },
+      placements: {
+        [SMALL.L1a]: m1,
+        [SMALL.L1b]: m2,
+        [SMALL.L1c]: m4,
+        [SMALL.L1d]: m5,
+      },
+    });
+    let calls = 0;
+    const ctx = {
+      ward,
+      ids: () => {
+        calls += 1;
+        return `generated-${String(calls)}`;
+      },
+    };
+
+    const result = addToList(board, ctx, { memberId: m3, from: null, assignmentId: SMALL.L1 });
+    expect(expectError(result).code).toBe('gender_mismatch');
+    expect(calls).toBe(0);
+  });
 });

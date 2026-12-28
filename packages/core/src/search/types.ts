@@ -10,66 +10,66 @@ import type {
 import type { AssignmentOrigin, Board, MemberCategory } from '../model/types.ts';
 
 export interface SearchFilters {
-  vacant?: boolean;
-  noCalling?: boolean;
-  category?: MemberCategory;
-  tagIds?: readonly TagId[];
+  readonly vacant?: boolean;
+  readonly noCalling?: boolean;
+  readonly category?: MemberCategory;
+  readonly tagIds?: readonly TagId[];
 }
 
 export interface SearchInput {
-  query: string;
-  boards: readonly Board[];
-  filters?: SearchFilters;
+  readonly query: string;
+  readonly boards: readonly Board[];
+  readonly filters?: SearchFilters;
 }
 
 export interface PersonResult {
-  memberId: MemberId;
+  readonly memberId: MemberId;
   /** Fixed order: name, tag, external_calling. No duplicates. */
-  matchedOn: readonly ('name' | 'tag' | 'external_calling')[];
-  placements: readonly {
-    boardId: BoardId;
-    positionId: PositionId;
-    assignmentId: AssignmentId;
-    title: string;
+  readonly matchedOn: readonly ('name' | 'tag' | 'external_calling')[];
+  readonly placements: readonly {
+    readonly boardId: BoardId;
+    readonly positionId: PositionId;
+    readonly assignmentId: AssignmentId;
+    readonly title: string;
   }[];
   /** Scoped boards where the member is in the dugout. */
-  dugout: readonly { boardId: BoardId; explicit: boolean }[];
+  readonly dugout: readonly { readonly boardId: BoardId; readonly explicit: boolean }[];
 }
 
 export interface CallingResult {
-  boardId: BoardId;
-  assignmentId: AssignmentId;
-  title: string;
-  origin: AssignmentOrigin;
-  callingGroupId: CallingGroupId;
-  boardGroupId: BoardGroupId;
-  positions: readonly {
-    positionId: PositionId;
-    occupantId: MemberId | null;
-    occupantRemoved: boolean;
+  readonly boardId: BoardId;
+  readonly assignmentId: AssignmentId;
+  readonly title: string;
+  readonly origin: AssignmentOrigin;
+  readonly callingGroupId: CallingGroupId;
+  readonly boardGroupId: BoardGroupId;
+  readonly positions: readonly {
+    readonly positionId: PositionId;
+    readonly occupantId: MemberId | null;
+    readonly occupantRemoved: boolean;
   }[];
-  vacantCount: number;
+  readonly vacantCount: number;
 }
 
 export interface TagSearchResult {
-  tagId: TagId;
-  name: string;
-  memberIds: readonly MemberId[];
+  readonly tagId: TagId;
+  readonly name: string;
+  readonly memberIds: readonly MemberId[];
 }
 
 export interface GroupResult {
-  boardId: BoardId;
-  kind: 'boardGroup' | 'callingGroup';
-  id: BoardGroupId | CallingGroupId;
-  name: string;
+  readonly boardId: BoardId;
+  readonly kind: 'boardGroup' | 'callingGroup';
+  readonly id: BoardGroupId | CallingGroupId;
+  readonly name: string;
   /** Enabled assignments in the group and its descendants. */
-  positionCount: number;
-  vacantCount: number;
+  readonly positionCount: number;
+  readonly vacantCount: number;
 }
 
 export interface SearchResults {
-  people: PersonResult[];
-  callings: CallingResult[];
-  tags: TagSearchResult[];
-  groups: GroupResult[];
+  readonly people: readonly PersonResult[];
+  readonly callings: readonly CallingResult[];
+  readonly tags: readonly TagSearchResult[];
+  readonly groups: readonly GroupResult[];
 }

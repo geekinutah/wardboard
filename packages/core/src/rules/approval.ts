@@ -1,6 +1,6 @@
 import { deepFreeze } from '../model/freeze.ts';
 import { positionId, type AssignmentId, type LineageId, type MemberId, type PositionId, type UserId } from '../model/ids.ts';
-import type { Approval, Board, CallingGroup, Position, Proposal, Ward } from '../model/types.ts';
+import type { Approval, Board, Position, Proposal, Ward } from '../model/types.ts';
 import { isIsoTimestamp, isNonEmptyString } from '../model/validate.ts';
 import {
   checkEditable,
@@ -13,6 +13,7 @@ import {
   type OperationResult,
   type SharedOperationErrorCode,
 } from '../ops/types.ts';
+import { compareSlotLocations, locatePosition } from '../util/structural-order.ts';
 
 /*
  * Needs-approval placements (SPEC §6). A placement requires approval when the
@@ -42,14 +43,6 @@ export interface ApprovePlacementRequest {
   readonly positionId: PositionId;
   readonly approvedBy: UserId;
   readonly approvedAt: string;
-}
-
-interface StructuralOrder {
-  readonly boardGroupOrder: number;
-  readonly groupOrders: readonly number[];
-  readonly assignmentOrder: number;
-  readonly positionOrder: number;
-  readonly positionId: string;
 }
 
 function minLineage(lineages: readonly LineageId[]): LineageId | undefined {
@@ -146,83 +139,6 @@ function requiresApproval(board: Board, baseline: Board, ward: Ward, id: Positio
   return isSuggestedCalling(baseline, board, slot, member);
 }
 
-/** Board-group order, then calling-group chain orders from the root, then assignment, position, and id. */
-function structuralOrder(board: Board, id: PositionId): StructuralOrder {
-  const slot = board.positions[id];
-  if (slot === undefined) {
-    throw new Error(`position ${id} is missing`);
-  }
-  const assigned = board.assignments[slot.assignmentId];
-  if (assigned === undefined) {
-    throw new Error(`assignment ${slot.assignmentId} is missing`);
-  }
-
-  const chain: CallingGroup[] = [];
-  const seen = new Set<string>();
-  let current = board.callingGroups[assigned.groupId];
-  while (current !== undefined) {
-    if (seen.has(current.id)) {
-      throw new Error(`calling group cycle at ${current.id}`);
-    }
-    seen.add(current.id);
-    chain.push(current);
-    if (current.parent.kind === 'boardGroup') {
-      break;
-    }
-    current = board.callingGroups[current.parent.id];
-  }
-
-  const root = chain[chain.length - 1];
-  if (root === undefined || root.parent.kind !== 'boardGroup') {
-    throw new Error(`position ${id} is not under a board group`);
-  }
-  const boardGroup = board.boardGroups[root.parent.id];
-  if (boardGroup === undefined) {
-    throw new Error(`board group ${root.parent.id} is missing`);
-  }
-  chain.reverse();
-  return {
-    boardGroupOrder: boardGroup.order,
-    groupOrders: chain.map((group) => group.order),
-    assignmentOrder: assigned.order,
-    positionOrder: slot.order,
-    positionId: slot.id,
-  };
-}
-
-function compareStructural(left: StructuralOrder, right: StructuralOrder): number {
-  if (left.boardGroupOrder !== right.boardGroupOrder) {
-    return left.boardGroupOrder - right.boardGroupOrder;
-  }
-  const shared = Math.min(left.groupOrders.length, right.groupOrders.length);
-  for (let index = 0; index < shared; index += 1) {
-    const leftOrder = left.groupOrders[index];
-    const rightOrder = right.groupOrders[index];
-    if (leftOrder === undefined || rightOrder === undefined) {
-      throw new Error('missing calling-group order');
-    }
-    if (leftOrder !== rightOrder) {
-      return leftOrder - rightOrder;
-    }
-  }
-  if (left.groupOrders.length !== right.groupOrders.length) {
-    return left.groupOrders.length - right.groupOrders.length;
-  }
-  if (left.assignmentOrder !== right.assignmentOrder) {
-    return left.assignmentOrder - right.assignmentOrder;
-  }
-  if (left.positionOrder !== right.positionOrder) {
-    return left.positionOrder - right.positionOrder;
-  }
-  if (left.positionId < right.positionId) {
-    return -1;
-  }
-  if (left.positionId > right.positionId) {
-    return 1;
-  }
-  return 0;
-}
-
 /**
  * Placements on a Draft proposal that require approval, in board structural order.
  * An Accepted proposal reports none until it is Draft again.
@@ -235,7 +151,9 @@ export function approvalRequirements(proposal: Proposal, ward: Ward): readonly A
   const ordered = Object.keys(board.placements)
     .map((key) => positionId(key))
     .filter((id) => requiresApproval(board, baseline, ward, id))
-    .sort((left, right) => compareStructural(structuralOrder(board, left), structuralOrder(board, right)));
+    .map((id) => ({ id, location: locatePosition(board, id) }))
+    .sort((left, right) => compareSlotLocations(left.location, right.location))
+    .map((entry) => entry.id);
   return deepFreeze(
     ordered.map((id) => {
       const member = board.placements[id];

@@ -3,6 +3,7 @@ import { deepFreeze } from '../model/freeze.ts';
 import type { AssignmentId, BoardGroupId, CallingGroupId, MemberId, PositionId, TagId } from '../model/ids.ts';
 import type { Board, CallingAssignment, CallingGroup, Position, Ward } from '../model/types.ts';
 import { preferenceMatches as matchingPreferredTags } from '../tags/tags.ts';
+import { compareOrderThenId } from '../util/structural-order.ts';
 
 export interface DetailPosition {
   readonly positionId: PositionId;
@@ -34,13 +35,6 @@ export interface GroupDetail {
   readonly boardGroupId: BoardGroupId;
   readonly sections: readonly DetailSection[];
   readonly disabledAssignmentCount: number;
-}
-
-function compareOrderThenId<T extends { readonly order: number; readonly id: string }>(left: T, right: T): number {
-  if (left.order !== right.order) {
-    return left.order - right.order;
-  }
-  return left.id.localeCompare(right.id, 'en');
 }
 
 function occupantOf(board: Board, id: PositionId): MemberId | null {

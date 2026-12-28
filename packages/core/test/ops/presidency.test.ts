@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addAssignment,
   addToList,
   applyPresidencyRelease,
+  createWard,
   memberId,
   moveToDugout,
   placeInPosition,
@@ -23,7 +25,7 @@ import {
   type PositionId,
   type Ward,
 } from '../../src/index.ts';
-import { assignment, callingGroup, position } from '../model/helpers.ts';
+import { assignment, callingGroup, member, position, valueOf } from '../model/helpers.ts';
 import {
   assignmentNamed,
   contextFor,
@@ -31,6 +33,7 @@ import {
   expectOk,
   fixtureSetup,
   holdingsOf,
+  isDeeplyFrozen,
   memberNamed,
   positionNamed,
   rebuild,
@@ -613,5 +616,79 @@ describe('presidency release', () => {
     expect(next.placements[positionId('p-c')]).toBeUndefined();
     expect(next.placements[positionId('p-n')]).toBe(memberId('m-3'));
     expect(presidencyReleases(board, next)).toEqual([{ memberId: memberId('m-2'), positionId: positionId('p-c') }]);
+    expect(isDeeplyFrozen(presidencyReleases(board, next))).toBe(true);
+  });
+
+  it('custom presidency_aligned seat cascades on opposite-gender president replacement', () => {
+    const ward = valueOf(
+      createWard({
+        tags: {},
+        members: {
+          [memberId('m-1')]: member('m-1', { name: 'Adam Example', gender: 'M' }),
+          [memberId('m-2')]: member('m-2', { name: 'Ben Example', gender: 'M' }),
+          [memberId('m-3')]: member('m-3', { name: 'Clara Example', gender: 'F' }),
+        },
+      }),
+    );
+    const ss = callingGroup('cg-ss', { order: 0, kind: 'presidency', name: 'Sunday School Presidency' });
+    const pres = assignment('a-pres', {
+      groupId: ss.id,
+      order: 0,
+      title: 'President',
+      leadershipRole: 'president',
+      genderRule: 'presidency_aligned',
+    });
+    const presPos = position('p-pres', 'a-pres');
+    const base = smallBoard(ward, {
+      callingGroups: { [ss.id]: ss },
+      assignments: { [pres.id]: pres },
+      positions: { [presPos.id]: presPos },
+      placements: { [presPos.id]: memberId('m-1') },
+    });
+    const withCustom = expectOk(
+      addAssignment(base, contextFor(ward), {
+        groupId: ss.id,
+        title: 'Assistant Secretary',
+        type: 'single',
+        positionCount: 1,
+        genderRule: 'presidency_aligned',
+      }),
+    );
+    const customPos = Object.values(withCustom.positions).find((p) => p.id !== presPos.id);
+    if (customPos === undefined) throw new Error('expected custom position');
+    const occupied = expectOk(
+      placeInPosition(withCustom, contextFor(ward), { memberId: memberId('m-2'), from: null, to: customPos.id }),
+    );
+
+    const replaced = expectOk(
+      releaseOccupant(occupied, contextFor(ward), { memberId: memberId('m-3'), from: null, to: presPos.id }),
+    );
+    expect(replaced.placements[presPos.id]).toBe(memberId('m-3'));
+    expect(replaced.placements[customPos.id]).toBeUndefined();
+    expect(presidencyReleases(occupied, replaced)).toEqual([{ memberId: memberId('m-2'), positionId: customPos.id }]);
+  });
+
+  it('presidencyReleases does not report a counselor or secretary promoted to president via releaseOccupant', () => {
+    const { ward, board, gwen, hana, iris, president, first, second, secretary } = reliefSociety();
+
+    const promotedCounselor = expectOk(
+      releaseOccupant(board, contextFor(ward), { memberId: gwen, from: first, to: president }),
+    );
+    expect(promotedCounselor.placements[president]).toBe(gwen);
+    expect(promotedCounselor.placements[first]).toBeUndefined();
+    expect(promotedCounselor.placements[second]).toBeUndefined();
+    expect(promotedCounselor.placements[secretary]).toBeUndefined();
+    expect(presidencyReleases(board, promotedCounselor)).toEqual([
+      { memberId: hana, positionId: second },
+      { memberId: iris, positionId: secretary },
+    ]);
+
+    const promotedSecretary = expectOk(
+      releaseOccupant(board, contextFor(ward), { memberId: iris, from: secretary, to: president }),
+    );
+    expect(presidencyReleases(board, promotedSecretary)).toEqual([
+      { memberId: gwen, positionId: first },
+      { memberId: hana, positionId: second },
+    ]);
   });
 });

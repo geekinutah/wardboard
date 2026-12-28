@@ -435,4 +435,18 @@ describe('occupied drops', () => {
     expect(released).not.toBe(board);
     expect([swapped, released].every(isDeeplyFrozen)).toBe(true);
   });
+
+  it('swap with runtime from: null returns invalid_operation instead of throwing', () => {
+    const { ward, board } = proposal({ [SMALL.S1]: m1, [SMALL.S3]: m2 });
+    const ctx = contextFor(ward);
+
+    const result = swap(board, ctx, {
+      memberId: m1,
+      from: null as unknown as PositionId,
+      to: SMALL.S3,
+    });
+
+    expect(expectError(result).code).toBe('invalid_operation');
+    expect(isDeeplyFrozen(occupiedDropOptions(board, ctx, { memberId: m1, from: SMALL.S1, to: SMALL.S3 }))).toBe(true);
+  });
 });

@@ -1,6 +1,8 @@
-import type { BoardGroupId, CallingGroupId, MemberId, PositionId } from '../model/ids.ts';
-import type { Board, BoardGroup, BoardGroupKey, CallingAssignment, CallingGroup, Position } from '../model/types.ts';
 import { diffBoards } from '../diff/index.ts';
+import { deepFreeze } from '../model/freeze.ts';
+import type { BoardGroupId, LineageId, MemberId, PositionId } from '../model/ids.ts';
+import type { Board, BoardGroup, BoardGroupKey, CallingAssignment, CallingGroup, Position } from '../model/types.ts';
+import { compareOrderThenId } from '../util/structural-order.ts';
 import { rootBoardGroupOf } from './views.ts';
 
 export interface OverviewLeader {
@@ -20,83 +22,6 @@ export interface OverviewTile {
   readonly changeCount: number; // 0 when baseline is null
 }
 
-interface ChainLink {
-  readonly order: number;
-  readonly id: CallingGroupId;
-}
-
-interface GroupLocation {
-  readonly boardGroupId: BoardGroupId;
-  readonly boardGroupOrder: number;
-  readonly chain: readonly ChainLink[];
-}
-
-interface OrderedSlot {
-  readonly position: Position;
-  readonly assignment: CallingAssignment;
-  readonly location: GroupLocation;
-}
-
-function requireCallingGroup(board: Board, id: CallingGroupId): CallingGroup {
-  const group = board.callingGroups[id];
-  if (group === undefined) {
-    throw new Error(`calling group ${id} does not exist`);
-  }
-  return group;
-}
-
-function requireBoardGroup(board: Board, id: BoardGroupId): BoardGroup {
-  const group = board.boardGroups[id];
-  if (group === undefined) {
-    throw new Error(`board group ${id} does not exist`);
-  }
-  return group;
-}
-
-function locateGroup(board: Board, startId: CallingGroupId): GroupLocation {
-  const ascending: CallingGroup[] = [];
-  const seen = new Set<CallingGroupId>();
-  let cursor: CallingGroupId = startId;
-  while (!seen.has(cursor)) {
-    seen.add(cursor);
-    const group = requireCallingGroup(board, cursor);
-    ascending.push(group);
-    if (group.parent.kind === 'boardGroup') {
-      const boardGroup = requireBoardGroup(board, group.parent.id);
-      const chain: ChainLink[] = [];
-      for (let index = ascending.length - 1; index >= 0; index -= 1) {
-        const link = ascending[index];
-        if (link === undefined) {
-          throw new Error(`missing calling group while locating ${startId}`);
-        }
-        chain.push({ order: link.order, id: link.id });
-      }
-      return { boardGroupId: boardGroup.id, boardGroupOrder: boardGroup.order, chain };
-    }
-    cursor = group.parent.id;
-  }
-  throw new Error(`calling group ${cursor} is its own ancestor`);
-}
-
-function compareChains(left: readonly ChainLink[], right: readonly ChainLink[]): number {
-  const shared = Math.min(left.length, right.length);
-  for (let index = 0; index < shared; index += 1) {
-    const leftLink = left[index];
-    const rightLink = right[index];
-    if (leftLink === undefined || rightLink === undefined) {
-      throw new Error(`missing calling-group chain link ${String(index)}`);
-    }
-    if (leftLink.order !== rightLink.order) {
-      return leftLink.order - rightLink.order;
-    }
-    const byId = leftLink.id.localeCompare(rightLink.id, 'en');
-    if (byId !== 0) {
-      return byId;
-    }
-  }
-  return left.length - right.length;
-}
-
 /** Board groups whose overview tile shows the presidency's three leaders. */
 const LEADER_TILE_KEYS: ReadonlySet<BoardGroupKey> = new Set([
   'bishopric',
@@ -111,16 +36,6 @@ function showsLeaders(key: BoardGroupKey | null): boolean {
   return key !== null && LEADER_TILE_KEYS.has(key);
 }
 
-function byOrderThenId(
-  left: { readonly order: number; readonly id: string },
-  right: { readonly order: number; readonly id: string },
-): number {
-  if (left.order !== right.order) {
-    return left.order - right.order;
-  }
-  return left.id.localeCompare(right.id, 'en');
-}
-
 function childCallingGroups(board: Board, boardGroupId: BoardGroupId): CallingGroup[] {
   return Object.values(board.callingGroups).filter(
     (group) => group.parent.kind === 'boardGroup' && group.parent.id === boardGroupId,
@@ -131,14 +46,20 @@ function isNamedPresidency(group: CallingGroup, boardGroup: BoardGroup): boolean
   return group.name.trim().toLowerCase() === `${boardGroup.name} Presidency`.trim().toLowerCase();
 }
 
-/** The bishopric group, or the organization's own presidency. Null when neither qualifies. */
+/** The bishopric group, or the organization's own presidency (matched by key first). Null when neither qualifies. */
 function leadershipGroup(board: Board, boardGroup: BoardGroup): CallingGroup | null {
   const children = childCallingGroups(board, boardGroup.id);
   if (boardGroup.key === 'bishopric') {
-    const bishopric = children.filter((group) => group.kind === 'bishopric').sort(byOrderThenId);
-    return bishopric[0] ?? null;
+    const bishopric = children.filter((group) => group.kind === 'bishopric').sort(compareOrderThenId);
+    const keyed = bishopric.find((group) => group.key === 'bishopric');
+    return keyed ?? bishopric[0] ?? null;
   }
-  const presidencies = children.filter((group) => group.kind === 'presidency').sort(byOrderThenId);
+  const presidencies = children.filter((group) => group.kind === 'presidency').sort(compareOrderThenId);
+  const expectedKey = boardGroup.key === null ? null : `${boardGroup.key}_presidency`;
+  const keyed = expectedKey === null ? undefined : presidencies.find((group) => group.key === expectedKey);
+  if (keyed !== undefined) {
+    return keyed;
+  }
   const named = presidencies.find((group) => isNamedPresidency(group, boardGroup));
   return named ?? presidencies[0] ?? null;
 }
@@ -161,7 +82,7 @@ function leaderFromAssignment(
   return {
     positionId: position.id,
     title: assignment.title,
-    memberId: board.placements[position.id] ?? null,
+    memberId: Object.hasOwn(board.placements, position.id) ? (board.placements[position.id] ?? null) : null,
     proposed: proposedPositions.has(position.id),
   };
 }
@@ -182,8 +103,12 @@ function leadersInGroup(
       assignment.type === 'single' &&
       (assignment.leadershipRole === 'president' || assignment.leadershipRole === 'counselor'),
   );
-  const presidents = singles.filter((assignment) => assignment.leadershipRole === 'president').sort(byOrderThenId);
-  const counselors = singles.filter((assignment) => assignment.leadershipRole === 'counselor').sort(byOrderThenId);
+  const presidents = singles
+    .filter((assignment) => assignment.leadershipRole === 'president')
+    .sort(compareOrderThenId);
+  const counselors = singles
+    .filter((assignment) => assignment.leadershipRole === 'counselor')
+    .sort(compareOrderThenId);
   const chosen: CallingAssignment[] = [];
   const president = presidents[0];
   if (president !== undefined) {
@@ -213,47 +138,97 @@ function tileLeaders(
   return leadersInGroup(board, leadership, proposedPositions);
 }
 
-function compareSlots(left: OrderedSlot, right: OrderedSlot): number {
-  if (left.location.boardGroupOrder !== right.location.boardGroupOrder) {
-    return left.location.boardGroupOrder - right.location.boardGroupOrder;
+/**
+ * Maps each baseline `BoardGroupId` onto the corresponding `board` `BoardGroupId`
+ * via well-known `key`, direct id match, shared position lineages, or unique name.
+ */
+function mapBaselineBoardGroups(baseline: Board, board: Board): {
+  readonly boardGroupByLineage: ReadonlyMap<LineageId, BoardGroupId>;
+  readonly baselineToBoardGroup: ReadonlyMap<BoardGroupId, BoardGroupId>;
+} {
+  const boardGroupByLineage = new Map<LineageId, BoardGroupId>();
+  for (const position of Object.values(board.positions)) {
+    const assignment = board.assignments[position.assignmentId];
+    if (assignment !== undefined) {
+      boardGroupByLineage.set(position.lineageId, rootBoardGroupOf(board, assignment.groupId));
+    }
   }
-  const byBoardGroup = left.location.boardGroupId.localeCompare(right.location.boardGroupId, 'en');
-  if (byBoardGroup !== 0) {
-    return byBoardGroup;
+
+  const boardGroupByKey = new Map<BoardGroupKey, BoardGroupId>();
+  const boardGroupsByName = new Map<string, BoardGroupId[]>();
+  for (const group of Object.values(board.boardGroups)) {
+    if (group.key !== null) {
+      boardGroupByKey.set(group.key, group.id);
+    }
+    const folded = group.name.trim().toLowerCase();
+    const list = boardGroupsByName.get(folded);
+    if (list === undefined) {
+      boardGroupsByName.set(folded, [group.id]);
+    } else {
+      list.push(group.id);
+    }
   }
-  const byChain = compareChains(left.location.chain, right.location.chain);
-  if (byChain !== 0) {
-    return byChain;
+
+  const lineageFallback = new Map<BoardGroupId, BoardGroupId>();
+  for (const position of Object.values(baseline.positions)) {
+    const targetBgId = boardGroupByLineage.get(position.lineageId);
+    if (targetBgId === undefined) {
+      continue;
+    }
+    const assignment = baseline.assignments[position.assignmentId];
+    if (assignment !== undefined) {
+      const baseBgId = rootBoardGroupOf(baseline, assignment.groupId);
+      if (!lineageFallback.has(baseBgId)) {
+        lineageFallback.set(baseBgId, targetBgId);
+      }
+    }
   }
-  if (left.assignment.order !== right.assignment.order) {
-    return left.assignment.order - right.assignment.order;
+
+  const baselineToBoardGroup = new Map<BoardGroupId, BoardGroupId>();
+  for (const baseGroup of Object.values(baseline.boardGroups)) {
+    if (baseGroup.key !== null) {
+      const byKey = boardGroupByKey.get(baseGroup.key);
+      if (byKey !== undefined) {
+        baselineToBoardGroup.set(baseGroup.id, byKey);
+        continue;
+      }
+    }
+    if (Object.hasOwn(board.boardGroups, baseGroup.id)) {
+      const sameId = board.boardGroups[baseGroup.id];
+      if (sameId !== undefined && sameId.key === baseGroup.key) {
+        baselineToBoardGroup.set(baseGroup.id, sameId.id);
+        continue;
+      }
+    }
+    const byLineage = lineageFallback.get(baseGroup.id);
+    if (byLineage !== undefined) {
+      baselineToBoardGroup.set(baseGroup.id, byLineage);
+      continue;
+    }
+    const byName = boardGroupsByName.get(baseGroup.name.trim().toLowerCase());
+    if (byName !== undefined && byName.length === 1 && byName[0] !== undefined) {
+      baselineToBoardGroup.set(baseGroup.id, byName[0]);
+    }
   }
-  const byAssignment = left.assignment.id.localeCompare(right.assignment.id, 'en');
-  if (byAssignment !== 0) {
-    return byAssignment;
-  }
-  if (left.position.order !== right.position.order) {
-    return left.position.order - right.position.order;
-  }
-  return left.position.id.localeCompare(right.position.id, 'en');
+
+  return { boardGroupByLineage, baselineToBoardGroup };
 }
 
 export function wardOverview(board: Board, baseline: Board | null): readonly OverviewTile[] {
-  // Visible board groups ordered by order, then id
   const visibleBoardGroups = Object.values(board.boardGroups)
     .filter((g) => g.visible)
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id, 'en'));
+    .sort(compareOrderThenId);
 
   if (visibleBoardGroups.length === 0) {
-    return [];
+    return deepFreeze([]);
   }
 
-  // Pre-calculate diff if baseline is provided
   const changeCounts = new Map<BoardGroupId, number>();
   const proposedPositions = new Set<PositionId>();
 
   if (baseline !== null) {
     const diff = diffBoards(baseline, board);
+    const { boardGroupByLineage, baselineToBoardGroup } = mapBaselineBoardGroups(baseline, board);
 
     for (const calling of diff.callings) {
       proposedPositions.add(calling.positionId);
@@ -273,26 +248,36 @@ export function wardOverview(board: Board, baseline: Board | null): readonly Ove
     }
 
     for (const release of diff.releases) {
+      const byLineage = boardGroupByLineage.get(release.lineageId);
+      if (byLineage !== undefined) {
+        changeCounts.set(byLineage, (changeCounts.get(byLineage) ?? 0) + 1);
+        continue;
+      }
       const assignment = baseline.assignments[release.assignmentId];
       if (assignment !== undefined) {
-        const bgId = rootBoardGroupOf(baseline, assignment.groupId);
-        changeCounts.set(bgId, (changeCounts.get(bgId) ?? 0) + 1);
+        const mapped = baselineToBoardGroup.get(rootBoardGroupOf(baseline, assignment.groupId));
+        if (mapped !== undefined) {
+          changeCounts.set(mapped, (changeCounts.get(mapped) ?? 0) + 1);
+        }
       }
     }
 
     for (const removed of diff.removedPositions) {
       const assignment = baseline.assignments[removed.assignmentId];
       if (assignment !== undefined) {
-        const bgId = rootBoardGroupOf(baseline, assignment.groupId);
-        changeCounts.set(bgId, (changeCounts.get(bgId) ?? 0) + 1);
+        const mapped = baselineToBoardGroup.get(rootBoardGroupOf(baseline, assignment.groupId));
+        if (mapped !== undefined) {
+          changeCounts.set(mapped, (changeCounts.get(mapped) ?? 0) + 1);
+        }
       }
     }
   }
 
-  // Map each position of an enabled assignment to its location
-  const slotsByBoardGroup = new Map<BoardGroupId, OrderedSlot[]>();
+  const positionCounts = new Map<BoardGroupId, number>();
+  const filledCounts = new Map<BoardGroupId, number>();
   for (const group of visibleBoardGroups) {
-    slotsByBoardGroup.set(group.id, []);
+    positionCounts.set(group.id, 0);
+    filledCounts.set(group.id, 0);
   }
 
   for (const position of Object.values(board.positions)) {
@@ -300,40 +285,33 @@ export function wardOverview(board: Board, baseline: Board | null): readonly Ove
     if (assignment === undefined || !assignment.enabled) {
       continue;
     }
-    const location = locateGroup(board, assignment.groupId);
-    const slots = slotsByBoardGroup.get(location.boardGroupId);
-    if (slots !== undefined) {
-      slots.push({ position, assignment, location });
+    const bgId = rootBoardGroupOf(board, assignment.groupId);
+    const currentPositions = positionCounts.get(bgId);
+    if (currentPositions !== undefined) {
+      positionCounts.set(bgId, currentPositions + 1);
+      if (Object.hasOwn(board.placements, position.id)) {
+        filledCounts.set(bgId, (filledCounts.get(bgId) ?? 0) + 1);
+      }
     }
   }
 
-  return visibleBoardGroups.map((group): OverviewTile => {
-    const slots = slotsByBoardGroup.get(group.id) ?? [];
-    slots.sort(compareSlots);
+  return deepFreeze(
+    visibleBoardGroups.map((group): OverviewTile => {
+      const positionCount = positionCounts.get(group.id) ?? 0;
+      const filledCount = filledCounts.get(group.id) ?? 0;
+      const leaders = tileLeaders(board, group, proposedPositions);
+      const vacantCount = positionCount - filledCount;
+      const changeCount = changeCounts.get(group.id) ?? 0;
 
-    const positionCount = slots.length;
-    let filledCount = 0;
-
-    for (const slot of slots) {
-      const occupant = board.placements[slot.position.id] ?? null;
-      if (occupant !== null) {
-        filledCount += 1;
-      }
-    }
-
-    const leaders = tileLeaders(board, group, proposedPositions);
-
-    const vacantCount = positionCount - filledCount;
-    const changeCount = changeCounts.get(group.id) ?? 0;
-
-    return {
-      boardGroupId: group.id,
-      name: group.name,
-      leaders,
-      positionCount,
-      filledCount,
-      vacantCount,
-      changeCount,
-    };
-  });
+      return {
+        boardGroupId: group.id,
+        name: group.name,
+        leaders,
+        positionCount,
+        filledCount,
+        vacantCount,
+        changeCount,
+      };
+    }),
+  );
 }

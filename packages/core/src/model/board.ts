@@ -24,6 +24,7 @@ import {
   ErrorCollector,
   hasKey,
   isBoolean,
+  isIsoDate,
   isIsoTimestamp,
   isNonEmptyString,
   isNonNegativeInteger,
@@ -57,6 +58,7 @@ function copyBoard(input: BoardInput): Board {
     id: input.id,
     kind: input.kind,
     version: input.version,
+    ...(input.capturedAt !== undefined ? { capturedAt: input.capturedAt } : {}),
     boardGroups: copyRecord(input.boardGroups, (g) => ({
       id: g.id,
       name: trimmed(g.name),
@@ -119,7 +121,9 @@ function checkOrder(value: unknown, path: string, errors: ErrorCollector): void 
 }
 
 function checkKeyMatches(id: unknown, key: string, path: string, errors: ErrorCollector): void {
-  if (id !== key) {
+  if (!isNonEmptyString(key)) {
+    errors.add('invalid_field', `${path}.id`, 'id must be a non-empty string');
+  } else if (id !== key) {
     errors.add('invalid_field', `${path}.id`, `id must equal its record key ${key}`);
   }
 }
@@ -414,6 +418,7 @@ function validateDugout(board: Board, ward: Ward, errors: ErrorCollector): void 
 }
 
 function validateApprovals(board: Board, ward: Ward, errors: ErrorCollector): void {
+  const seenPairs = new Set<string>();
   for (const [index, approval] of objectItems<Approval>(board.approvals, 'approvals', errors)) {
     const path = `approvals[${String(index)}]`;
     const memberKnown = hasKey(ward.members, approval.memberId);
@@ -423,6 +428,18 @@ function validateApprovals(board: Board, ward: Ward, errors: ErrorCollector): vo
     }
     if (!positionKnown) {
       errors.add('dangling_reference', `${path}.positionId`, `position ${String(approval.positionId)} does not exist`);
+    }
+    if (typeof approval.memberId === 'string' && typeof approval.positionId === 'string') {
+      const pair = `${approval.memberId}\0${approval.positionId}`;
+      if (seenPairs.has(pair)) {
+        errors.add(
+          'invalid_field',
+          path,
+          `duplicate approval for member ${approval.memberId} in position ${approval.positionId}`,
+        );
+      } else {
+        seenPairs.add(pair);
+      }
     }
     if (!isNonEmptyString(approval.approvedBy)) {
       errors.add('invalid_field', `${path}.approvedBy`, 'approvedBy must be a non-empty user id');
@@ -455,6 +472,14 @@ export function validateBoard(input: BoardInput, ward: Ward, errors: ErrorCollec
   }
   if (!isNonNegativeInteger(board.version)) {
     errors.add('invalid_field', 'version', 'version must be a non-negative integer');
+  }
+  if (
+    board.capturedAt !== undefined &&
+    board.capturedAt !== null &&
+    !isIsoDate(board.capturedAt) &&
+    !isIsoTimestamp(board.capturedAt)
+  ) {
+    errors.add('invalid_field', 'capturedAt', 'capturedAt must be null or an ISO date or timestamp');
   }
   validateBoardGroups(board, errors);
   validateCallingGroups(board, errors);

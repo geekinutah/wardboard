@@ -1063,6 +1063,51 @@ describe('needs-approval placements', () => {
       { memberId: flagged.id, positionId: newSlot.id, approval: null },
     ]);
   });
+
+  it('breaks sibling calling-group ties by intermediate group id with en localeCompare', () => {
+    const flagged = member('m-flag', { name: 'Ada Flagged', needsApproval: true });
+    const ward = wardOf(flagged);
+    const bg = boardGroupId('bg-1');
+    const cgA = callingGroup('cg-a', { name: 'A', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const cgB = callingGroup('cg-B', { name: 'B', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const aA = assignment('a-a', { groupId: cgA.id, order: 5, title: 'Late in cg-a' });
+    const aB = assignment('a-b', { groupId: cgB.id, order: 0, title: 'Early in cg-B' });
+    const pA = position('p-z', 'a-a', { lineageId: lineageId('ln-a') });
+    const pB = position('p-a', 'a-b', { lineageId: lineageId('ln-b') });
+    const structure = {
+      version: 1,
+      boardGroups: { [bg]: { id: bg, name: 'Org', order: 0, visible: true, key: null } },
+      callingGroups: { [cgA.id]: cgA, [cgB.id]: cgB },
+      assignments: { [aA.id]: aA, [aB.id]: aB },
+      positions: { [pA.id]: pA, [pB.id]: pB },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const baseline = valueOf(createBoard({ ...structure, id: boardId('b-base'), kind: 'baseline', placements: {} }, ward));
+    const board = valueOf(
+      createBoard({ ...structure, id: boardId('b-prop'), kind: 'proposal', placements: { [pA.id]: flagged.id, [pB.id]: flagged.id } }, ward),
+    );
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: proposalId('pr-tie'),
+          name: 'Tie break',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    expect(approvalRequirements(proposal, ward).map((req) => req.positionId)).toEqual([pA.id, pB.id]);
+  });
 });
 
 interface NestedCallings {

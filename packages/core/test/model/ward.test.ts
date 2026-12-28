@@ -195,4 +195,47 @@ describe('createWard', () => {
     expect(codes(errors).sort()).toEqual(['duplicate_tag_name', 'invalid_field', 'invalid_field']);
     expect(withCode(errors, 'invalid_field').map((e) => e.path)).toEqual(['members.m-1.name', 'members.m-1.note']);
   });
+
+  it('createWard rejects empty and whitespace entity ids', () => {
+    const emptyTag = tagId('');
+    const blankTag = tagId('   ');
+    const emptyMember = memberId('');
+    const blankMember = memberId(' \t ');
+
+    const errors = errorsOf(
+      createWard({
+        tags: {
+          [emptyTag]: { id: emptyTag, name: 'Alpha' },
+          [blankTag]: { id: blankTag, name: 'Beta' },
+        },
+        members: {
+          [emptyMember]: member(''),
+          [blankMember]: member(' \t '),
+        },
+      }),
+    );
+
+    expect(errors.map((e) => `${e.code} ${e.path}`).sort()).toEqual([
+      'invalid_field members. \t .id',
+      'invalid_field members..id',
+      'invalid_field tags.   .id',
+      'invalid_field tags..id',
+    ]);
+  });
+
+  it('createWard handles __proto__ keys without mutating prototypes', () => {
+    const protoTag = tagId('__proto__');
+    const protoMember = memberId('__proto__');
+    const tagsInput = Object.fromEntries([[protoTag, { id: protoTag, name: 'Proto Tag' }]]);
+    const membersInput = Object.fromEntries([[protoMember, member('__proto__', { name: 'Proto Member' })]]);
+
+    const ward = valueOf(createWard({ tags: tagsInput, members: membersInput }));
+
+    expect(Object.getPrototypeOf(ward.tags)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(ward.members)).toBe(Object.prototype);
+    expect(Object.hasOwn(ward.tags, '__proto__')).toBe(true);
+    expect(Object.hasOwn(ward.members, '__proto__')).toBe(true);
+    expect(ward.tags[protoTag]?.name).toBe('Proto Tag');
+    expect(ward.members[protoMember]?.name).toBe('Proto Member');
+  });
 });

@@ -14,6 +14,7 @@ import {
   type SharedOperationErrorCode,
 } from './types.ts';
 import { canPlaceMemberInAssignment } from '../rules/gender.ts';
+import { compareOrderThenId } from '../util/structural-order.ts';
 import { applyPresidencyRelease } from './presidency.ts';
 
 /*
@@ -218,7 +219,7 @@ export function addToList(board: Board, ctx: OperationContext, request: AddToLis
   }
   const listPositions = Object.values(board.positions)
     .filter((p) => p.assignmentId === assignment.id)
-    .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .sort(compareOrderThenId);
   if (listPositions.some((p) => occupantOf(board, p.id) === memberId)) {
     return operationError('already_in_list', `member ${memberId} is already in list ${assignment.id}`);
   }
@@ -226,6 +227,16 @@ export function addToList(board: Board, ctx: OperationContext, request: AddToLis
   const vacancy = listPositions.find((p) => occupantOf(board, p.id) === undefined);
   if (vacancy !== undefined) {
     return commitPlacement(board, ctx, memberId, from, vacancy.id);
+  }
+
+  // Validate gender compatibility before consuming ctx.ids() for a new position.
+  const prePlacements: Record<PositionId, MemberId> = Object.fromEntries(
+    Object.entries(board.placements).filter(([position]) => position !== from),
+  );
+  const preReleased = applyPresidencyRelease(board, { ...board, placements: prePlacements });
+  const gender = canPlaceMemberInAssignment(preReleased, ctx.ward, memberId, assignment.id);
+  if (!gender.ok) {
+    return operationError('gender_mismatch', gender.message);
   }
 
   const created: Position = {
@@ -237,6 +248,9 @@ export function addToList(board: Board, ctx: OperationContext, request: AddToLis
   if (findPosition(board, created.id) !== undefined) {
     // Silently overwriting an existing position would corrupt the board.
     throw new Error(`id generator returned existing position id ${created.id}`);
+  }
+  if (Object.values(board.positions).some((p) => p.lineageId === created.lineageId)) {
+    throw new Error(`id generator returned existing lineage id ${created.lineageId}`);
   }
   return commitPlacement(board, ctx, memberId, from, created.id, { ...board.positions, [created.id]: created });
 }

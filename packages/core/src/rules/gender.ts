@@ -1,14 +1,15 @@
-import type { AssignmentId, MemberId, PositionId } from '../model/ids.ts';
+import { deepFreeze } from '../model/freeze.ts';
+import type { AssignmentId, CallingGroupId, MemberId, PositionId } from '../model/ids.ts';
 import type { Board, CallingAssignment, CallingGenderRule, MemberGender, Ward } from '../model/types.ts';
 
 /*
  * Handbook calling gender (SPEC §5). `classifyCallingGender` is the default
  * rule for an organization and title. `canPlaceMemberInAssignment` enforces a
- * stored rule against the board it is given, including Sunday School
- * presidency alignment after presidency release.
+ * stored rule against the board it is given, including presidency alignment
+ * after presidency release.
  */
 
-const PRIMARY_LEADERSHIP = ['president', 'first counselor', 'second counselor', 'secretary'] as const;
+const PRIMARY_LEADERSHIP = ['president', 'first counselor', 'second counselor', 'counselor', 'secretary'] as const;
 const PRIMARY_EXCLUDED = ['activity', 'music', 'teacher', 'nursery'] as const;
 
 const SUNDAY_SCHOOL_PRESIDENCY = new Set<string>([
@@ -18,6 +19,8 @@ const SUNDAY_SCHOOL_PRESIDENCY = new Set<string>([
   'sunday school first counselor',
   'second counselor',
   'sunday school second counselor',
+  'counselor',
+  'sunday school counselor',
   'secretary',
   'sunday school secretary',
 ]);
@@ -26,6 +29,7 @@ const MALE_TITLES = new Set<string>([
   'ward mission leader',
   'assistant ward mission leader',
   'ward temple and family history leader',
+  'temple and family history leader',
   'priesthood music director',
 ]);
 
@@ -37,7 +41,8 @@ function isMaleOrganization(organization: string): boolean {
   return (
     organization.includes('aaronic priesthood') ||
     organization.includes('elders quorum') ||
-    organization.includes('bishopric')
+    organization.includes('bishopric') ||
+    organization.includes('young men')
   );
 }
 
@@ -66,16 +71,27 @@ export function classifyCallingGender(organizationName: string, title: string): 
   if (isFemaleOrganization(organization)) {
     return 'F';
   }
-  if (organization === 'primary') {
+  if (organization.includes('primary')) {
     return isPrimaryLeadership(calling) ? 'F' : 'any';
   }
-  if (organization === 'sunday school') {
+  if (organization.includes('sunday school')) {
     return SUNDAY_SCHOOL_PRESIDENCY.has(calling) ? 'presidency_aligned' : 'any';
   }
   if (MALE_TITLES.has(calling)) {
     return 'M';
   }
   return 'any';
+}
+
+function alignedGroupLabel(board: Board, groupId: CallingGroupId): string {
+  const name = Object.hasOwn(board.callingGroups, groupId) ? board.callingGroups[groupId]?.name.trim() : undefined;
+  if (name === undefined || name === '') {
+    return 'the presidency';
+  }
+  if (/\bpresidency$/i.test(name)) {
+    return `the ${name.replace(/presidency$/i, 'presidency')}`;
+  }
+  return name;
 }
 
 function conflictingPresidencyGender(
@@ -123,32 +139,32 @@ export function canPlaceMemberInAssignment(
   assignmentId: AssignmentId,
   options?: { readonly ignorePositions?: ReadonlySet<PositionId> },
 ): { readonly ok: true } | { readonly ok: false; readonly requiredGender: MemberGender; readonly message: string } {
-  const member = ward.members[memberId];
+  const member = Object.hasOwn(ward.members, memberId) ? ward.members[memberId] : undefined;
   if (member?.gender === undefined) {
-    return { ok: true };
+    return deepFreeze({ ok: true as const });
   }
-  const assignment = board.assignments[assignmentId];
+  const assignment = Object.hasOwn(board.assignments, assignmentId) ? board.assignments[assignmentId] : undefined;
   const rule = assignment?.genderRule ?? 'any';
   if (rule === 'any' || assignment === undefined) {
-    return { ok: true };
+    return deepFreeze({ ok: true as const });
   }
   if (rule === 'M' || rule === 'F') {
     if (member.gender === rule) {
-      return { ok: true };
+      return deepFreeze({ ok: true as const });
     }
-    return {
-      ok: false,
+    return deepFreeze({
+      ok: false as const,
       requiredGender: rule,
       message: `${assignment.title} requires a ${rule === 'M' ? 'male' : 'female'} member`,
-    };
+    });
   }
   const requiredGender = conflictingPresidencyGender(board, ward, assignment, member.gender, options?.ignorePositions);
   if (requiredGender === null) {
-    return { ok: true };
+    return deepFreeze({ ok: true as const });
   }
-  return {
-    ok: false,
+  return deepFreeze({
+    ok: false as const,
     requiredGender,
-    message: `${assignment.title} must match the gender of the Sunday School presidency (${requiredGender})`,
-  };
+    message: `${assignment.title} must match the gender of ${alignedGroupLabel(board, assignment.groupId)} (${requiredGender})`,
+  });
 }

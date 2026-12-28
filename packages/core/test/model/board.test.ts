@@ -458,4 +458,74 @@ describe('createBoard', () => {
     expect(createBoard(current, fixtureWard).ok).toBe(true);
     expect(createBoard(distinct, ward).ok).toBe(true);
   });
+
+  it('createBoard rejects empty and whitespace record ids', () => {
+    const emptyBg = boardGroupId('');
+    const blankCg = callingGroupId('  ');
+    const emptyA = assignmentId('');
+    const blankP = positionId('\t');
+
+    const input = minimalBoard({
+      boardGroups: {
+        [BG1]: { id: BG1, name: 'Ward', order: 0, visible: true, key: null },
+        [emptyBg]: { id: emptyBg, name: 'Empty BG', order: 1, visible: true, key: null },
+      },
+      callingGroups: {
+        [CG1]: callingGroup('cg-1'),
+        [blankCg]: { id: blankCg, name: 'Blank CG', order: 1, parent: { kind: 'boardGroup', id: BG1 }, kind: 'other', key: null },
+      },
+      assignments: {
+        [A1]: assignment('a-1'),
+        [emptyA]: assignment('', { type: 'list', order: 1 }),
+      },
+      positions: {
+        [P1]: position('p-1', 'a-1'),
+        [blankP]: { id: blankP, assignmentId: emptyA, lineageId: lineageId('ln-blank'), order: 0 },
+      },
+    });
+
+    const errors = errorsOf(createBoard(input, ward));
+    expect(errors.map((e) => `${e.code} ${e.path}`).sort()).toEqual([
+      'invalid_field assignments..id',
+      'invalid_field boardGroups..id',
+      'invalid_field callingGroups.  .id',
+      'invalid_field positions.\t.id',
+    ]);
+  });
+
+  it('createBoard rejects duplicate (memberId, positionId) approvals', () => {
+    const approval = {
+      memberId: M1,
+      positionId: P1,
+      approvedBy: userId('u-1'),
+      approvedAt: '2026-01-04T12:00:00Z',
+    };
+    const input = minimalBoard({
+      approvals: [approval, { ...approval, approvedAt: '2026-01-05T12:00:00Z' }],
+    });
+
+    expect(errorsOf(createBoard(input, ward))).toEqual([
+      expect.objectContaining({ code: 'invalid_field', path: 'approvals[1]' }),
+    ]);
+  });
+
+  it('createBoard accepts optional capturedAt (date, timestamp, null, omitted) and rejects invalid values', () => {
+    const omitted = valueOf(createBoard(minimalBoard(), ward));
+    expect(Object.hasOwn(omitted, 'capturedAt')).toBe(false);
+
+    const asNull = valueOf(createBoard(minimalBoard({ capturedAt: null }), ward));
+    expect(asNull.capturedAt).toBeNull();
+
+    const asDate = valueOf(createBoard(minimalBoard({ capturedAt: '2026-03-15' }), ward));
+    expect(asDate.capturedAt).toBe('2026-03-15');
+
+    const asTimestamp = valueOf(createBoard(minimalBoard({ capturedAt: '2026-03-15T14:30:00Z' }), ward));
+    expect(asTimestamp.capturedAt).toBe('2026-03-15T14:30:00Z');
+
+    const badDate = errorsOf(createBoard(minimalBoard({ capturedAt: '2026-02-30' }), ward));
+    expect(badDate).toEqual([expect.objectContaining({ code: 'invalid_field', path: 'capturedAt' })]);
+
+    const badType = errorsOf(createBoard(minimalBoard({ capturedAt: 123 as unknown as string }), ward));
+    expect(badType).toEqual([expect.objectContaining({ code: 'invalid_field', path: 'capturedAt' })]);
+  });
 });
