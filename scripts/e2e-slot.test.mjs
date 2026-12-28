@@ -346,6 +346,35 @@ describe('e2e-slot', () => {
     );
   });
 
+  /**
+   * Verify a wrapper run against `expectedDir` whether a slot is immediately
+   * free or every slot in the pool is currently held by sibling worktrees.
+   */
+  async function assertPoolRunUsesDir(run, customTmp, expectedDir) {
+    const matched = await waitFor(
+      run,
+      'stderr',
+      /e2e-slot: (?:slot (\d+) acquired, workers=\d+|all 2 slots busy, waiting)\n/,
+    );
+    assert.deepEqual(readdirSync(customTmp), [], 'TMPDIR must not be used for slot locks');
+    assert.equal(existsSync(expectedDir), true);
+
+    if (matched[1] !== undefined) {
+      const slot = Number(matched[1]);
+      await ready(run);
+      assert.equal(canLock(join(expectedDir, `slot-${slot}`)), false);
+      assert.deepEqual(await finish(run), { code: 0, signal: null });
+      return 'acquired';
+    }
+
+    assert.equal(canLock(join(expectedDir, 'slot-0')), false);
+    assert.equal(canLock(join(expectedDir, 'slot-1')), false);
+    run.child.kill('SIGTERM');
+    const status = await run.exited;
+    assert.equal(status.signal, 'SIGTERM');
+    return 'busy';
+  }
+
   it('defaults to literal /tmp/wardboard-e2e-slots even when TMPDIR is overridden', async () => {
     const code = readFileSync(wrapper, 'utf8')
       .split('\n')
@@ -359,17 +388,29 @@ describe('e2e-slot', () => {
     const env = baseEnv({ TMPDIR: customTmp });
     delete env.WARDBOARD_E2E_SLOT_DIR;
 
+    // Live default pool: succeeds deterministically whether a slot is free or
+    // both machine-wide slots are currently held by sibling worktrees.
     const child = spawn(wrapper, [process.execPath, fake], {
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const run = track(child);
-    await ready(run);
-    const slot = await slotOf(run);
-    assert.deepEqual(readdirSync(customTmp), [], 'TMPDIR must not be used for slot locks');
-    assert.equal(existsSync('/tmp/wardboard-e2e-slots'), true);
-    assert.equal(canLock(join('/tmp/wardboard-e2e-slots', `slot-${slot}`)), false);
-    assert.deepEqual(await finish(run), { code: 0, signal: null });
+    await assertPoolRunUsesDir(run, customTmp, '/tmp/wardboard-e2e-slots');
+
+    // Also exercise the saturated-pool branch deterministically against an
+    // isolated 2-slot directory so both branches of the assertion stay tested.
+    mkdirSync(slotDir, { recursive: true });
+    const holder0 = await holdLock(join(slotDir, 'slot-0'));
+    const holder1 = await holdLock(join(slotDir, 'slot-1'));
+    try {
+      const busyRun = startWrapper([], { TMPDIR: customTmp, WARDBOARD_E2E_SLOTS: '2' });
+      const branch = await assertPoolRunUsesDir(busyRun, customTmp, slotDir);
+      assert.equal(branch, 'busy');
+    } finally {
+      holder0.child.stdin.end();
+      holder1.child.stdin.end();
+      await Promise.all([holder0.exited, holder1.exited]);
+    }
   });
 
   it('creates nested slot directories recursively', async () => {
