@@ -137,3 +137,5 @@ observation / review finding
 | B-105 | P2 | web build / architecture | candidate | Production bundle ships `/__gallery` and `/__preview/*` with no route code-splitting; `useSync`/`useMe` over-subscription and shell duplication |
 | B-106 | P2 | web e2e / fixtures | accepted | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
 | B-107 | P2 | docker / ci / docs | accepted | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |
+| B-108 | P3 | web shell | candidate | Dismissing PersonPanel on org-tile click shifts canvas layout and can drop double-click |
+| B-109 | P3 | tooling / test | candidate | ensure-playwright lock test can hang without --test-timeout if a regression skips install() |
