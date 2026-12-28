@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,6 +23,7 @@ import {
   removeTemp,
   runCollector,
   tempStaging,
+  workDir,
   type Manifest,
   type Run,
 } from './support/run.ts';
@@ -402,6 +403,74 @@ describe('SPA navigation, resume reorder, WebP & security hardening, and layout 
       expect(server.photoRequests('ada.png')).toBe(adaCountBefore);
       expect(server.photoRequests('eli.png')).toBe(eliCountBefore);
       expect((await readManifest(staging)).text).toBe(expected);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+      await removeTemp(reference);
+    }
+  });
+
+  it('--resume migrates legacy state.json (no completedHouseholdKeys) across repeated resumes without duplicates', async () => {
+    const server = await startDirectoryServer();
+    const staging = await tempStaging();
+    const reference = await tempStaging();
+    try {
+      const config = await fixtureConfig(server);
+      const refRun = await runCollector(reference, config);
+      expect(refRun.result.status).toBe('done');
+      const expected = (await readManifest(reference)).text;
+
+      // Run 1: collect first 2 households, then cancel.
+      const c1 = new AbortController();
+      const first = await runCollector(
+        staging,
+        config,
+        { signal: c1.signal },
+        {
+          onLog: (line) => {
+            if (line.startsWith('Households 2 of 5')) c1.abort();
+          },
+        },
+      );
+      expect(first.result.status).toBe('cancelled');
+      const adaBefore = server.photoRequests('ada.png');
+      const eliBefore = server.photoRequests('eli.png');
+
+      // Strip completedHouseholdKeys to simulate a legacy pre-T-130 state.json.
+      const statePath = join(workDir(staging), 'state.json');
+      const legacy = JSON.parse(await readFile(statePath, 'utf8')) as Record<string, unknown>;
+      delete legacy.completedHouseholdKeys;
+      await writeFile(statePath, `${JSON.stringify(legacy, null, 2)}\n`);
+
+      // Run 2 (--resume): collect household 3, then cancel again.
+      const c2 = new AbortController();
+      const second = await runCollector(
+        staging,
+        config,
+        { mode: 'resume', signal: c2.signal },
+        {
+          onLog: (line) => {
+            if (line.startsWith('Households ')) c2.abort();
+          },
+        },
+      );
+      expect(second.result.status).toBe('cancelled');
+      expect(second.logs.some((line) => line.startsWith('Households 3 of 5'))).toBe(true);
+      const midState = JSON.parse(await readFile(statePath, 'utf8')) as {
+        completedHouseholds: number[];
+        completedHouseholdKeys?: string[];
+      };
+      expect(midState.completedHouseholds).toEqual([0, 1, 2]);
+      expect(midState.completedHouseholdKeys).toHaveLength(3);
+
+      // Run 3 (--resume): finish households 4 and 5; households 0 and 1 must never be re-collected.
+      const third = await runCollector(staging, config, { mode: 'resume' });
+      expect(third.result).toMatchObject({ status: 'done', exitCode: 0 });
+      expect(server.photoRequests('ada.png')).toBe(adaBefore);
+      expect(server.photoRequests('eli.png')).toBe(eliBefore);
+      const { manifest, text } = await readManifest(staging);
+      expect(manifest.portraits).toHaveLength(8);
+      expect(text).toBe(expected);
     } finally {
       await server.close();
       await removeTemp(staging);

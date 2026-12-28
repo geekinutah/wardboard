@@ -407,15 +407,19 @@ export async function collect(options: CollectOptions): Promise<CollectResult> {
         route.abort().catch(() => undefined);
         return;
       }
-      if (!isMemberPortraitUrl(url)) {
-        route.continue().catch(() => undefined);
-        return;
-      }
       let parsed: URL | undefined;
       try {
         parsed = new URL(url);
       } catch {
         parsed = undefined;
+      }
+      if (parsed !== undefined && parsed.protocol === 'http:' && !isAllowedUrl(parsed)) {
+        route.abort().catch(() => undefined);
+        return;
+      }
+      if (!isMemberPortraitUrl(url)) {
+        route.continue().catch(() => undefined);
+        return;
       }
       if (parsed === undefined || !isAllowedUrl(parsed)) {
         route.abort().catch(() => undefined);
@@ -820,21 +824,25 @@ export async function collect(options: CollectOptions): Promise<CollectResult> {
       }
     };
 
+    if (current.completedHouseholdKeys === undefined) {
+      const migrated = new Set<string>();
+      for (const completedIndex of current.completedHouseholds) {
+        const entry = initialHouseholds[completedIndex];
+        if (entry !== undefined) migrated.add(entry.key);
+      }
+      current.completedHouseholdKeys = [...migrated].sort(byText);
+    }
+
     for (let index = 0; index < initialHouseholds.length; index += 1) {
       const target = initialHouseholds[index];
       if (target === undefined) continue;
-      const alreadyDone =
-        current.completedHouseholdKeys !== undefined
-          ? current.completedHouseholdKeys.includes(target.key)
-          : current.completedHouseholds.includes(index);
-      if (alreadyDone) continue;
+      if (current.completedHouseholdKeys.includes(target.key)) continue;
       checkAbort();
       const result = await collectHousehold(target.key);
       current.portraits.push(...result.portraits);
       current.missing.push(...result.missing);
       current.skippedHousehold += result.skipped;
       current.failed += result.failed;
-      if (current.completedHouseholdKeys === undefined) current.completedHouseholdKeys = [];
       if (!current.completedHouseholdKeys.includes(target.key)) {
         current.completedHouseholdKeys = [...current.completedHouseholdKeys, target.key].sort(byText);
       }
