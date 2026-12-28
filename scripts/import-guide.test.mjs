@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -191,7 +192,19 @@ describe('import guide', () => {
     const photos = section(read('docs/import/guide.md'), 'Directory photos');
     assert.ok(photos.includes('WARDBOARD_ENABLE_PHOTO_COLLECTOR=1'), 'missing WARDBOARD_ENABLE_PHOTO_COLLECTOR=1');
     assert.ok(photos.includes('WARDBOARD_DEV_DATA_DIR'), 'missing WARDBOARD_DEV_DATA_DIR');
-    assert.ok(photos.includes('wardboard-collector'), 'missing wardboard-collector bin guidance');
+    assert.ok(
+      photos.includes('./tools/collector/src/cli.ts --staging ~/wardboard-staging'),
+      'missing direct repo-root CLI command',
+    );
+    assert.ok(
+      photos.includes('wardboard-collector --staging ~/wardboard-staging'),
+      'missing wardboard-collector bin guidance',
+    );
+
+    const run = spawnSync('./tools/collector/src/cli.ts', [], { cwd: root, encoding: 'utf8' });
+    assert.equal(run.error, undefined, `direct repo-root CLI failed to launch: ${run.error?.message}`);
+    assert.equal(run.status, 2, `expected exit 2 on missing --staging, got ${String(run.status)}`);
+    assert.ok(run.stderr.includes('--staging is required.'), `unexpected stderr: ${run.stderr}`);
   });
 
   it('the guide refuses a duplicate and a disagreement', () => {
@@ -224,7 +237,13 @@ describe('import guide', () => {
 
   it('the guide does not invent a collector command', () => {
     const guide = read('docs/import/guide.md');
-    for (const forbidden of ['TODO', 'TBD', '<command>', 'npx wardboard-collector']) {
+    for (const forbidden of [
+      'TODO',
+      'TBD',
+      '<command>',
+      'npx wardboard-collector',
+      'pnpm exec wardboard-collector',
+    ]) {
       assert.equal(guide.includes(forbidden), false, `guide contains ${forbidden}`);
     }
     for (const block of fencedBlocks(guide)) {

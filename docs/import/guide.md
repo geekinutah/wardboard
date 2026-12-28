@@ -27,7 +27,7 @@ An Editor does not see **Collect from the directory**. Both roles can still open
 
 Command-line fallback
 
-Use this when WardBoard runs in Docker or on a hosted provider, or when Settings cannot open the window (for example, `WARDBOARD_ENABLE_PHOTO_COLLECTOR=1` is not set or the data directory is inside a Git checkout). Run the collector on your own computer from the repository root (or invoke its `wardboard-collector` bin directly via `pnpm exec wardboard-collector --staging ~/wardboard-staging`):
+Use this when WardBoard runs in Docker or on a hosted provider, or when Settings cannot open the window (for example, `WARDBOARD_ENABLE_PHOTO_COLLECTOR=1` is not set or the data directory is inside a Git checkout). Run the collector on your own computer from the repository root with `./tools/collector/src/cli.ts --staging ~/wardboard-staging` (or `wardboard-collector --staging ~/wardboard-staging` when `@wardboard/collector` is installed or linked on `PATH`), or via pnpm:
 
 pnpm --filter @wardboard/collector run collect -- --staging ~/wardboard-staging
 
