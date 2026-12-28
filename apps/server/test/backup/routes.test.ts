@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,9 +9,11 @@ import { buildFixtureWard } from '@wardboard/core/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAccess, type Access, type User } from '../../src/access/index.ts';
 import { databasePath, migrate, openDatabase } from '../../src/db/index.ts';
+import type { PhotoCollector } from '../../src/photo-collection/index.ts';
 import {
   MAX_BACKUP_BYTES,
   createBackup,
+  createPhotoStore,
   fixtureIdentityProvider,
   openStore,
   startServer,
@@ -19,6 +21,7 @@ import {
   type Identity,
   type RunningServer,
 } from '../../src/index.ts';
+import { minimalPng } from '../photos/fixtures.ts';
 
 const CLOCK_ISO = '2026-07-01T15:04:05.000Z';
 const BASE_ORIGIN = 'http://wardboard.example';
@@ -67,7 +70,12 @@ function userByLogin(access: Access, login: string): User {
 
 async function startWith(
   identity: Identity | null,
-  options?: { initialAdminLogin?: string; maxBackupBytes?: number; seed?: (dataDir: string) => Promise<void> },
+  options?: {
+    initialAdminLogin?: string;
+    maxBackupBytes?: number;
+    seed?: (dataDir: string) => Promise<void>;
+    photoCollector?: PhotoCollector;
+  },
 ): Promise<{ server: RunningServer; dataDir: string; access: Access; db: DatabaseSync }> {
   const root = await makeRoot();
   const dataDir = path.join(root, 'data');
@@ -83,6 +91,7 @@ async function startWith(
     identityProvider: fixtureIdentityProvider(identity),
     clock,
     ...(options?.maxBackupBytes !== undefined ? { maxBackupBytes: options.maxBackupBytes } : {}),
+    ...(options?.photoCollector !== undefined ? { photoCollector: options.photoCollector } : {}),
   });
   servers.push(server);
   const db = openDatabase(databasePath(dataDir));
@@ -497,5 +506,133 @@ describe('backup routes', () => {
     const current = db.prepare(`SELECT name FROM boards WHERE proposal_id IS NOT NULL`).all().map((row) => row['name']);
     expect(current).toContain('Restored plan');
     next.ws.close();
+  });
+
+  it('concurrent restore?mode=apply requests return 409 restore_in_progress cleanly without corrupting state', async () => {
+    const archive = await archiveWithMarker();
+    const { server, db } = await startAdmin();
+
+    let releaseFirstBody: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirstBody = resolve;
+    });
+
+    const firstPromise = new Promise<HttpResult>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: server.port,
+          path: '/api/admin/restore?mode=apply',
+          method: 'POST',
+          headers: { origin: BASE_ORIGIN },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: unknown) => {
+            chunks.push(bufferChunk(chunk));
+          });
+          res.on('end', () => {
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) });
+          });
+          res.on('error', reject);
+        },
+      );
+      req.on('error', reject);
+      const half = Math.floor(archive.byteLength / 2);
+      req.write(archive.subarray(0, half), () => {
+        void firstStarted.then(() => {
+          req.end(archive.subarray(half));
+        });
+      });
+    });
+
+    // Wait briefly for the first request headers + first chunk to arrive and acquire the lock
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const second = await call(
+      server.port,
+      'POST',
+      '/api/admin/restore?mode=apply',
+      { origin: BASE_ORIGIN },
+      archive,
+    );
+    releaseFirstBody?.();
+    const first = await firstPromise;
+
+    expect(second.status).toBe(409);
+    expect(second.body.toString('utf8')).toBe('{"error":"restore_in_progress"}');
+    expect(first.status).toBe(200);
+    expect(markerCount(db)).toBe(1);
+  });
+
+  it('apply cancels an active photo-collection job', async () => {
+    let aborted = false;
+    const collector: PhotoCollector = {
+      config: {
+        layoutVersion: '2026.1',
+        startUrl: 'https://directory.example.test',
+        selectors: {
+          householdList: '.h',
+          householdLink: 'a',
+          householdName: '.n',
+          householdImage: 'img',
+          memberEntry: '.m',
+          memberName: '.mn',
+          memberPortrait: 'img',
+          signedOut: '.so',
+        },
+        timeouts: { navigationMs: 1000, elementMs: 1000 },
+        retries: { image: 1 },
+      },
+      async collect(options) {
+        await new Promise<void>((resolve) => {
+          options.signal?.addEventListener('abort', () => {
+            aborted = true;
+            resolve();
+          });
+        });
+        return { status: 'cancelled', exitCode: 1, message: 'cancelled' };
+      },
+    };
+    const { server } = await startWith(ADMIN, { initialAdminLogin: ADMIN_LOGIN, photoCollector: collector });
+    const started = await call(server.port, 'POST', '/api/admin/photo-collection', { origin: BASE_ORIGIN });
+    expect(started.status).toBe(200);
+    const before = await call(server.port, 'GET', '/api/admin/photo-collection');
+    expect(JSON.parse(before.body.toString('utf8'))).toMatchObject({ status: 'running' });
+
+    const archive = await archiveWithMarker();
+    const restored = await call(
+      server.port,
+      'POST',
+      '/api/admin/restore?mode=apply',
+      { origin: BASE_ORIGIN },
+      archive,
+    );
+    expect(restored.status).toBe(200);
+    expect(aborted).toBe(true);
+
+    const after = await call(server.port, 'GET', '/api/admin/photo-collection');
+    expect(JSON.parse(after.body.toString('utf8'))).toEqual({ status: 'idle', progress: '' });
+  });
+
+  it('startServer cleans up stale .backup-*, .restore-*, and photos/.tmp-* files on startup', async () => {
+    let keptPhoto = '';
+    const { dataDir } = await startWith(ADMIN, {
+      initialAdminLogin: ADMIN_LOGIN,
+      seed: async (dir) => {
+        await mkdir(path.join(dir, 'photos'), { recursive: true });
+        await writeFile(path.join(dir, '.backup-stale.sqlite'), Buffer.from('stale-backup'));
+        await writeFile(path.join(dir, '.restore-stale.upload'), Buffer.from('stale-restore'));
+        await mkdir(path.join(dir, '.restore-photos-stale'), { recursive: true });
+        await writeFile(path.join(dir, '.restore-photos-stale', 'x.jpg'), Buffer.from('x'));
+        await writeFile(path.join(dir, 'photos', '.tmp-stale'), Buffer.from('stale-tmp'));
+        const photos = createPhotoStore(dir);
+        keptPhoto = await photos.put(minimalPng(), 'png');
+      },
+    });
+
+    expect(await dotFiles(dataDir)).toEqual([]);
+    const photoNames = await readdir(path.join(dataDir, 'photos'));
+    expect(photoNames).toEqual([keptPhoto]);
   });
 });

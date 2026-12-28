@@ -7,7 +7,7 @@ export type MemberProfilePatch = {
   readonly name?: string;
   readonly note?: string | null;
   readonly tagIds?: readonly string[];
-  readonly photoRef?: string;
+  readonly photoRef?: string | null;
 };
 
 export type ParseResult<T> =
@@ -76,7 +76,8 @@ export function parseTagIds(value: unknown): ParseResult<readonly string[]> {
   return { ok: true, value: ids };
 }
 
-function parsePhotoRef(value: unknown): ParseResult<string> {
+function parsePhotoRef(value: unknown): ParseResult<string | null> {
+  if (value === null) return { ok: true, value: null };
   if (typeof value !== 'string' || !PHOTO_REF_PATTERN.test(value)) return fail(PHOTO_REF_MESSAGE);
   return { ok: true, value };
 }
@@ -88,7 +89,7 @@ export function parseMemberPatch(value: unknown): ParseResult<MemberProfilePatch
   for (const key of keys) {
     if (!PATCH_KEYS.has(key)) return fail('patch has an unknown key');
   }
-  const patch: { name?: string; note?: string | null; tagIds?: readonly string[]; photoRef?: string } = {};
+  const patch: { name?: string; note?: string | null; tagIds?: readonly string[]; photoRef?: string | null } = {};
   if (Object.hasOwn(value, 'name')) {
     const name = parseMemberName(value.name);
     if (!name.ok) return name;

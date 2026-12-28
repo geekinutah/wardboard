@@ -8,6 +8,7 @@ export type TarReadResult =
   | { ok: false; error: 'invalid_archive' };
 
 const BLOCK = 512;
+export const MAX_TAR_ENTRIES = 10_000;
 
 const invalid: TarReadResult = { ok: false, error: 'invalid_archive' };
 
@@ -108,7 +109,7 @@ function headerChecksum(header: Uint8Array): number {
 function fieldText(field: Uint8Array): string | null {
   const end = field.indexOf(0);
   const slice = end === -1 ? field : field.subarray(0, end);
-  return Buffer.from(slice).toString('utf8');
+  return Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength).toString('utf8');
 }
 
 function entryName(header: Uint8Array): string | null {
@@ -122,7 +123,9 @@ function entryName(header: Uint8Array): string | null {
 
 export function readTar(input: Uint8Array): TarReadResult {
   if (input.length % BLOCK !== 0) return invalid;
-  const data = Buffer.from(input);
+  const data = Buffer.isBuffer(input)
+    ? input
+    : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   const entries: TarEntry[] = [];
   const seen = new Set<string>();
   let offset = 0;
@@ -133,6 +136,7 @@ export function readTar(input: Uint8Array): TarReadResult {
       if (!isZero(data.subarray(offset))) return invalid;
       break;
     }
+    if (entries.length >= MAX_TAR_ENTRIES) return invalid;
     if (headerChecksum(header) !== parseOctal(header.subarray(148, 156))) return invalid;
     const typeflag = header[156];
     if (typeflag !== 0 && typeflag !== 0x30) return invalid;
@@ -145,7 +149,7 @@ export function readTar(input: Uint8Array): TarReadResult {
     const padded = size === 0 ? 0 : Math.ceil(size / BLOCK) * BLOCK;
     if (!Number.isSafeInteger(padded) || padded > data.length - offset - BLOCK) return invalid;
     offset += BLOCK;
-    entries.push({ name, bytes: Buffer.from(data.subarray(offset, offset + size)) });
+    entries.push({ name, bytes: data.subarray(offset, offset + size) });
     offset += padded;
   }
 

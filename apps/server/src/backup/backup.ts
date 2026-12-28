@@ -1,9 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, renameSync } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { databasePath, migrations, openDatabase } from '../db/index.ts';
-import { createPhotoStore } from '../photos/store.ts';
+import { sanitizePhoto } from '../photos/sanitize.ts';
+import {
+  listProposalSummaries,
+  readCurrentRecord,
+  readProposal,
+  readShowNeedsApproval,
+  readWard,
+} from '../store/persist.ts';
 import { readTar, writeTar, type TarEntry } from './tar.ts';
 
 export type BackupSummary = {
@@ -22,6 +30,7 @@ export type RestoreErrorCode =
   | 'incompatible_schema'
   | 'missing_photo'
   | 'no_admin'
+  | 'restore_in_progress'
   | 'restore_failed';
 
 export type RestoreResult = { ok: true; summary: BackupSummary } | { ok: false; error: RestoreErrorCode };
@@ -32,7 +41,11 @@ export type RestoreOptions = {
   beforeCommit?: () => void;
   /** Runs after the snapshot is validated and before any live mutation. A throw propagates. */
   afterValidate?: () => void;
+  /** Runs synchronously immediately after COMMIT (before async staging cleanup). */
+  onRestored?: () => void | Promise<void>;
 };
+
+const activeRestores = new WeakSet<DatabaseSync>();
 
 const PHOTO_REF = /^[0-9a-f]{64}\.(jpg|png)$/;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -152,9 +165,45 @@ function parseArchive(input: Uint8Array): { ok: true; value: ParsedArchive } | {
     if (entry.name !== `photos/${spec.ref}` || entry.bytes.byteLength !== spec.size) return { ok: false };
     const hash = createHash('sha256').update(entry.bytes).digest('hex');
     if (spec.ref.slice(0, 64) !== hash) return { ok: false };
+    const ext = PHOTO_REF.exec(spec.ref)?.[1];
+    if (ext !== 'jpg' && ext !== 'png') return { ok: false };
+    const sanitized = sanitizePhoto(entry.bytes, ext === 'jpg' ? 'image/jpeg' : 'image/png');
+    if (!sanitized.ok) return { ok: false };
+    if (
+      sanitized.bytes.byteLength !== entry.bytes.byteLength ||
+      Buffer.compare(sanitized.bytes, entry.bytes) !== 0
+    ) {
+      return { ok: false };
+    }
     photos.push({ ref: spec.ref, size: spec.size, bytes: entry.bytes });
   }
   return { ok: true, value: { manifest, sqlite: sqliteEntry.bytes, photos } };
+}
+
+/** Removes stale `.backup-*`, `.restore-*`, and `photos/.tmp-*` temp entries left by an interrupted run. */
+export async function cleanupStaleTempFiles(dataDir: string): Promise<void> {
+  try {
+    const entries = await readdir(dataDir);
+    await Promise.all(
+      entries
+        .filter((name) => name.startsWith('.backup-') || name.startsWith('.restore-'))
+        .map((name) => rm(path.join(dataDir, name), { recursive: true, force: true })),
+    );
+  } catch (error: unknown) {
+    if (!isEnoent(error)) throw error;
+  }
+
+  const photosDir = path.join(dataDir, 'photos');
+  try {
+    const entries = await readdir(photosDir);
+    await Promise.all(
+      entries
+        .filter((name) => name.startsWith('.tmp-'))
+        .map((name) => rm(path.join(photosDir, name), { recursive: true, force: true })),
+    );
+  } catch (error: unknown) {
+    if (!isEnoent(error)) throw error;
+  }
 }
 
 async function listPhotos(dataDir: string): Promise<ArchivePhoto[]> {
@@ -240,7 +289,49 @@ function count(db: DatabaseSync, sql: string): number {
   return value;
 }
 
-function validateSnapshot(staging: string, parsed: ParsedArchive): Validated {
+function sameStringList(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function schemaMatchesLive(snapDb: DatabaseSync, liveDb: DatabaseSync): boolean {
+  const liveTables = applicationTables(liveDb);
+  const snapTables = applicationTables(snapDb);
+  if (!sameStringList(liveTables, snapTables)) return false;
+  for (const table of liveTables) {
+    const liveCols = [...columnNames(liveDb, table)].sort();
+    const snapCols = [...columnNames(snapDb, table)].sort();
+    if (!sameStringList(liveCols, snapCols)) return false;
+  }
+  return true;
+}
+
+function validateDomainReadable(db: DatabaseSync): boolean {
+  try {
+    readShowNeedsApproval(db);
+    readWard(db);
+    if (count(db, `SELECT COUNT(*) AS n FROM boards WHERE kind NOT IN ('current', 'proposal', 'baseline')`) > 0) {
+      return false;
+    }
+    const currentCount = count(db, `SELECT COUNT(*) AS n FROM boards WHERE kind = 'current'`);
+    if (currentCount > 1) return false;
+    const current = readCurrentRecord(db);
+    if ((currentCount === 1) !== (current !== null)) return false;
+    const summaries = listProposalSummaries(db);
+    if (summaries.length !== count(db, `SELECT COUNT(*) AS n FROM boards WHERE kind = 'proposal'`)) return false;
+    for (const summary of summaries) {
+      if (readProposal(db, summary.id) === null) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateSnapshot(staging: string, parsed: ParsedArchive, liveDb: DatabaseSync): Validated {
   let db: DatabaseSync;
   try {
     db = new DatabaseSync(staging, { readOnly: true });
@@ -258,6 +349,14 @@ function validateSnapshot(staging: string, parsed: ParsedArchive): Validated {
     if (applied !== parsed.manifest.schemaVersion || applied !== serverSchemaVersion()) {
       return { ok: false, error: 'incompatible_schema' };
     }
+    try {
+      if (!schemaMatchesLive(db, liveDb)) return { ok: false, error: 'incompatible_schema' };
+    } catch {
+      return { ok: false, error: 'incompatible_schema' };
+    }
+
+    const fkRows = db.prepare('PRAGMA foreign_key_check').all();
+    if (fkRows.length > 0) return { ok: false, error: 'corrupt_database' };
 
     const present = new Set(parsed.photos.map((photo) => photo.ref));
     const refs = db.prepare('SELECT photo_ref FROM members WHERE photo_ref IS NOT NULL').all();
@@ -268,6 +367,8 @@ function validateSnapshot(staging: string, parsed: ParsedArchive): Validated {
 
     const admins = count(db, `SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND revoked_at IS NULL`);
     if (admins < 1) return { ok: false, error: 'no_admin' };
+
+    if (!validateDomainReadable(db)) return { ok: false, error: 'corrupt_database' };
 
     return {
       ok: true,
@@ -314,9 +415,14 @@ function columnNames(db: DatabaseSync, table: string): string[] {
 function applySnapshot(
   db: DatabaseSync,
   staging: string,
+  photosDir: string,
+  stagingPhotosDir: string,
+  backupPhotosDir: string,
   beforeCommit: (() => void) | undefined,
 ): { ok: true } | { ok: false; error: 'restore_failed' } {
   let attached = false;
+  let movedOldPhotos = false;
+  let movedNewPhotos = false;
   try {
     db.prepare('ATTACH DATABASE ? AS restore_src').run(staging);
     attached = true;
@@ -333,9 +439,31 @@ function applySnapshot(
       );
     }
     beforeCommit?.();
+    // Swap the photo directory synchronously with the DB commit so a rollback leaves
+    // dataDir/photos untouched and a successful restore prunes all stale pre-restore photos.
+    if (existsSync(photosDir)) {
+      renameSync(photosDir, backupPhotosDir);
+      movedOldPhotos = true;
+    }
+    renameSync(stagingPhotosDir, photosDir);
+    movedNewPhotos = true;
     db.exec('COMMIT');
     return { ok: true };
   } catch {
+    if (movedNewPhotos) {
+      try {
+        renameSync(photosDir, stagingPhotosDir);
+      } catch {
+        // Best-effort rollback of photo swap.
+      }
+    }
+    if (movedOldPhotos) {
+      try {
+        renameSync(backupPhotosDir, photosDir);
+      } catch {
+        // Best-effort rollback of previous photos directory.
+      }
+    }
     if (db.isTransaction) {
       try {
         db.exec('ROLLBACK');
@@ -355,13 +483,12 @@ function applySnapshot(
   }
 }
 
-async function copyPhotos(dataDir: string, photos: readonly ArchivePhoto[]): Promise<void> {
-  const store = createPhotoStore(dataDir);
+async function stagePhotos(stagingPhotosDir: string, photos: readonly ArchivePhoto[]): Promise<void> {
+  await mkdir(stagingPhotosDir, { recursive: true });
   for (const photo of photos) {
     const ext = PHOTO_REF.exec(photo.ref)?.[1];
     if (ext !== 'jpg' && ext !== 'png') throw new Error('photo extension');
-    const stored = await store.put(photo.bytes, ext);
-    if (stored !== photo.ref) throw new Error('photo ref mismatch');
+    await writeFile(path.join(stagingPhotosDir, photo.ref), photo.bytes, { flag: 'wx' });
   }
 }
 
@@ -371,25 +498,48 @@ export async function restoreBackup(
   archive: Uint8Array,
   options: RestoreOptions,
 ): Promise<RestoreResult> {
-  const parsed = parseArchive(archive);
-  if (!parsed.ok) return { ok: false, error: 'invalid_archive' };
-
-  const staging = path.join(dataDir, `.restore-${randomBytes(16).toString('hex')}.sqlite`);
+  if (options.mode === 'apply') {
+    if (activeRestores.has(db)) return { ok: false, error: 'restore_in_progress' };
+    activeRestores.add(db);
+  }
+  const runId = randomBytes(16).toString('hex');
+  const staging = path.join(dataDir, `.restore-${runId}.sqlite`);
+  const stagingPhotosDir = path.join(dataDir, `.restore-photos-${runId}`);
+  const backupPhotosDir = path.join(dataDir, `.restore-prev-photos-${runId}`);
+  const photosDir = path.join(dataDir, 'photos');
   try {
+    const parsed = parseArchive(archive);
+    if (!parsed.ok) return { ok: false, error: 'invalid_archive' };
+
     await writeFile(staging, parsed.value.sqlite, { flag: 'wx' });
-    const validated = validateSnapshot(staging, parsed.value);
+    const validated = validateSnapshot(staging, parsed.value, db);
     if (!validated.ok) return validated;
     options.afterValidate?.();
     if (options.mode === 'dry-run') return { ok: true, summary: validated.summary };
     try {
-      await copyPhotos(dataDir, parsed.value.photos);
+      await stagePhotos(stagingPhotosDir, parsed.value.photos);
     } catch {
       return { ok: false, error: 'restore_failed' };
     }
-    const applied = applySnapshot(db, staging, options.beforeCommit);
+    const applied = applySnapshot(
+      db,
+      staging,
+      photosDir,
+      stagingPhotosDir,
+      backupPhotosDir,
+      options.beforeCommit,
+    );
     if (!applied.ok) return applied;
+    // Fires synchronously immediately after COMMIT (before async staging cleanup).
+    const postCommit = options.onRestored?.();
+    if (postCommit instanceof Promise) await postCommit;
     return { ok: true, summary: validated.summary };
   } finally {
-    await removeDbFiles(staging);
+    if (options.mode === 'apply') activeRestores.delete(db);
+    await Promise.all([
+      removeDbFiles(staging),
+      rm(stagingPhotosDir, { recursive: true, force: true }),
+      rm(backupPhotosDir, { recursive: true, force: true }),
+    ]);
   }
 }

@@ -85,7 +85,9 @@ tar -xzf "$ARCHIVE" -C "$TMP"                    # 1. unpack outside the live vo
 docker run --rm -v "$TMP:/data" node:26-slim node -e \
   'const { DatabaseSync } = require("node:sqlite");
    const db = new DatabaseSync("/data/wardboard.sqlite");
-   console.log(db.prepare("PRAGMA integrity_check").get());'   # 2. expect { integrity_check: 'ok' }
+   const row = db.prepare("PRAGMA integrity_check").get();
+   console.log(row);
+   if (row?.integrity_check !== "ok") process.exit(1);'   # 2. expect { integrity_check: 'ok' }; exits non-zero otherwise
 docker run --rm -v wardboard_wardboard-data:/data -v ~/wardboard-backups:/backup alpine:3 \
   sh -c 'mkdir -p /backup && tar -czf /backup/wardboard-pre-restore-$(date +%Y%m%d-%H%M%S).tar.gz -C /data .'   # 3. snapshot current state into ~/wardboard-backups
 IMAGE=$(docker compose config --images)          # 4. swap contents via the app image (the wardboard user exists there)

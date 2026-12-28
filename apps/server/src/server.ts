@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { setAuthenticatedUser, createAccess, type Access } from './access/index.ts';
-import { handleBackupRequest, MAX_BACKUP_BYTES } from './backup/index.ts';
+import { cleanupStaleTempFiles, handleBackupRequest, MAX_BACKUP_BYTES } from './backup/index.ts';
 import type { Config } from './config.ts';
 import { databasePath, migrate, openDatabase } from './db/index.ts';
 import {
@@ -267,7 +267,7 @@ async function handleRequest(
     db: ReturnType<typeof openDatabase>;
     clock: () => Date;
     maxBackupBytes: number;
-    onRestored: () => void;
+    onRestored: () => void | Promise<void>;
   },
   imports: {
     store: ReturnType<typeof openStore>;
@@ -418,6 +418,7 @@ export async function startServer(
   }
 
   await mkdir(config.dataDir, { recursive: true });
+  await cleanupStaleTempFiles(config.dataDir);
 
   const db = openDatabase(databasePath(config.dataDir));
   let server: Server | undefined;
@@ -448,7 +449,7 @@ export async function startServer(
       ...(log === undefined ? {} : { log }),
     });
     let listenOrigin = '';
-    channel = createOperationChannel({ store, access, clock, ids });
+    channel = createOperationChannel({ store, access, photos, clock, ids });
     const operationChannel = channel;
 
     server = createServer((req, res) => {
@@ -466,6 +467,10 @@ export async function startServer(
           maxBackupBytes,
           onRestored: () => {
             operationChannel.closeAll(4000);
+            return photoCollection.cancel().then(
+              () => undefined,
+              () => undefined,
+            );
           },
         },
         {

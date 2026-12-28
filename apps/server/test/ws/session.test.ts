@@ -246,4 +246,76 @@ describe('session and board reads', () => {
       expect(session.store.loadBoard(summary.boardId)).toEqual(before);
     }
   });
+
+  it('uses refreshed actor.id in operate() and setProposalStatus() after user record changes mid-connection', async () => {
+    const session = await startAdmin(seedDraftProposals(1));
+    const summary = session.store.listProposals()[0];
+    if (summary === undefined) throw new Error('missing proposal');
+    const ws = await openSocket(session);
+    const inbox = new Inbox(ws);
+    await subscribe(ws, inbox, summary.boardId);
+
+    // Replace the user row with a new id for the same login while the WS stays open
+    session.db.exec('PRAGMA foreign_keys = OFF');
+    session.db.prepare('UPDATE users SET id = ? WHERE login = ?').run('refreshed-admin-id', ADMIN.login);
+    session.db.exec('PRAGMA foreign_keys = ON');
+
+    // Place a needs_approval member, then approve via operate()
+    const cy = memberNamed(session.store.loadWard(), 'Cy Mockup');
+    const board = requireBoard(session.store, summary.boardId);
+    const chorister = vacantPosition(board, 'Chorister');
+
+    const placedPending = inbox.next();
+    ws.send(
+      opMessage({
+        requestId: 'place-cy',
+        boardId: summary.boardId,
+        baseVersion: board.version,
+        kind: 'placeInPosition',
+        request: { memberId: cy.id, from: null, to: chorister.id },
+      }),
+    );
+    const placed = asRecord(await placedPending);
+    expect(placed.type).toBe('committed');
+
+    const approvedPending = inbox.next();
+    ws.send(
+      opMessage({
+        requestId: 'approve-cy',
+        boardId: summary.boardId,
+        baseVersion: board.version + 1,
+        kind: 'approvePlacement',
+        request: { memberId: cy.id, positionId: chorister.id },
+      }),
+    );
+    const approved = asRecord(await approvedPending);
+    expect(approved.type).toBe('committed');
+    const approvedBoard = requireBoard(session.store, summary.boardId);
+    expect(approvedBoard.approvals).toEqual([
+      {
+        memberId: cy.id,
+        positionId: chorister.id,
+        approvedBy: 'refreshed-admin-id',
+        approvedAt: FIXED_TIME,
+      },
+    ]);
+
+    // Accept the proposal via setProposalStatus() and confirm accepted.by uses the refreshed id
+    const statusPending = inbox.next();
+    send(ws, {
+      type: 'setProposalStatus',
+      requestId: 'accept-proposal',
+      proposalId: summary.id,
+      status: 'accepted',
+    });
+    expect(asRecord(await statusPending)).toEqual({
+      type: 'statusChanged',
+      requestId: 'accept-proposal',
+      proposalId: summary.id,
+      status: 'accepted',
+    });
+    const proposal = session.store.loadProposal(summary.id);
+    expect(proposal?.accepted?.by).toBe('refreshed-admin-id');
+    ws.close();
+  });
 });

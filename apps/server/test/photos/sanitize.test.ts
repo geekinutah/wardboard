@@ -302,12 +302,13 @@ describe('sanitizePhoto', () => {
   it('keeps APP0 and scan data when fill bytes precede segments', () => {
     const app1 = exifApp1('CANARY-FILL-GPS');
     const app0 = jpegSegment(0xe0, text('JFIF-KEEP'));
+    const sof0 = jpegSegment(0xc0, Uint8Array.of(0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00));
     const scan = concatBytes([
       Uint8Array.of(0xff, 0xda, 0x00, 0x02),
       text('SCAN-DATA-KEEP'),
       Uint8Array.of(0xff, 0xd9),
     ]);
-    const original = concatBytes([Uint8Array.of(0xff, 0xd8, 0xff), app1, Uint8Array.of(0xff), app0, scan]);
+    const original = concatBytes([Uint8Array.of(0xff, 0xd8, 0xff), app1, Uint8Array.of(0xff), app0, sof0, scan]);
     const result = sanitizePhoto(original, 'image/jpeg');
 
     expect(result).toMatchObject({ ok: true, ext: 'jpg' });
@@ -321,5 +322,85 @@ describe('sanitizePhoto', () => {
     expect(walked.markers).not.toContain(0xe1);
     expect(walked.markers).not.toContain(0xed);
     expect(walked.markers).not.toContain(0xfe);
+  });
+
+  it('strips APP1/EXIF, APP13, and COM after first SOS in a progressive/multi-scan JPEG', () => {
+    const sof2 = jpegSegment(0xc2, Uint8Array.of(0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00));
+    const scan1 = concatBytes([Uint8Array.of(0xff, 0xda, 0x00, 0x02), text('SCAN-1-KEEP')]);
+    const app1 = exifApp1('CANARY-POST-SOS-EXIF');
+    const app13 = jpegSegment(0xed, text('CANARY-POST-SOS-IPTC'));
+    const com = jpegSegment(0xfe, text('CANARY-POST-SOS-COM'));
+    const dht = jpegSegment(0xc4, Uint8Array.of(0x00, 0x01));
+    const scan2 = concatBytes([Uint8Array.of(0xff, 0xda, 0x00, 0x02), text('SCAN-2-KEEP')]);
+    const eoi = Uint8Array.of(0xff, 0xd9);
+    const original = concatBytes([Uint8Array.of(0xff, 0xd8), sof2, scan1, app1, app13, com, dht, scan2, eoi]);
+    const expected = concatBytes([Uint8Array.of(0xff, 0xd8), sof2, scan1, dht, scan2, eoi]);
+
+    const result = sanitizePhoto(original, 'image/jpeg');
+    expect(result).toMatchObject({ ok: true, ext: 'jpg' });
+    if (!result.ok) return;
+    expect(sameBytes(result.bytes, expected)).toBe(true);
+    expect(includesAscii(result.bytes, 'SCAN-1-KEEP')).toBe(true);
+    expect(includesAscii(result.bytes, 'SCAN-2-KEEP')).toBe(true);
+    expect(includesAscii(result.bytes, 'CANARY-POST-SOS-EXIF')).toBe(false);
+    expect(includesAscii(result.bytes, 'CANARY-POST-SOS-IPTC')).toBe(false);
+    expect(includesAscii(result.bytes, 'CANARY-POST-SOS-COM')).toBe(false);
+  });
+
+  it('preserves 0xFF 0x00 stuffed bytes and RST0-RST7 markers inside JPEG scan data without false termination', () => {
+    const sof0 = jpegSegment(0xc0, Uint8Array.of(0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00));
+    const entropy = Uint8Array.of(
+      0x12, 0xff, 0x00, 0x34,
+      0xff, 0xd0, 0x56,
+      0xff, 0xd1, 0x78,
+      0xff, 0xd7, 0xff, 0x00, 0x9a,
+    );
+    const scan1 = concatBytes([Uint8Array.of(0xff, 0xda, 0x00, 0x02), entropy]);
+    const app1 = exifApp1('CANARY-AFTER-RST-EXIF');
+    const scan2 = concatBytes([Uint8Array.of(0xff, 0xda, 0x00, 0x02), Uint8Array.of(0xab, 0xff, 0x00, 0xcd)]);
+    const eoi = Uint8Array.of(0xff, 0xd9);
+    const original = concatBytes([Uint8Array.of(0xff, 0xd8), sof0, scan1, app1, scan2, eoi]);
+    const expected = concatBytes([Uint8Array.of(0xff, 0xd8), sof0, scan1, scan2, eoi]);
+
+    const result = sanitizePhoto(original, 'image/jpeg');
+    expect(result).toMatchObject({ ok: true, ext: 'jpg' });
+    if (!result.ok) return;
+    expect(sameBytes(result.bytes, expected)).toBe(true);
+    expect(includesAscii(result.bytes, 'CANARY-AFTER-RST-EXIF')).toBe(false);
+  });
+
+  it('rejects JPEG with trailing bytes after EOI or missing SOF (FF D8 FF DA FF D9)', () => {
+    const sof0 = jpegSegment(0xc0, Uint8Array.of(0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00));
+    const valid = concatBytes([
+      Uint8Array.of(0xff, 0xd8),
+      sof0,
+      Uint8Array.of(0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9),
+    ]);
+    const trailingWithFakeEoi = concatBytes([valid, text('POLYGLOT-PAYLOAD'), Uint8Array.of(0xff, 0xd9)]);
+    const missingSofTiny = Uint8Array.of(0xff, 0xd8, 0xff, 0xda, 0xff, 0xd9);
+    const missingSofWithScan = Uint8Array.of(0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9);
+
+    expect(sanitizePhoto(trailingWithFakeEoi, 'image/jpeg')).toEqual({ ok: false, code: 'invalid_image' });
+    expect(sanitizePhoto(missingSofTiny, 'image/jpeg')).toEqual({ ok: false, code: 'invalid_image' });
+    expect(sanitizePhoto(missingSofWithScan, 'image/jpeg')).toEqual({ ok: false, code: 'invalid_image' });
+  });
+
+  it('strips unknown/private ancillary PNG chunks and rejects PNG without IDAT', () => {
+    const ihdr = pngChunk('IHDR', text('IHDR-DATA'), [1, 1, 1, 1]);
+    const srgb = pngChunk('sRGB', Uint8Array.of(0), [2, 2, 2, 2]);
+    const privateChunk = pngChunk('pRIV', text('CANARY-PRIVATE-PNG'), [3, 3, 3, 3]);
+    const bkgd = pngChunk('bKGD', Uint8Array.of(0, 0), [4, 4, 4, 4]);
+    const idat = pngChunk('IDAT', text('IDAT-DATA'), [5, 5, 5, 5]);
+    const iend = pngChunk('IEND', new Uint8Array(), [6, 6, 6, 6]);
+
+    const withPrivate = concatBytes([PNG_SIGNATURE, ihdr, srgb, privateChunk, bkgd, idat, iend]);
+    const result = sanitizePhoto(withPrivate, 'image/png');
+    expect(result).toMatchObject({ ok: true, ext: 'png' });
+    if (!result.ok) return;
+    expect(pngChunkTypes(result.bytes)).toEqual(['IHDR', 'sRGB', 'IDAT', 'IEND']);
+    expect(includesAscii(result.bytes, 'CANARY-PRIVATE-PNG')).toBe(false);
+
+    const noIdat = concatBytes([PNG_SIGNATURE, ihdr, iend]);
+    expect(sanitizePhoto(noIdat, 'image/png')).toEqual({ ok: false, code: 'invalid_image' });
   });
 });

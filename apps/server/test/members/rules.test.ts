@@ -76,7 +76,10 @@ describe('member profile input rules', () => {
     expect(parseMemberPatch([]).ok).toBe(false);
     expect(parseMemberPatch(null).ok).toBe(false);
     expect(parseMemberPatch('Ada').ok).toBe(false);
-    expect(parseMemberPatch({ name: 'Ada', photoRef: null }).ok).toBe(false);
+    expect(parseMemberPatch({ name: 'Ada', photoRef: null })).toEqual({
+      ok: true,
+      value: { name: 'Ada', photoRef: null },
+    });
     expect(parseMemberPatch({ extra: true }).ok).toBe(false);
     expect(parseMemberPatch({ name: 'Ada', note: 'Hello', tagIds: ['t-1'], needsApproval: true }).ok).toBe(false);
     expect(parseMemberPatch({ name: 1 }).ok).toBe(false);

@@ -1,7 +1,8 @@
+import { readdirSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   createProposal,
@@ -22,10 +23,12 @@ import {
   restoreBackup,
   writeTar,
   type BackupSummary,
+  type RestoreOptions,
   type TarEntry,
 } from '../../src/index.ts';
 import { databasePath, migrate, migrations, openDatabase } from '../../src/db/index.ts';
 import type { Store } from '../../src/store/index.ts';
+import { concatBytes, jpegSegment, minimalJpeg, minimalPng, text } from '../photos/fixtures.ts';
 
 const CLOCK_ISO = '2026-07-01T15:04:05.000Z';
 
@@ -173,8 +176,8 @@ async function seedFixture(): Promise<Seed> {
   const second = members[1];
   if (first === undefined || second === undefined) throw new Error('fixture ward has no members');
   const photos = createPhotoStore(dataDir);
-  const jpg = await photos.put(Buffer.from('fictional-jpg-portrait'), 'jpg');
-  const png = await photos.put(Buffer.from('fictional-png-portrait'), 'png');
+  const jpg = await photos.put(minimalJpeg(), 'jpg');
+  const png = await photos.put(minimalPng(), 'png');
   const ward: Ward = {
     ...built.ward,
     members: {
@@ -356,8 +359,8 @@ describe('backup', () => {
     const photos = createPhotoStore(fresh.dataDir);
     const jpg = await photos.read(source.jpg);
     const png = await photos.read(source.png);
-    expect(jpg?.bytes.equals(Buffer.from('fictional-jpg-portrait'))).toBe(true);
-    expect(png?.bytes.equals(Buffer.from('fictional-png-portrait'))).toBe(true);
+    expect(jpg?.bytes.equals(Buffer.from(minimalJpeg()))).toBe(true);
+    expect(png?.bytes.equals(Buffer.from(minimalPng()))).toBe(true);
     expect(await photoSignature(fresh.dataDir)).toBe(await photoSignature(source.dataDir));
     expect(await dotFiles(fresh.dataDir)).toEqual([]);
     expect(restored.summary).toEqual({
@@ -621,5 +624,168 @@ describe('backup', () => {
         hasCurrent: false,
       },
     });
+  });
+
+  it('rollback leaves zero new photos in dataDir/photos/', async () => {
+    const source = await seedFixture();
+    const archive = await createBackup(source.dataDir, clock);
+
+    const target = await makeData();
+    insertUser(target.db, 'admin-1', 'admin@example.test', 'admin');
+    const targetPhotos = createPhotoStore(target.dataDir);
+    const existingRef = await targetPhotos.put(minimalPng(), 'png');
+    const before = await stateOf(target.dataDir, target.db);
+
+    const result = await restoreBackup(target.db, target.dataDir, archive, {
+      mode: 'apply',
+      beforeCommit() {
+        throw new Error('forced rollback');
+      },
+    });
+
+    expect(result).toEqual({ ok: false, error: 'restore_failed' });
+    expect(await stateOf(target.dataDir, target.db)).toBe(before);
+    const files = await readdir(path.join(target.dataDir, 'photos'));
+    expect(files).toEqual([existingRef]);
+    expect(await dotFiles(target.dataDir)).toEqual([]);
+  });
+
+  it('successful restore prunes stale pre-restore photos from dataDir/photos/', async () => {
+    const source = await makeData();
+    insertUser(source.db, 'admin-1', 'admin@example.test', 'admin');
+    const sourcePhotos = createPhotoStore(source.dataDir);
+    const archivePhoto = await sourcePhotos.put(minimalJpeg(), 'jpg');
+    const archive = await createBackup(source.dataDir, clock);
+
+    const target = await makeData();
+    insertUser(target.db, 'admin-1', 'admin@example.test', 'admin');
+    const targetPhotos = createPhotoStore(target.dataDir);
+    const stalePhoto = await targetPhotos.put(minimalPng(), 'png');
+    expect(stalePhoto).not.toBe(archivePhoto);
+
+    const restored = await restoreBackup(target.db, target.dataDir, archive, { mode: 'apply' });
+    expect(restored.ok).toBe(true);
+    const remaining = await readdir(path.join(target.dataDir, 'photos'));
+    expect(remaining).toEqual([archivePhoto]);
+    expect(remaining).not.toContain(stalePhoto);
+
+    const followUp = mustRead(await createBackup(target.dataDir, clock));
+    const followUpPhotos = followUp.filter((entry) => entry.name.startsWith('photos/')).map((entry) => entry.name);
+    expect(followUpPhotos).toEqual([`photos/${archivePhoto}`]);
+    expect(await dotFiles(target.dataDir)).toEqual([]);
+  });
+
+  it('dry-run rejects FK-broken and corrupt-settings snapshots', async () => {
+    const source = await seedFixture();
+    const archive = await createBackup(source.dataDir, clock);
+    const entries = mustRead(archive);
+    const sqlite = sqliteEntry(entries);
+
+    const fkBrokenSqlite = await editSqlite(source.root, sqlite, (db) => {
+      db.exec('PRAGMA foreign_keys = OFF');
+      const member = db.prepare('SELECT id FROM members LIMIT 1').get();
+      const memberIdValue = member?.['id'];
+      if (typeof memberIdValue !== 'string') throw new Error('missing member');
+      db.prepare('INSERT INTO member_tags (member_id, tag_id, sort_order) VALUES (?, ?, 99)').run(
+        memberIdValue,
+        'nonexistent-tag-id',
+      );
+    });
+    const fkBrokenArchive = writeTar(replaceEntry(entries, 'wardboard.sqlite', fkBrokenSqlite));
+
+    const badSettingsSqlite = await editSqlite(source.root, sqlite, (db) => {
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('showNeedsApproval', '"not-a-bool"')`).run();
+    });
+    const badSettingsArchive = writeTar(replaceEntry(entries, 'wardboard.sqlite', badSettingsSqlite));
+
+    const badAcceptedSqlite = await editSqlite(source.root, sqlite, (db) => {
+      db.prepare(`UPDATE boards SET accepted_summary = NULL WHERE status = 'accepted'`).run();
+    });
+    const badAcceptedArchive = writeTar(replaceEntry(entries, 'wardboard.sqlite', badAcceptedSqlite));
+
+    const target = await makeData();
+    expect(await restoreBackup(target.db, target.dataDir, fkBrokenArchive, { mode: 'dry-run' })).toEqual({
+      ok: false,
+      error: 'corrupt_database',
+    });
+    expect(await restoreBackup(target.db, target.dataDir, badSettingsArchive, { mode: 'dry-run' })).toEqual({
+      ok: false,
+      error: 'corrupt_database',
+    });
+    expect(await restoreBackup(target.db, target.dataDir, badAcceptedArchive, { mode: 'dry-run' })).toEqual({
+      ok: false,
+      error: 'corrupt_database',
+    });
+  });
+
+  it('rejects restored archives containing non-image or unsanitized EXIF photos', async () => {
+    const source = await makeData();
+    insertUser(source.db, 'admin-1', 'admin@example.test', 'admin');
+    const baseArchive = await createBackup(source.dataDir, clock);
+    const baseEntries = mustRead(baseArchive);
+
+    const makeArchiveWithPhoto = (bytes: Uint8Array, ext: 'jpg' | 'png'): Buffer => {
+      const buf = Buffer.from(bytes);
+      const ref = `${createHash('sha256').update(buf).digest('hex')}.${ext}`;
+      const manifest = manifestBytes(baseEntries, (item) => {
+        item.photos = [{ ref, size: buf.byteLength }];
+      });
+      return writeTar([
+        { name: 'manifest.json', bytes: manifest },
+        { name: 'wardboard.sqlite', bytes: sqliteEntry(baseEntries) },
+        { name: `photos/${ref}`, bytes: buf },
+      ]);
+    };
+
+    const nonImage = makeArchiveWithPhoto(Buffer.from('not-a-valid-jpeg-payload'), 'jpg');
+    const exifJpeg = concatBytes([
+      Uint8Array.of(0xff, 0xd8),
+      jpegSegment(0xe1, text('Exif\0\0CANARY-ARCHIVE-GPS')),
+      minimalJpeg().subarray(2),
+    ]);
+    const unsanitizedExif = makeArchiveWithPhoto(exifJpeg, 'jpg');
+
+    const target = await makeData();
+    expect(await restoreBackup(target.db, target.dataDir, nonImage, { mode: 'dry-run' })).toEqual({
+      ok: false,
+      error: 'invalid_archive',
+    });
+    expect(await restoreBackup(target.db, target.dataDir, unsanitizedExif, { mode: 'dry-run' })).toEqual({
+      ok: false,
+      error: 'invalid_archive',
+    });
+  });
+
+  it('onRestored fires synchronously on commit before async staging removal', async () => {
+    const source = await makeData();
+    insertUser(source.db, 'admin-1', 'admin@example.test', 'admin');
+    source.db.prepare(`INSERT INTO settings (key, value) VALUES ('showNeedsApproval', 'true')`).run();
+    const archive = await createBackup(source.dataDir, clock);
+
+    const target = await makeData();
+    insertUser(target.db, 'admin-1', 'admin@example.test', 'admin');
+    let called = false;
+    let sawCommitted = false;
+    let sawStagingOnDisk = false;
+
+    const options: RestoreOptions = {
+      mode: 'apply',
+      onRestored() {
+        called = true;
+        const row = target.db.prepare(`SELECT value FROM settings WHERE key = 'showNeedsApproval'`).get();
+        sawCommitted = row?.['value'] === 'true';
+        const files = readdirSync(target.dataDir);
+        sawStagingOnDisk =
+          files.some((name) => name.startsWith('.restore-') && name.endsWith('.sqlite')) &&
+          !target.db.isTransaction;
+      },
+    };
+
+    const restored = await restoreBackup(target.db, target.dataDir, archive, options);
+    expect(restored.ok).toBe(true);
+    expect(called).toBe(true);
+    expect(sawCommitted).toBe(true);
+    expect(sawStagingOnDisk).toBe(true);
+    expect(await dotFiles(target.dataDir)).toEqual([]);
   });
 });

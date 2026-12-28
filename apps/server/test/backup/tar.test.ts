@@ -96,4 +96,13 @@ describe('tar', () => {
 
     expectInvalid(valid.subarray(0, BLOCK + 2));
   });
+
+  it('rejects archives exceeding the maximum entry count', () => {
+    const entries: TarEntry[] = [];
+    for (let index = 0; index < 10_001; index += 1) {
+      entries.push({ name: `f-${String(index).padStart(5, '0')}.bin`, bytes: Buffer.alloc(0) });
+    }
+    const oversized = writeTar(entries);
+    expectInvalid(oversized);
+  });
 });

@@ -48,6 +48,11 @@ export function pngChunk(
   return out;
 }
 
+/** Minimal valid 1x1 8-bit baseline Start of Frame (SOF0) segment. */
+export function jpegSof0(): Uint8Array {
+  return jpegSegment(0xc0, Uint8Array.of(0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00));
+}
+
 /** APP0 contains an embedded FF DA so a scan for the first SOS marker would truncate it. */
 export function metadataJpeg(): { original: Uint8Array; kept: Uint8Array } {
   const app0 = jpegSegment(0xe0, concatBytes([text('JFIF-KEEP'), Uint8Array.of(0xff, 0xda)]));
@@ -56,6 +61,7 @@ export function metadataJpeg(): { original: Uint8Array; kept: Uint8Array } {
   const app13 = jpegSegment(0xed, text('CANARY-IPTC'));
   const com = jpegSegment(0xfe, text('CANARY-COM'));
   const app2 = jpegSegment(0xe2, text('ICC-KEEP'));
+  const sof0 = jpegSof0();
   const scan = concatBytes([
     Uint8Array.of(0xff, 0xda, 0x00, 0x02),
     text('SCAN-DATA-KEEP'),
@@ -63,8 +69,8 @@ export function metadataJpeg(): { original: Uint8Array; kept: Uint8Array } {
   ]);
   const soi = Uint8Array.of(0xff, 0xd8);
   return {
-    original: concatBytes([soi, app0, app1, app13, com, app2, app1Again, scan]),
-    kept: concatBytes([soi, app0, app2, scan]),
+    original: concatBytes([soi, app0, app1, app13, com, app2, app1Again, sof0, scan]),
+    kept: concatBytes([soi, app0, app2, sof0, scan]),
   };
 }
 
@@ -86,7 +92,11 @@ export function metadataPng(): { original: Uint8Array; kept: Uint8Array } {
 }
 
 export function minimalJpeg(): Uint8Array {
-  return Uint8Array.of(0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9);
+  return concatBytes([
+    Uint8Array.of(0xff, 0xd8),
+    jpegSof0(),
+    Uint8Array.of(0xff, 0xda, 0x00, 0x02, 0xff, 0xd9),
+  ]);
 }
 
 export function minimalPng(): Uint8Array {
@@ -99,12 +109,18 @@ export function minimalPng(): Uint8Array {
 }
 
 export function jpegOfSize(size: number): Uint8Array {
-  if (size < 6) throw new Error('jpeg must include SOI, SOS, and EOI');
+  const sof0 = jpegSof0();
+  const minSize = 2 + sof0.length + 4 + 2;
+  if (size < minSize) throw new Error('jpeg must include SOI, SOF0, SOS, and EOI');
   const bytes = new Uint8Array(size);
   bytes[0] = 0xff;
   bytes[1] = 0xd8;
-  bytes[2] = 0xff;
-  bytes[3] = 0xda;
+  bytes.set(sof0, 2);
+  const sosAt = 2 + sof0.length;
+  bytes[sosAt] = 0xff;
+  bytes[sosAt + 1] = 0xda;
+  bytes[sosAt + 2] = 0x00;
+  bytes[sosAt + 3] = 0x02;
   bytes[size - 2] = 0xff;
   bytes[size - 1] = 0xd9;
   return bytes;

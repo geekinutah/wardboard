@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const REF_PATTERN = /^[0-9a-f]{64}\.(jpg|png)$/;
@@ -16,6 +17,7 @@ function isNodeError(error: unknown, code: string): boolean {
 export type PhotoStore = {
   put(bytes: Uint8Array, ext: 'jpg' | 'png'): Promise<string>;
   read(ref: string): Promise<{ bytes: Buffer; contentType: string } | null>;
+  exists(ref: string): boolean;
 };
 
 export function createPhotoStore(dataDir: string): PhotoStore {
@@ -27,8 +29,13 @@ export function createPhotoStore(dataDir: string): PhotoStore {
       const ref = `${hash}.${ext}`;
       await mkdir(directory, { recursive: true });
       const temporary = path.join(directory, `.tmp-${randomBytes(16).toString('hex')}`);
-      await writeFile(temporary, bytes);
-      await rename(temporary, path.join(directory, ref));
+      try {
+        await writeFile(temporary, bytes);
+        await rename(temporary, path.join(directory, ref));
+      } catch (error: unknown) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw error;
+      }
       return ref;
     },
 
@@ -43,6 +50,16 @@ export function createPhotoStore(dataDir: string): PhotoStore {
         return { bytes, contentType: CONTENT_TYPE[ext] };
       } catch (error: unknown) {
         if (isNodeError(error, 'ENOENT')) return null;
+        throw error;
+      }
+    },
+
+    exists(ref: string): boolean {
+      if (!REF_PATTERN.test(ref)) return false;
+      try {
+        return statSync(path.join(directory, ref)).isFile();
+      } catch (error: unknown) {
+        if (isNodeError(error, 'ENOENT')) return false;
         throw error;
       }
     },

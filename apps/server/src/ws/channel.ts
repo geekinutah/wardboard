@@ -17,6 +17,7 @@ import {
 import type { Access, User } from '../access/index.ts';
 import type { Identity } from '../identity/index.ts';
 import { parseMemberPatch, parseTagName, type MemberProfilePatch } from '../members/index.ts';
+import type { PhotoStore } from '../photos/index.ts';
 import {
   checkAcceptance,
   freezeSummary,
@@ -117,10 +118,11 @@ function clientCode(code: string): string {
 export function createOperationChannel(deps: {
   store: Store;
   access: Access;
+  photos: PhotoStore;
   clock: () => Date;
   ids: () => string;
 }): OperationChannel {
-  const { store, access, clock, ids } = deps;
+  const { store, access, photos, clock, ids } = deps;
   const connections = new Set<Connection>();
   const wss = new WebSocketServer({
     noServer: true,
@@ -277,7 +279,7 @@ export function createOperationChannel(deps: {
     sendJson(ws, body);
   }
 
-  function operate(connection: Connection, message: Record<string, unknown>): void {
+  function operate(connection: Connection, message: Record<string, unknown>, actor: User): void {
     const echoed = echoRequestId(message.requestId);
     const fail = (code: string, text: string, currentVersion?: number): void => {
       reject(connection.ws, echoed, code, text, currentVersion);
@@ -360,7 +362,7 @@ export function createOperationChannel(deps: {
     const outcome = prepared.apply(loaded, {
       ward: store.loadWard(),
       ids,
-      actorId: connection.user.id,
+      actorId: actor.id,
       approvedAt: clock().toISOString(),
       baseline: proposal.baseline,
     });
@@ -377,7 +379,7 @@ export function createOperationChannel(deps: {
       }
       return;
     }
-    broadcast(committed.value, requestId, connection.user.login);
+    broadcast(committed.value, requestId, actor.login);
   }
 
   function refuse(connection: Connection, message: Record<string, unknown>, code: string, text: string): void {
@@ -462,9 +464,9 @@ export function createOperationChannel(deps: {
   }
 
   function applyStatus(
-    connection: Connection,
     proposal: Proposal,
     status: 'accepted' | 'draft',
+    actor: User,
   ): { ok: true; value: Proposal } | { ok: false; code: string; message: string } {
     if (status === 'draft') {
       const reopened = store.setProposalAcceptance(proposal.id, null);
@@ -478,7 +480,7 @@ export function createOperationChannel(deps: {
     if (!eligibility.ok) return eligibility;
     // Eligibility and the write stay on the same stack with no await between them.
     const accepted = store.setProposalAcceptance(proposal.id, {
-      by: userId(connection.user.id),
+      by: userId(actor.id),
       at: clock().toISOString(),
       summary: freezeSummary(proposal, ward),
     });
@@ -486,7 +488,7 @@ export function createOperationChannel(deps: {
     return accepted;
   }
 
-  function setProposalStatus(connection: Connection, message: Record<string, unknown>): void {
+  function setProposalStatus(connection: Connection, message: Record<string, unknown>, actor: User): void {
     if (!exact(message, ['type', 'requestId', 'proposalId', 'status'])) {
       refuse(connection, message, 'bad_request', 'setProposalStatus must have requestId, proposalId, and status');
       return;
@@ -513,7 +515,7 @@ export function createOperationChannel(deps: {
       refuse(connection, message, 'no_change', `proposal ${id} is already ${message.status}`);
       return;
     }
-    const written = applyStatus(connection, proposal, message.status);
+    const written = applyStatus(proposal, message.status, actor);
     if (!written.ok) {
       refuse(connection, message, written.code, written.message);
       return;
@@ -556,9 +558,9 @@ export function createOperationChannel(deps: {
     name?: string;
     note?: string | null;
     tagIds?: TagId[];
-    photoRef?: string;
+    photoRef?: string | null;
   } {
-    const next: { name?: string; note?: string | null; tagIds?: TagId[]; photoRef?: string } = {};
+    const next: { name?: string; note?: string | null; tagIds?: TagId[]; photoRef?: string | null } = {};
     if (patch.name !== undefined) next.name = patch.name;
     if (patch.note !== undefined) next.note = patch.note;
     if (patch.tagIds !== undefined) next.tagIds = patch.tagIds.map((id) => tagId(id));
@@ -582,6 +584,10 @@ export function createOperationChannel(deps: {
     const patch = parseMemberPatch(message.patch);
     if (!patch.ok) {
       refuse(connection, message, 'bad_request', patch.message);
+      return;
+    }
+    if (typeof patch.value.photoRef === 'string' && !photos.exists(patch.value.photoRef)) {
+      refuse(connection, message, 'not_found', `photo ${patch.value.photoRef} does not exist`);
       return;
     }
     const updated = store.updateMemberProfile(memberId(message.memberId), profilePatch(patch.value));
@@ -1019,7 +1025,7 @@ export function createOperationChannel(deps: {
       return;
     }
     if (parsed.type === 'op') {
-      operate(connection, parsed);
+      operate(connection, parsed, actor);
       return;
     }
     if (parsed.type === 'createProposal') {
@@ -1031,7 +1037,7 @@ export function createOperationChannel(deps: {
       return;
     }
     if (parsed.type === 'setProposalStatus') {
-      setProposalStatus(connection, parsed);
+      setProposalStatus(connection, parsed, actor);
       return;
     }
     if (parsed.type === 'getProposal') {
@@ -1117,6 +1123,7 @@ export function createOperationChannel(deps: {
       });
       return;
     }
+    connection.user = resolved.user;
     if (isBinary) {
       sendJson(connection.ws, { type: 'error', code: 'bad_message' });
       return;

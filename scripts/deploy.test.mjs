@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
 const root = join(import.meta.dirname, '..');
@@ -218,6 +221,40 @@ describe('docs/deploy.md', () => {
     const up = after.indexOf('docker compose up -d');
     assert.ok(up !== -1, 'docker compose up -d must appear after the volume swap');
     assert.match(after.slice(up), /verif/i, 'a verification sentence must appear after docker compose up -d');
+  });
+
+  it('the restore integrity check exits non-zero when integrity_check is not ok', () => {
+    const restore = fenced(section(read('docs/deploy.md'), 'Restore'));
+    const scriptMatch = /docker run[^\n]*node -e\s*\\\n\s*'([\s\S]*?)'/.exec(restore);
+    assert.ok(scriptMatch, 'restore integrity check must pass a single-quoted node -e script');
+    const script = scriptMatch[1];
+    assert.match(script, /PRAGMA integrity_check/, 'integrity script must run PRAGMA integrity_check');
+    assert.match(script, /process\.exit\(\s*1\s*\)/, 'integrity script must call process.exit(1) when not ok');
+
+    const dir = mkdtempSync(join(tmpdir(), 'wardboard-deploy-test-'));
+    try {
+      const okDbPath = join(dir, 'ok.sqlite');
+      const okDb = new DatabaseSync(okDbPath);
+      okDb.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+      okDb.close();
+
+      const okRun = spawnSync(process.execPath, ['-e', script.replace('/data/wardboard.sqlite', okDbPath)], {
+        encoding: 'utf8',
+      });
+      assert.equal(okRun.status, 0, `expected healthy DB check to exit 0, got ${String(okRun.status)}: ${okRun.stderr}`);
+
+      const corruptDbPath = join(dir, 'corrupt.sqlite');
+      const corruptBytes = readFileSync(okDbPath);
+      corruptBytes.fill(0x55, 100, Math.min(corruptBytes.length, 4096));
+      writeFileSync(corruptDbPath, corruptBytes);
+
+      const corruptRun = spawnSync(process.execPath, ['-e', script.replace('/data/wardboard.sqlite', corruptDbPath)], {
+        encoding: 'utf8',
+      });
+      assert.notEqual(corruptRun.status, 0, 'expected corrupt DB check to exit non-zero');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('the pre-restore snapshot is outside the temp dir and the swap source', () => {

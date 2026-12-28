@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhotoStore } from '../../src/index.ts';
 
 const readAttempts: string[] = [];
+let failNextRename = false;
 
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -17,6 +18,13 @@ vi.mock('node:fs/promises', async () => {
       readAttempts.push(typeof target === 'string' ? target : 'non-string');
       return actual.readFile(...args);
     }) as typeof actual.readFile,
+    rename: (async (...args: Parameters<typeof actual.rename>) => {
+      if (failNextRename) {
+        failNextRename = false;
+        throw new Error('simulated rename failure');
+      }
+      return actual.rename(...args);
+    }) as typeof actual.rename,
   };
 });
 
@@ -101,5 +109,21 @@ describe('createPhotoStore', () => {
     const missing = `${'ab'.repeat(32)}.jpg`;
 
     await expect(store.read(missing)).resolves.toBeNull();
+  });
+
+  it('cleans up .tmp-* file when rename fails and exposes exists(ref)', async () => {
+    const dataDir = await makeTemp();
+    const store = createPhotoStore(dataDir);
+    const bytes = Uint8Array.of(4, 5, 6, 7);
+
+    failNextRename = true;
+    await expect(store.put(bytes, 'jpg')).rejects.toThrow('simulated rename failure');
+    const afterFailure = await readdir(path.join(dataDir, 'photos'));
+    expect(afterFailure).toEqual([]);
+
+    const ref = await store.put(bytes, 'jpg');
+    expect(store.exists(ref)).toBe(true);
+    expect(store.exists(`${'ab'.repeat(32)}.jpg`)).toBe(false);
+    expect(store.exists('../escape')).toBe(false);
   });
 });

@@ -18,18 +18,21 @@ describe('photoRef patch rules', () => {
   it('parseMemberPatch accepts a jpg and a png ref', () => {
     expect(parseMemberPatch({ photoRef: JPG })).toEqual({ ok: true, value: { photoRef: JPG } });
     expect(parseMemberPatch({ photoRef: PNG })).toEqual({ ok: true, value: { photoRef: PNG } });
+    expect(parseMemberPatch({ photoRef: null })).toEqual({ ok: true, value: { photoRef: null } });
     expect(parseMemberPatch({ name: '  Ada  ', photoRef: JPG })).toEqual({
       ok: true,
       value: { name: 'Ada', photoRef: JPG },
     });
+    expect(parseMemberPatch({ name: 'Ada', photoRef: null })).toEqual({
+      ok: true,
+      value: { name: 'Ada', photoRef: null },
+    });
 
-    expect(message({ photoRef: null })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: 12 })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: '' })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: `${HEX.toUpperCase()}.jpg` })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: `${HEX}.gif` })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: '../x' })).toBe(PHOTO_MESSAGE);
-    expect(message({ name: 'Ada', photoRef: null })).toBe(PHOTO_MESSAGE);
     expect(message({ photoRef: `${'a'.repeat(63)}.jpg` })).toBe(PHOTO_MESSAGE);
 
     const unknown = parseMemberPatch({ photoRef: JPG, needsApproval: true });

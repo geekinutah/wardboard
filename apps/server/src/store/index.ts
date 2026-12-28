@@ -50,12 +50,19 @@ import {
   writeProposalMeta,
   writeShowNeedsApproval,
 } from './persist.ts';
-import type { Store, StoreClock, StoreError, StoreResult } from './types.ts';
+import type { Store as BaseStore, StoreClock, StoreError, StoreResult } from './types.ts';
+
+export type Store = Omit<BaseStore, 'updateMemberProfile'> & {
+  /** Replaces name, note, tags, and/or photoRef (null clears photoRef) for one member. Unknown member is `not_found`; other failures are `invalid`. */
+  updateMemberProfile(
+    id: MemberId,
+    patch: { name?: string; note?: string | null; tagIds?: readonly TagId[]; photoRef?: string | null },
+  ): StoreResult<Ward>;
+};
 
 export type {
   CurrentRecord,
   ProposalSummary,
-  Store,
   StoreClock,
   StoreError,
   StoreResult,
@@ -344,6 +351,9 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
           const tags = patch.tagIds === undefined ? null : stored.tagIds;
           if (patch.photoRef === undefined) {
             writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp);
+          } else if (patch.photoRef === null) {
+            writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp);
+            db.prepare('UPDATE members SET photo_ref = NULL WHERE id = ?').run(stored.id);
           } else {
             writeMemberProfile(db, stored.id, stored.name, stored.note, tags, stamp, patch.photoRef);
           }
@@ -543,7 +553,7 @@ export function openStore(db: DatabaseSync, clock: StoreClock): Store {
 function applyMemberProfile(
   ward: Ward,
   id: MemberId,
-  patch: { name?: string; note?: string | null; tagIds?: readonly TagId[]; photoRef?: string },
+  patch: { name?: string; note?: string | null; tagIds?: readonly TagId[]; photoRef?: string | null },
 ): StoreResult<Ward> {
   if (ward.members[id] === undefined) {
     return fail({ code: 'not_found', message: `member ${id} does not exist` });

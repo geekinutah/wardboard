@@ -20,8 +20,10 @@ export type BackupHttpInput = {
   role: Role;
   appOrigin: string;
   listenOrigin: string;
-  onRestored: () => void;
+  onRestored: () => void | Promise<void>;
 };
+
+const activeHttpRestores = new WeakSet<DatabaseSync>();
 
 function sendJson(res: ServerResponse, status: number, body: string, extra?: Readonly<Record<string, string>>): void {
   const payload = Buffer.from(body);
@@ -143,6 +145,14 @@ async function handleRestore(input: BackupHttpInput): Promise<void> {
     return;
   }
 
+  if (mode === 'apply') {
+    if (activeHttpRestores.has(input.db)) {
+      sendJson(input.res, 409, '{"error":"restore_in_progress"}');
+      return;
+    }
+    activeHttpRestores.add(input.db);
+  }
+
   const uploadPath = path.join(input.dataDir, `.restore-${randomBytes(16).toString('hex')}.upload`);
   let keepUpload = true;
   try {
@@ -163,18 +173,22 @@ async function handleRestore(input: BackupHttpInput): Promise<void> {
     const bytes = await readFile(uploadPath);
     await rm(uploadPath, { force: true });
     keepUpload = false;
-    const result = await restoreBackup(input.db, input.dataDir, bytes, { mode });
+    const result = await restoreBackup(input.db, input.dataDir, bytes, {
+      mode,
+      ...(mode === 'apply' ? { onRestored: input.onRestored } : {}),
+    });
     if (!result.ok) {
-      sendJson(input.res, 422, JSON.stringify({ error: result.error }));
+      const status = result.error === 'restore_in_progress' ? 409 : 422;
+      sendJson(input.res, status, JSON.stringify({ error: result.error }));
       return;
     }
-    if (mode === 'apply') input.onRestored();
     const body =
       mode === 'dry-run'
         ? JSON.stringify({ summary: result.summary })
         : JSON.stringify({ restored: true, summary: result.summary });
     sendJson(input.res, 200, body);
   } finally {
+    if (mode === 'apply') activeHttpRestores.delete(input.db);
     if (keepUpload) await rm(uploadPath, { force: true });
   }
 }
