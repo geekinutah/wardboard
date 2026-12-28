@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** importer / privacy  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, T-127 independent verifier  
-**Promoted to:** —
+**Promoted to:** T-133
 
 ## Finding
 

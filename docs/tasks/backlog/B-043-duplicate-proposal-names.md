@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** server proposals  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-084 verifier (round 2, mutation M1)  
-**Promoted to:** —
+**Promoted to:** T-135
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** web dnd  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-035 verifier (round 1)  
-**Promoted to:** —
+**Promoted to:** T-137
 
 ## Finding
 

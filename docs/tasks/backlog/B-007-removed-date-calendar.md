@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** server  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-25, T-005 verifier round 1  
-**Promoted to:** —
+**Promoted to:** T-135
 
 ## Finding
 

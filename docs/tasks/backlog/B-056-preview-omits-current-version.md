@@ -2,9 +2,9 @@
 
 **Priority:** P3
 **Area:** import
-**State:** candidate
+**State:** accepted
 **Found:** 2026-10-28, T-062 implementer
-**Promoted to:** —
+**Promoted to:** T-133
 
 ## Finding
 

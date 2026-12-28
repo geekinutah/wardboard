@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** server members / web sync  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-089 round 2 implementer (e2e debugging)  
-**Promoted to:** —
+**Promoted to:** T-135
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** core diff  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-27, T-016 independent verification round 2  
-**Promoted to:** —
+**Promoted to:** T-136
 
 ## Finding
 

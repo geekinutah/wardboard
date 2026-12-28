@@ -2,9 +2,9 @@
 
 **Priority:** P1  
 **Area:** core model  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-007 verifier  
-**Promoted to:** —
+**Promoted to:** T-136
 
 ## Finding
 

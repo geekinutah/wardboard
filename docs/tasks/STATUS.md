@@ -136,3 +136,9 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-130 | Fix directory-v2 missing portraits, SPA/resume race, layout messages, and collector hardening | — (backlog: B-089, B-080, B-060, B-073) | done | 2 | live directory run tracked under B-079 |
 | T-131 | Fix async TOCTOU races, shutdown cleanup, and unbounded/symlink reads in photo-collection/job.ts | — (backlog: B-090) | done | 1 | none |
 | T-132 | Fix stale Current after import, PhotoBundleSection failures/cleanup race, DndSurface remote-edit crash, and Phone /settings navigation | — (backlog: B-092, B-093, B-094, B-095) | done | 1 | iPhone Settings navigation one-handed check |
+| T-133 | Importer reconciliation, report parser edge cases, and server import hardening | — (backlog: B-085, B-102, B-054, B-055, B-056, B-066, B-113) | in progress | 0 | none |
+| T-134 | Runnable own-computer & hosted-provider photo collection, 4th PDF prompt, and config/dev fixes | — (backlog: B-088, B-096, B-004, B-025) | in progress | 0 | Docker/hosted Settings guidance check |
+| T-135 | Server security headers, Docker hardening, DB constraints, tx/upload/WS bounds, and CSV safety | — (backlog: B-100, B-101, B-007, B-008, B-016, B-023, B-043, B-049, B-112) | in progress | 0 | none |
+| T-136 | Core structural-order consolidation, domain edge cases, validation, timestamps, and O(N) search | — (backlog: B-014, B-098, B-099, B-002, B-011, B-012, B-022, B-097) | in progress | 0 | none |
+| T-137 | Web pan/zoom & PhoneSearch perf, desktop keyboard canvas nav, phone landmarks, modal focus traps, DnD polish, and PersonPanel layout shift | — (backlog: B-097, B-103, B-047, B-032, B-108) | in progress | 0 | keyboard board nav & PersonPanel dblclick feel |
+| T-138 | Web sync client robustness and view correctness follow-ups | — (backlog: B-104, B-024, B-034, B-044, B-048, B-076) | in progress | 0 | none |

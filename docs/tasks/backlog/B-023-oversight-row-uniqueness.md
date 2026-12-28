@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** server schema  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-27, T-018 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-135
 
 ## Finding
 

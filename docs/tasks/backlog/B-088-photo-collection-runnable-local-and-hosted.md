@@ -2,9 +2,9 @@
 
 **Priority:** P1  
 **Area:** tools/collector / server  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, repo-wide review + Mike's deployment requirement  
-**Promoted to:** —
+**Promoted to:** T-134
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web sync types  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-039 and T-043 implementer notes  
-**Promoted to:** —
+**Promoted to:** T-138
 
 ## Finding
 

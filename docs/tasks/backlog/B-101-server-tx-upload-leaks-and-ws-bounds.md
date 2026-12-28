@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** server persistence / ws  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** —
+**Promoted to:** T-133, T-135
 
 ## Finding
 

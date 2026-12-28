@@ -2,9 +2,9 @@
 
 **Priority:** P1  
 **Area:** importer / server  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** —
+**Promoted to:** T-133
 
 ## Finding
 

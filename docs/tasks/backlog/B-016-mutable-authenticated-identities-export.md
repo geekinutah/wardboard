@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** server security  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-021 round 1 verifier  
-**Promoted to:** —
+**Promoted to:** T-135
 
 ## Finding
 
