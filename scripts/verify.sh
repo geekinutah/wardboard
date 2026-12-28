@@ -47,11 +47,11 @@ step "lint: pnpm -r lint, then root scripts"
 pnpm -r lint
 pnpm run lint
 
+step "ensure_playwright_browsers: node scripts/ensure-playwright.mjs"
+node scripts/ensure-playwright.mjs
+
 step "test: pnpm -r test"
 pnpm -r test
-
-step "ensure_playwright_browsers: pnpm --filter web exec playwright install chromium webkit"
-pnpm --filter web exec playwright install chromium webkit
 
 step "e2e: pnpm --filter web run test:e2e:playwright"
 pnpm --filter web run test:e2e:playwright

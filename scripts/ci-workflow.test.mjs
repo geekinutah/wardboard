@@ -51,4 +51,45 @@ describe('ci workflow', () => {
     assert.doesNotMatch(text, /docker-smoke\.sh/, 'the workflow must not call docker-smoke.sh directly');
     assert.match(text, /^\s+run:\s*\.\/scripts\/verify\.sh\s*$/m);
   });
+
+  it('ci workflow defines top-level concurrency with cancel-in-progress', () => {
+    const lines = text.split('\n');
+    const start = lines.findIndex((line) => /^concurrency\s*:/.test(line));
+    assert.notEqual(start, -1, 'top-level concurrency block is required');
+    let end = start + 1;
+    while (end < lines.length && !/^\S/.test(lines[end])) end += 1;
+    const block = lines.slice(start, end).join('\n');
+    assert.match(block, /^\s+group:\s*ci-\$\{\{\s*github\.ref\s*\}\}\s*$/m);
+    assert.match(block, /^\s+cancel-in-progress:\s*true\s*$/m);
+  });
+
+  it('ci workflow sets timeout-minutes on the verify job', () => {
+    const lines = text.split('\n');
+    const start = lines.findIndex((line) => /^\s{2}verify\s*:/.test(line));
+    assert.notEqual(start, -1, 'verify job exists');
+    let end = start + 1;
+    while (end < lines.length && !/^\s{0,2}\S/.test(lines[end])) end += 1;
+    const job = lines.slice(start, end).join('\n');
+    const match = /^\s{4}timeout-minutes:\s*(\d+)\s*$/m.exec(job);
+    assert.ok(match !== null && Number(match[1]) > 0, 'verify job must set positive timeout-minutes');
+  });
+
+  it('ci workflow caches Playwright browsers before setup keyed on pnpm-lock.yaml', () => {
+    const lines = text.split('\n');
+    const cacheLine = lines.findIndex((line) => /^\s+uses:\s*actions\/cache@v4\s*$/.test(line));
+    const setupLine = lines.findIndex((line) => /^\s+run:\s*\.\/scripts\/setup\.sh\s*$/.test(line));
+    assert.notEqual(cacheLine, -1, 'actions/cache@v4 step is required');
+    assert.ok(cacheLine < setupLine, 'Playwright cache step must run before ./scripts/setup.sh');
+
+    let start = cacheLine;
+    while (start > 0 && !/^\s+-\s/.test(lines[start])) start -= 1;
+    let end = cacheLine + 1;
+    while (end < lines.length && !/^\s+-\s/.test(lines[end])) end += 1;
+    const step = lines.slice(start, end).join('\n');
+    assert.match(step, /^\s+path:\s*~\/\.cache\/ms-playwright\s*$/m);
+    assert.match(
+      step,
+      /^\s+key:\s*\$\{\{\s*runner\.os\s*\}\}-playwright-\$\{\{\s*hashFiles\('pnpm-lock\.yaml'\)\s*\}\}\s*$/m,
+    );
+  });
 });
