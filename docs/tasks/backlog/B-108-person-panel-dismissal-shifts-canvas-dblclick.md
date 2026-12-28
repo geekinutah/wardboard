@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web shell  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-125 implementer (out-of-scope finding)  
 **Promoted to:** T-137
 

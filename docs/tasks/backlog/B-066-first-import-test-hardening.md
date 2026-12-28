@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** server import tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-29, T-102 verifier  
 **Promoted to:** T-133
 

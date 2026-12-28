@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** core / web perf  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, repo-wide review  
 **Promoted to:** T-136, T-137
 

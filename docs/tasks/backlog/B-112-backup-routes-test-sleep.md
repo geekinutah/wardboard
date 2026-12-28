@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** server tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-128 independent verifier  
 **Promoted to:** T-135
 

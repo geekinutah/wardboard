@@ -2,7 +2,7 @@
 
 **Priority:** P3
 **Area:** web phone changes
-**State:** accepted
+**State:** resolved
 **Found:** 2026-11-01, T-096 independent verification
 **Promoted to:** T-138
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** server schema  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-27, T-018 implementer and verifier  
 **Promoted to:** T-135
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** server  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-25, T-002 verifier  
 **Promoted to:** T-134
 

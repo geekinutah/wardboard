@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** import
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-28, T-058 round 1 verifier
 **Promoted to:** T-133
 

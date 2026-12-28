@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** core tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-25, T-001 verifier mutation check  
 **Promoted to:** T-136
 

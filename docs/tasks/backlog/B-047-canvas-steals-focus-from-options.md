@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** web canvas  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-088 round 1 implementer  
 **Promoted to:** T-137
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** core diff  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-27, T-016 independent verification round 2  
 **Promoted to:** T-136
 

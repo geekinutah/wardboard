@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** server dev tooling  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-27, T-068 round-1 verifier (OpenCode)  
 **Promoted to:** T-134
 

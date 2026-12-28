@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** server persistence / ws  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, repo-wide review  
 **Promoted to:** T-133, T-135
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** core ordering
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-26, T-014 independent verification
 **Promoted to:** T-136
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** web sync
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-28, T-075 round-1 verifier
 **Promoted to:** T-138
 

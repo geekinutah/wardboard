@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web shell tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-090 verifier mutation check  
 **Promoted to:** T-138
 
