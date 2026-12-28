@@ -2,7 +2,7 @@
 
 **Priority:** P1  
 **Area:** server / photo-collection  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, repo-wide review  
 **Promoted to:** T-131
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** collector docs
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-31, while contracting T-099
 **Promoted to:** T-130
 

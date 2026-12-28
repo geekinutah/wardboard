@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** tools/collector
-**State:** accepted
+**State:** resolved
 **Found:** 2026-11-01, Mike's first real collector run
 **Promoted to:** T-130
 

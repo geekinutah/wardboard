@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** web canvas / phone layout  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-077 implementer and verifier  
 **Promoted to:** T-126
 

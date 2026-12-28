@@ -2,7 +2,7 @@
 
 **Priority:** P1  
 **Area:** importer  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, repo-wide review  
 **Promoted to:** T-127
 
