@@ -1,11 +1,11 @@
 # T-138: Web sync client robustness and view correctness follow-ups
 
-**Milestone:** — (backlog: B-104, B-024, B-034, B-044, B-048, B-076)
+**Milestone:** — (backlog: B-104, B-024, B-034, B-048, B-076)
 **Depends on:** none
 **Spec refs:** `SPEC.md` §3, §4, §6, §8, §10
 
 ## Goal
-Resolve all `SyncClient` edge-case hangs/typing bugs (`B-024`, `B-034`, `B-044`, `B-104`) and view-correctness issues across `StartProposal`, `SummaryMode`, `Summary`, `AaronicView`, `AcceptedMode`, `EditingLayer`/`SearchBox`, `SettingsPage`/`SettingsRoute`/`RestoreSection`, `Presentation`, `PhoneApp`/`PhonePersonSheet`/`PhoneProfileSheet`, and `GroupDetail` (`B-048`, `B-076`, `B-104`).
+Resolve all `SyncClient` edge-case hangs/typing bugs (`B-024`, `B-034`, `B-104`) and view-correctness issues across `StartProposal`, `SummaryMode`, `Summary`, `AaronicView`, `AcceptedMode`, `EditingLayer`/`SearchBox`, `SettingsPage`/`SettingsRoute`/`RestoreSection`, `Presentation`, `PhoneApp`/`PhonePersonSheet`/`PhoneProfileSheet`, and `GroupDetail` (`B-048`, `B-076`, `B-104`).
 
 ## Scope
 May change:
@@ -47,11 +47,10 @@ Must not change:
 New dependencies allowed: none.
 
 ## Design decisions (binding)
-- Read `B-104`, `B-024`, `B-034`, `B-044`, `B-048`, and `B-076` in full before implementing.
-- **SyncClient (`B-024`, `B-034`, `B-044`, `B-104`):**
+- Read `B-104`, `B-024`, `B-034`, `B-048`, and `B-076` in full before implementing.
+- **SyncClient (`B-024`, `B-034`, `B-104`):**
   - `B-024`: settle pending `send()` waiters cleanly if subscription changes before commit arrives.
   - `B-034`: match non-empty `requestId` when present, and on an empty-`requestId` `settings` broadcast settle only the oldest pending `settings` waiter (matching the unchanged server broadcast shape in `B-034` so real server calls succeed while overlapping calls do not all resolve on one broadcast).
-  - `B-044`: fix `RequestResult` success typing so `{ ok: true }` is valid without casts.
   - `B-104`: guard `socket.send(...)` inside `try/catch` in `request()`/`requestResult()` (cleaning up timers/map entries and returning error result instead of rejecting); fail malformed `proposalCreated`/`access` frames immediately with `BAD_REPLY` instead of 10s timeout; clear `this.baselines` on `stop()`/reconnect/restore; handle rejected `subscribe` frames gracefully (falling back to Current instead of hanging on `"Loading board…"`).
 - **Views (`B-048`, `B-076`, `B-104`):**
   - `StartProposal.tsx`: add disconnect/unmount cleanup & timeout to `waitForBoard` (`StartProposalDialog` `pendingRef` rejection guard is handled in `T-137`, which owns `StartProposalDialog.tsx`).
@@ -74,7 +73,7 @@ New dependencies allowed: none.
 | 4 | Quality gate | `./scripts/verify.sh` | exits 0, `verify: all steps passed` |
 
 ## Unit tests to write
-- Unit tests covering `B-024`, `B-034`, `B-044`, `B-048`, `B-076`, and every `B-104` bug fixed above.
+- Unit tests covering `B-024`, `B-034`, `B-048`, `B-076`, and every `B-104` bug fixed above.
 
 ## Edge cases (each needs a test)
 - Invalid date string in `SettingsPage`, `RestoreSection`, and `Presentation` falls back cleanly without throwing `RangeError`.
