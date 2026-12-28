@@ -408,11 +408,19 @@ export function ShellSearch({
   const { send, fetchBoard, status } = useSync();
   const rootRef = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState<ReadonlyMap<string, Board>>(() => new Map());
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
   const [wideScope, setWideScope] = useState(false);
+  const mountedRef = useRef(true);
+  const wideVisitRef = useRef(0);
   const requestedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      wideVisitRef.current += 1;
+      requestedIdsRef.current.clear();
       setClientHighlight(client, EMPTY_HIGHLIGHT);
     };
   }, [client]);
@@ -428,14 +436,20 @@ export function ShellSearch({
   }, [board]);
 
   useEffect(() => {
+    if (wideScope) return;
+    wideVisitRef.current += 1;
+    requestedIdsRef.current.clear();
+  }, [wideScope]);
+
+  useEffect(() => {
     if (!wideScope || status !== 'live' || board === null) return;
-    let cancelled = false;
+    const visit = wideVisitRef.current;
     for (const id of tabBoardIds) {
-      if (id === '' || id === board.id || seen.has(id) || requestedIdsRef.current.has(id)) continue;
+      if (id === '' || id === board.id || seenRef.current.has(id) || requestedIdsRef.current.has(id)) continue;
       requestedIdsRef.current.add(id);
       void fetchBoard(id).then((fetched) => {
         requestedIdsRef.current.delete(id);
-        if (cancelled || fetched === null) return;
+        if (!mountedRef.current || wideVisitRef.current !== visit || fetched === null) return;
         setSeen((previous) => {
           if (previous.get(fetched.id) === fetched) return previous;
           const next = new Map(previous);
@@ -444,10 +458,7 @@ export function ShellSearch({
         });
       });
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [wideScope, status, board, tabBoardIds, seen, fetchBoard]);
+  }, [wideScope, status, board, tabBoardIds, fetchBoard]);
 
   if (board === null || ward === null) {
     return (

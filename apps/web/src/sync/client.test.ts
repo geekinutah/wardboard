@@ -642,6 +642,45 @@ describe('SyncClient', () => {
     expect(frames(socket).at(-1)).toEqual({ type: 'subscribe', boardId: 'board-current' });
   });
 
+  it('B-024/B-104: late rejected op with non-empty requestId during board switch does not hijack subscription back to Current', async () => {
+    const { client, sockets } = harness();
+    client.start();
+    const socket = requireSocket(sockets);
+    socket.open();
+    socket.receive({
+      type: 'boards',
+      current: {
+        boardId: 'board-current',
+        version: 1,
+        importVersion: 'v1',
+        importedAt: '2026-07-01T00:00:00.000Z',
+      },
+      proposals: [],
+    });
+
+    client.open('board-1');
+    socket.receive(snapshot(board('board-1', 1)));
+
+    const pending = client.send('moveToDugout', { memberId: 'm-1', from: 'p-1' });
+    client.open('board-2');
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      code: 'cancelled',
+      message: 'subscription changed before commit arrived',
+    });
+
+    // Late rejection for req-1 arrives before board-2's snapshot.
+    socket.receive({
+      type: 'rejected',
+      requestId: 'req-1',
+      code: 'stale_version',
+      message: 'board changed',
+    });
+
+    expect(client.getState().subscribedBoardId).toBe('board-2');
+    expect(frames(socket).at(-1)).toEqual({ type: 'subscribe', boardId: 'board-2' });
+  });
+
   it('B-104: baselines cache clears on stop, reconnect, and restore', async () => {
     const { client, sockets, advance } = harness();
     client.start();

@@ -809,6 +809,62 @@ describe('desktop editing layer', () => {
       ).toBeInTheDocument();
     });
 
+    it('B-104: All proposals & Current retains matches from two unvisited listed boards resolving sequentially', async () => {
+      const user = userEvent.setup();
+      const harness = mount();
+      const socket = renderShell(harness);
+      const firstUnvisited = buildFixtureProposal(current, fixture.ward, {
+        id: proposalId('pr-unvisited-a'),
+        name: 'Unvisited A',
+        tabOrder: 1,
+      });
+      const secondUnvisited = buildFixtureProposal(current, fixture.ward, {
+        id: proposalId('pr-unvisited-b'),
+        name: 'Unvisited B',
+        tabOrder: 2,
+      });
+      const livestreamA = assignmentIn(firstUnvisited.board, 'Other Ward Callings', 'Livestream Coordinator');
+      const boardA = withAssignmentTitle(firstUnvisited.board, livestreamA, 'SharedQuery Alpha Role');
+      const livestreamB = assignmentIn(secondUnvisited.board, 'Other Ward Callings', 'Livestream Coordinator');
+      const boardB = withAssignmentTitle(secondUnvisited.board, livestreamB, 'SharedQuery Beta Role');
+
+      showBoards(socket, [
+        summaryOf({ ...firstUnvisited, board: boardA }),
+        summaryOf({ ...secondUnvisited, board: boardB }),
+      ]);
+      showSnapshot(socket, current, fixture.ward, null);
+
+      await user.type(screen.getByRole('searchbox', { name: 'Search people, callings, tags' }), 'SharedQuery');
+      await user.click(screen.getByRole('button', { name: 'All proposals & Current' }));
+
+      const reqA = typedFrames(harness.sockets, 'getBoard').find((f) => f.boardId === boardA.id);
+      const reqB = typedFrames(harness.sockets, 'getBoard').find((f) => f.boardId === boardB.id);
+      expect(reqA).toBeDefined();
+      expect(reqB).toBeDefined();
+      if (
+        reqA === undefined ||
+        typeof reqA.requestId !== 'string' ||
+        reqB === undefined ||
+        typeof reqB.requestId !== 'string'
+      ) {
+        throw new Error('expected getBoard frames for both unvisited boards');
+      }
+
+      // Resolve board A first (triggers setSeen), then resolve board B sequentially.
+      await act(async () => {
+        socket.receive({ type: 'board', requestId: reqA.requestId, board: boardA });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        socket.receive({ type: 'board', requestId: reqB.requestId, board: boardB });
+        await Promise.resolve();
+      });
+
+      const listbox = within(screen.getByRole('listbox', { name: 'Search results' }));
+      expect(listbox.getByRole('option', { name: /SharedQuery Alpha Role/ })).toBeInTheDocument();
+      expect(listbox.getByRole('option', { name: /SharedQuery Beta Role/ })).toBeInTheDocument();
+    });
+
     it('B-104: filter highlight marks matching board and dugout elements inside EditingLayer', async () => {
       const proposal = buildFixtureProposal(current, fixture.ward);
       const { user } = await openProposal(proposal, fixture.ward);

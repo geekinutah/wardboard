@@ -664,7 +664,7 @@ export class SyncClient {
       }
       if (this.reads.has(message.requestId)) this.finishRead(message.requestId, null);
       else if (this.pending.has(message.requestId)) this.applyRejected(message);
-      else if (this.state.board === null && this.state.subscribedBoardId !== null) {
+      else if (message.requestId === '' && this.state.board === null && this.state.subscribedBoardId !== null) {
         this.handleSubscribeFailure(this.state.subscribedBoardId);
       }
     }
