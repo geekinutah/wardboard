@@ -225,6 +225,10 @@ export function authenticate(
 export {
   SESSION_COOKIE_NAME,
   createSessionStore,
+  formatClearSessionCookie,
+  formatSessionCookie,
+  readCookieValue,
+  readSessionToken,
   sessionCookieIdentityProvider,
   type CreatedSession,
   type SessionRecord,

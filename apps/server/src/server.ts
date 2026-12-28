@@ -3,11 +3,20 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { setAuthenticatedUser, createAccess, type Access } from './access/index.ts';
+import {
+  createOidcClient,
+  createOidcTransactionStore,
+  handleAuthRequest,
+  isAuthRoute,
+  type AuthRouteContext,
+} from './auth/index.ts';
 import { cleanupStaleTempFiles, handleBackupRequest, MAX_BACKUP_BYTES } from './backup/index.ts';
-import type { Config } from './config.ts';
+import type { AuthMode, Config } from './config.ts';
 import { databasePath, migrate, openDatabase } from './db/index.ts';
 import {
   authenticate,
+  createSessionStore,
+  sessionCookieIdentityProvider,
   tailscaleIdentityProvider,
   type IdentityProvider,
 } from './identity/index.ts';
@@ -282,8 +291,10 @@ async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   config: Config,
+  authMode: AuthMode,
   provider: IdentityProvider,
   access: Access,
+  authContext: AuthRouteContext,
   listenOrigin: string,
   photos: PhotoStore,
   backup: {
@@ -317,6 +328,24 @@ async function handleRequest(
       return;
     }
     writeJson(res, 405, '{"error":"method_not_allowed"}', method, { allow: 'GET, HEAD' });
+    return;
+  }
+
+  if (isAuthRoute(pathname)) {
+    await handleAuthRequest(req, res, method, pathname, req.url, authContext);
+    return;
+  }
+
+  // In OIDC mode, publicly serve static web shell files so the browser can render Sign-in / Invite screens.
+  // Never expose any /api/* path without authentication and authorization.
+  if (
+    authMode === 'oidc' &&
+    config.webDir !== undefined &&
+    pathname !== '/api' &&
+    !pathname.startsWith('/api/') &&
+    (method === 'GET' || method === 'HEAD')
+  ) {
+    await serveWeb(res, method, config.webDir, pathname);
     return;
   }
 
@@ -437,7 +466,8 @@ export async function startServer(
   config: Config,
   options?: StartServerOptions,
 ): Promise<RunningServer> {
-  if (!isLoopbackHost(config.host) && !config.trustIdentityHeadersOnNonLoopback) {
+  const authMode: AuthMode = config.authMode ?? 'tailscale';
+  if (authMode !== 'oidc' && !isLoopbackHost(config.host) && !config.trustIdentityHeadersOnNonLoopback) {
     throw new Error(
       `Refusing to start on non-loopback host "${config.host}" without WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1`,
     );
@@ -461,7 +491,12 @@ export async function startServer(
       .listUsers()
       .some((user) => user.role === 'admin' && user.revokedAt === null);
 
-    const provider = options?.identityProvider ?? tailscaleIdentityProvider();
+    const sessions = createSessionStore(db, clock);
+    const provider =
+      options?.identityProvider ??
+      (authMode === 'oidc' ? sessionCookieIdentityProvider(sessions) : tailscaleIdentityProvider());
+    const oidcClient = createOidcClient(clock);
+    const transactions = createOidcTransactionStore(clock);
     const store = openStore(db, clock);
     const photos = createPhotoStore(config.dataDir);
     const appOrigin = new URL(config.baseUrl).origin;
@@ -481,6 +516,7 @@ export async function startServer(
       photos,
       clock,
       ids,
+      baseUrl: config.baseUrl,
       ...(options?.wsHeartbeatIntervalMs !== undefined
         ? { heartbeatIntervalMs: options.wsHeartbeatIntervalMs }
         : {}),
@@ -491,12 +527,27 @@ export async function startServer(
     const operationChannel = channel;
 
     server = createServer((req, res) => {
+      const authContext: AuthRouteContext = {
+        config,
+        authMode,
+        provider,
+        access,
+        sessions,
+        channel: operationChannel,
+        oidcClient,
+        transactions,
+        appOrigin,
+        listenOrigin,
+        clock,
+      };
       void handleRequest(
         req,
         res,
         config,
+        authMode,
         provider,
         access,
+        authContext,
         listenOrigin,
         photos,
         {

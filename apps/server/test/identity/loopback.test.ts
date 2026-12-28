@@ -161,4 +161,39 @@ describe('loopback guard', () => {
     openServers.push(running);
     expect(running.port).toBeGreaterThan(0);
   });
+
+  it('oidc mode allows non-loopback 0.0.0.0 without WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1 while tailscale mode refuses', async () => {
+    const parent = await makeTempDir('non-loopback-oidc-');
+    const tailscaleConfig: Config = {
+      dataDir: path.join(parent, 'tailscale-data'),
+      baseUrl: 'http://wardboard.example',
+      port: 0,
+      host: '0.0.0.0',
+      authMode: 'tailscale',
+      trustIdentityHeadersOnNonLoopback: false,
+    };
+    await expect(startServer(tailscaleConfig)).rejects.toThrow(
+      /WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK/,
+    );
+
+    const oidcConfig: Config = {
+      dataDir: path.join(parent, 'oidc-data'),
+      baseUrl: 'http://wardboard.example',
+      port: 0,
+      host: '0.0.0.0',
+      authMode: 'oidc',
+      trustIdentityHeadersOnNonLoopback: false,
+      oidc: {
+        sessionTtlSeconds: 3600,
+        google: {
+          clientId: 'client-id',
+          clientSecret: 'client-secret',
+          issuer: 'http://127.0.0.1:9999',
+        },
+      },
+    };
+    const running = await startServer(oidcConfig);
+    openServers.push(running);
+    expect(running.port).toBeGreaterThan(0);
+  });
 });

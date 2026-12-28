@@ -51,6 +51,8 @@ export type OperationChannel = {
   ): void;
   /** Close every open socket. The server keeps accepting new connections. */
   closeAll(code: number): void;
+  /** Close every open socket belonging to a specific user (e.g. on logout). */
+  closeUser(userId: string): void;
   /** Announces the replaced ward and current board to open sockets. */
   publishImport(): void;
   terminate(): void;
@@ -124,10 +126,12 @@ export function createOperationChannel(deps: {
   photos: PhotoStore;
   clock: () => Date;
   ids: () => string;
+  baseUrl?: string;
   heartbeatIntervalMs?: number;
   maxBufferedBytes?: number;
 }): OperationChannel {
   const { store, access, photos, clock, ids } = deps;
+  const baseUrl = (deps.baseUrl ?? '').replace(/\/+$/, '');
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const maxBufferedBytes = deps.maxBufferedBytes ?? MAX_BUFFERED_BYTES;
   const connections = new Set<Connection>();
@@ -881,6 +885,9 @@ export function createOperationChannel(deps: {
     if (code === 'already_invited') return 'already invited';
     if (code === 'last_admin') return 'cannot change the last admin';
     if (code === 'revoked') return 'already revoked';
+    if (code === 'invalid_label') return 'invalid invite label';
+    if (code === 'invalid_ttl') return 'invalid invite duration';
+    if (code === 'used') return 'invite link already used';
     return 'request failed';
   }
 
@@ -908,19 +915,36 @@ export function createOperationChannel(deps: {
   // Validation, the access write, and the broadcast stay on the same stack with no await between them.
   function broadcastAccess(): void {
     const admins: Connection[] = [];
+    let adminActorId: string | undefined;
     for (const candidate of connections) {
       if (!candidate.open || candidate.ws.readyState !== WebSocket.OPEN) continue;
       const resolved = access.resolve(candidate.identity);
       if (!resolved.ok || resolved.user.role !== 'admin') continue;
       admins.push(candidate);
+      adminActorId ??= resolved.user.id;
     }
+    if (admins.length === 0 || adminActorId === undefined) return;
+    const linksResult = access.listInviteLinks(adminActorId);
     const payload = JSON.stringify({
       type: 'access',
       requestId: '',
       users: access.listUsers(),
       invitations: access.listInvitations(),
+      inviteLinks: linksResult.ok ? linksResult.value : [],
     });
     for (const adminConnection of admins) sendPayload(adminConnection, payload);
+  }
+
+  function closeUser(targetUserId: string): void {
+    for (const target of [...connections]) {
+      if (target.user.id !== targetUserId) continue;
+      target.open = false;
+      target.subscription = null;
+      const state = target.ws.readyState;
+      if (state === WebSocket.CONNECTING || state === WebSocket.OPEN) {
+        target.ws.close(4401);
+      }
+    }
   }
 
   function closeRevokedUser(userId: string): void {
@@ -946,12 +970,73 @@ export function createOperationChannel(deps: {
     const requestId = requestShape(connection, message, ['type', 'requestId'], 'listAccess must have requestId');
     if (requestId === undefined) return;
     if (!requireAdmin(connection, message, actor, 'list access')) return;
+    const linksResult = access.listInviteLinks(actor.id);
     sendJson(connection.ws, {
       type: 'access',
       requestId,
       users: access.listUsers(),
       invitations: access.listInvitations(),
+      inviteLinks: linksResult.ok ? linksResult.value : [],
     });
+  }
+
+  function createInviteLinkMessage(connection: Connection, message: Record<string, unknown>, actor: User): void {
+    const hasTtl = Object.hasOwn(message, 'ttlSeconds');
+    const keys = hasTtl ? ['type', 'requestId', 'label', 'ttlSeconds'] : ['type', 'requestId', 'label'];
+    const requestId = requestShape(
+      connection,
+      message,
+      keys,
+      'createInviteLink must have requestId, label, and optional ttlSeconds',
+    );
+    if (requestId === undefined) return;
+    if (typeof message.label !== 'string') {
+      refuse(connection, message, 'bad_request', 'label must be a string');
+      return;
+    }
+    let ttlSeconds: number | undefined;
+    if (hasTtl && message.ttlSeconds !== undefined) {
+      if (typeof message.ttlSeconds !== 'number') {
+        refuse(connection, message, 'bad_request', 'ttlSeconds must be a number');
+        return;
+      }
+      ttlSeconds = message.ttlSeconds;
+    }
+    if (!requireAdmin(connection, message, actor, 'create an invite link')) return;
+    const created = access.createInviteLink(actor.id, message.label, ttlSeconds);
+    if (!created.ok) {
+      rejectAccess(connection, message, created.code);
+      return;
+    }
+    sendJson(connection.ws, {
+      type: 'inviteLinkCreated',
+      requestId,
+      link: created.value.link,
+      token: created.value.token,
+      url: `${baseUrl}/invite/${encodeURIComponent(created.value.token)}`,
+    });
+    broadcastAccess();
+  }
+
+  function revokeInviteLinkMessage(connection: Connection, message: Record<string, unknown>, actor: User): void {
+    const requestId = requestShape(
+      connection,
+      message,
+      ['type', 'requestId', 'linkId'],
+      'revokeInviteLink must have requestId and linkId',
+    );
+    if (requestId === undefined) return;
+    if (!nonEmpty(message.linkId)) {
+      refuse(connection, message, 'bad_request', 'linkId must be a non-empty string');
+      return;
+    }
+    if (!requireAdmin(connection, message, actor, 'revoke an invite link')) return;
+    const revoked = access.revokeInviteLink(actor.id, message.linkId);
+    if (!revoked.ok) {
+      rejectAccess(connection, message, revoked.code);
+      return;
+    }
+    finishAccessChange(connection, requestId, null);
   }
 
   function invite(connection: Connection, message: Record<string, unknown>, actor: User): void {
@@ -1160,6 +1245,14 @@ export function createOperationChannel(deps: {
       transferAdmin(connection, parsed, actor);
       return;
     }
+    if (parsed.type === 'createInviteLink') {
+      createInviteLinkMessage(connection, parsed, actor);
+      return;
+    }
+    if (parsed.type === 'revokeInviteLink') {
+      revokeInviteLinkMessage(connection, parsed, actor);
+      return;
+    }
     sendJson(connection.ws, { type: 'error', code: 'bad_request' });
   }
 
@@ -1223,6 +1316,7 @@ export function createOperationChannel(deps: {
         }
       }
     },
+    closeUser,
     publishImport,
     terminate() {
       if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);

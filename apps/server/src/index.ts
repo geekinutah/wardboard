@@ -13,7 +13,11 @@ export {
   authenticate,
   createSessionStore,
   fixtureIdentityProvider,
+  formatClearSessionCookie,
+  formatSessionCookie,
   getAuthenticatedIdentity,
+  readCookieValue,
+  readSessionToken,
   sessionCookieIdentityProvider,
   tailscaleIdentityProvider,
   type CreatedSession,
@@ -23,6 +27,20 @@ export {
   type SessionRecord,
   type SessionStore,
 } from './identity/index.ts';
+export {
+  OIDC_TX_MAX_ENTRIES,
+  OIDC_TX_TTL_MS,
+  computeCodeChallenge,
+  createAppleClientSecret,
+  createOidcClient,
+  createOidcTransactionStore,
+  generateCodeVerifier,
+  type OidcClient,
+  type OidcDiscoveryDocument,
+  type OidcTransaction,
+  type OidcTransactionStore,
+  type VerifiedIdTokenClaims,
+} from './auth/index.ts';
 export {
   createAccess,
   getAuthenticatedUser,

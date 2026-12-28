@@ -1,9 +1,10 @@
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AccessResult, Invitation, User } from '../../src/access/index.ts';
+import type { AccessResult, Invitation, InviteLink, User } from '../../src/access/index.ts';
 import type { Identity } from '../../src/identity/index.ts';
 import {
   ADMIN,
+  BASE_URL,
   EDITOR,
   FIXED_TIME,
   Inbox,
@@ -63,10 +64,22 @@ function requireResolved(session: Session, identity: Identity): User {
   return result.user;
 }
 
-function accessSnapshot(session: Session): { users: readonly User[]; invitations: readonly Invitation[] } {
+function listLinksForAdmin(session: Session): readonly InviteLink[] {
+  const activeAdmin = session.access.listUsers().find((u) => u.role === 'admin' && u.revokedAt === null);
+  if (activeAdmin === undefined) return [];
+  const res = session.access.listInviteLinks(activeAdmin.id);
+  return res.ok ? res.value : [];
+}
+
+function accessSnapshot(session: Session): {
+  users: readonly User[];
+  invitations: readonly Invitation[];
+  inviteLinks: readonly InviteLink[];
+} {
   return {
     users: session.access.listUsers(),
     invitations: session.access.listInvitations(),
+    inviteLinks: listLinksForAdmin(session),
   };
 }
 
@@ -95,6 +108,7 @@ function accessFrame(session: Session): Record<string, unknown> {
     requestId: '',
     users: session.access.listUsers(),
     invitations: session.access.listInvitations(),
+    inviteLinks: listLinksForAdmin(session),
   };
 }
 
@@ -131,6 +145,7 @@ describe('access management messages', () => {
       requestId: 'list-1',
       users: session.access.listUsers(),
       invitations: session.access.listInvitations(),
+      inviteLinks: listLinksForAdmin(session),
     });
     expect(message.users).toEqual(
       expect.arrayContaining([
@@ -383,6 +398,7 @@ describe('access management messages', () => {
       requestId: 'still-admin',
       users: session.access.listUsers(),
       invitations: session.access.listInvitations(),
+      inviteLinks: listLinksForAdmin(session),
     });
     expect(first.ws.readyState).toBe(WebSocket.OPEN);
     expect(second.ws.readyState).toBe(WebSocket.OPEN);
@@ -474,6 +490,7 @@ describe('access management messages', () => {
       requestId: 'target-after',
       users: session.access.listUsers(),
       invitations: session.access.listInvitations(),
+      inviteLinks: listLinksForAdmin(session),
     });
   });
 
@@ -575,5 +592,121 @@ describe('access management messages', () => {
     const me = inbox.next();
     send(ws, { type: 'whoami', requestId: 'after-bad' });
     expect(asRecord(await me)).toMatchObject({ type: 'me', requestId: 'after-bad' });
+  });
+
+  it('admin createInviteLink, listAccess includes inviteLinks, revokeInviteLink works and broadcasts to Admins only', async () => {
+    const session = await startActorSession();
+    const admin = requireUser(session, ADMIN.login);
+    requireOk(session.access.invite(admin.id, SECOND.login));
+    const second = requireResolved(session, SECOND);
+    requireOk(session.access.setRole(admin.id, second.id, 'admin'));
+    requireOk(session.access.invite(admin.id, EDITOR.login));
+    requireResolved(session, EDITOR);
+
+    const sender = await openActorInbox(session, ADMIN);
+    const otherAdmin = await openActorInbox(session, SECOND);
+    const editor = await openActorInbox(session, EDITOR);
+
+    // Create invite link with explicit ttlSeconds
+    const senderCreated = sender.inbox.next();
+    const senderAccess = sender.inbox.next();
+    const otherAdminAccess = otherAdmin.inbox.next();
+    send(sender.ws, {
+      type: 'createInviteLink',
+      requestId: 'create-link-1',
+      label: 'First Counselor',
+      ttlSeconds: 7200,
+    });
+
+    const createdMsg = asRecord(await senderCreated);
+    expect(createdMsg.type).toBe('inviteLinkCreated');
+    expect(createdMsg.requestId).toBe('create-link-1');
+    expect(typeof createdMsg.token).toBe('string');
+    const token = createdMsg.token as string;
+    expect(token.length).toBeGreaterThan(20);
+    expect(createdMsg.url).toBe(`${BASE_URL}/invite/${encodeURIComponent(token)}`);
+    const createdLink = asRecord(createdMsg.link);
+    expect(createdLink).toMatchObject({
+      label: 'First Counselor',
+      invitedBy: admin.id,
+      usedBy: null,
+      usedAt: null,
+      revokedAt: null,
+    });
+    const linkId = createdLink.id as string;
+
+    const frame = accessFrame(session);
+    expect(asRecord(await senderAccess)).toEqual(frame);
+    expect(asRecord(await otherAdminAccess)).toEqual(frame);
+    expect(frame.inviteLinks).toEqual([expect.objectContaining({ id: linkId, label: 'First Counselor' })]);
+
+    // listAccess includes inviteLinks
+    const listReply = sender.inbox.next();
+    send(sender.ws, { type: 'listAccess', requestId: 'list-links' });
+    expect(asRecord(await listReply)).toEqual({
+      type: 'access',
+      requestId: 'list-links',
+      users: session.access.listUsers(),
+      invitations: session.access.listInvitations(),
+      inviteLinks: listLinksForAdmin(session),
+    });
+
+    // Editor never received the access broadcast
+    const editorMe = editor.inbox.next();
+    send(editor.ws, { type: 'whoami', requestId: 'ed-check' });
+    expect(asRecord(await editorMe)).toMatchObject({ type: 'me', requestId: 'ed-check' });
+
+    // Revoke invite link -> accessUpdated + broadcast to Admins
+    const revokeReply = sender.inbox.next();
+    const senderAfterRevoke = sender.inbox.next();
+    const otherAfterRevoke = otherAdmin.inbox.next();
+    send(sender.ws, { type: 'revokeInviteLink', requestId: 'revoke-link-1', linkId });
+    expect(asRecord(await revokeReply)).toEqual({ type: 'accessUpdated', requestId: 'revoke-link-1' });
+    const afterFrame = accessFrame(session);
+    expect(asRecord(await senderAfterRevoke)).toEqual(afterFrame);
+    expect(asRecord(await otherAfterRevoke)).toEqual(afterFrame);
+    expect(listLinksForAdmin(session)[0]?.revokedAt).toBe(FIXED_TIME);
+
+    // Revoking again -> revoked; missing id -> not_found
+    const doubleRevoke = sender.inbox.next();
+    send(sender.ws, { type: 'revokeInviteLink', requestId: 'revoke-link-2', linkId });
+    expectRejected(asRecord(await doubleRevoke), 'revoke-link-2', 'revoked');
+
+    const missingRevoke = sender.inbox.next();
+    send(sender.ws, { type: 'revokeInviteLink', requestId: 'revoke-link-missing', linkId: 'nope' });
+    expectRejected(asRecord(await missingRevoke), 'revoke-link-missing', 'not_found');
+
+    // Invalid createInviteLink inputs -> invalid_label / invalid_ttl / bad_request
+    const badLabel = sender.inbox.next();
+    send(sender.ws, { type: 'createInviteLink', requestId: 'bad-lbl', label: '   ' });
+    expectRejected(asRecord(await badLabel), 'bad-lbl', 'invalid_label');
+
+    const badTtl = sender.inbox.next();
+    send(sender.ws, { type: 'createInviteLink', requestId: 'bad-ttl', label: 'Valid', ttlSeconds: 0 });
+    expectRejected(asRecord(await badTtl), 'bad-ttl', 'invalid_ttl');
+
+    const extraKey = sender.inbox.next();
+    send(sender.ws, { type: 'createInviteLink', requestId: 'extra-link', label: 'Valid', extra: true });
+    expectRejected(asRecord(await extraKey), 'extra-link', 'bad_request');
+  });
+
+  it('Editor is refused createInviteLink and revokeInviteLink with forbidden and nothing changes', async () => {
+    const session = await startSession({ identity: EDITOR, initialAdminLogin: ADMIN.login });
+    const admin = requireUser(session, ADMIN.login);
+    requireOk(session.access.invite(admin.id, EDITOR.login));
+    const created = requireOk(session.access.createInviteLink(admin.id, 'Counselor Link'));
+    const { ws, inbox } = await openInbox(session);
+    const before = accessSnapshot(session);
+
+    const createDenied = inbox.next();
+    send(ws, { type: 'createInviteLink', requestId: 'ed-create-link', label: 'Sneaky' });
+    expectRejected(asRecord(await createDenied), 'ed-create-link', 'forbidden');
+
+    const revokeDenied = inbox.next();
+    send(ws, { type: 'revokeInviteLink', requestId: 'ed-revoke-link', linkId: created.link.id });
+    expectRejected(asRecord(await revokeDenied), 'ed-revoke-link', 'forbidden');
+
+    expect(accessSnapshot(session)).toEqual(before);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
   });
 });

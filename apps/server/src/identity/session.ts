@@ -108,9 +108,10 @@ export function createSessionStore(db: DatabaseSync, clock: () => Date): Session
   };
 }
 
-function extractSessionCookie(
+function extractCookie(
   req: IncomingMessage,
-): { ok: true; token: string } | { ok: false; reason: 'missing' | 'malformed' } {
+  cookieName: string,
+): { ok: true; value: string } | { ok: false; reason: 'missing' | 'malformed' } {
   const cookieHeaders: string[] = [];
   const rawHeaders = req.rawHeaders;
   if (Array.isArray(rawHeaders)) {
@@ -132,13 +133,13 @@ function extractSessionCookie(
       if (segment.length === 0) continue;
       const eq = segment.indexOf('=');
       if (eq === -1) {
-        if (segment === SESSION_COOKIE_NAME) {
+        if (segment === cookieName) {
           return { ok: false, reason: 'malformed' };
         }
         continue;
       }
       const name = segment.slice(0, eq).trim();
-      if (name === SESSION_COOKIE_NAME) {
+      if (name === cookieName) {
         matches.push(segment.slice(eq + 1).trim());
       }
     }
@@ -151,21 +152,54 @@ function extractSessionCookie(
     return { ok: false, reason: 'malformed' };
   }
 
-  const token = matches[0];
-  if (token === undefined || !SESSION_TOKEN_PATTERN.test(token)) {
+  const value = matches[0];
+  if (value === undefined || !SESSION_TOKEN_PATTERN.test(value)) {
     return { ok: false, reason: 'malformed' };
   }
 
-  return { ok: true, token };
+  return { ok: true, value };
+}
+
+export function readCookieValue(req: IncomingMessage, name: string): string | undefined {
+  const extracted = extractCookie(req, name);
+  return extracted.ok ? extracted.value : undefined;
+}
+
+export function readSessionToken(req: IncomingMessage): string | undefined {
+  return readCookieValue(req, SESSION_COOKIE_NAME);
+}
+
+export function formatSessionCookie(token: string, ttlSeconds: number, secure: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${token}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${String(ttlSeconds)}`,
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function formatClearSessionCookie(secure: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    'Max-Age=0',
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
 }
 
 export function sessionCookieIdentityProvider(sessions: SessionStore): IdentityProvider {
   return {
     identify(req: IncomingMessage): IdentityResult {
-      const extracted = extractSessionCookie(req);
+      const extracted = extractCookie(req, SESSION_COOKIE_NAME);
       if (!extracted.ok) return extracted;
 
-      const session = sessions.lookupSession(extracted.token);
+      const session = sessions.lookupSession(extracted.value);
       if (session === null) {
         return { ok: false, reason: 'missing' };
       }
