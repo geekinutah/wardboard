@@ -4,7 +4,7 @@
 **Area:** web phone shell
 **State:** accepted
 **Found:** 2026-11-05, T-120 GUI verification
-**Promoted to:** T-139
+**Promoted to:** T-139, T-141
 
 ## Finding
 

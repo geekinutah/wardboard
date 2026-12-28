@@ -51,7 +51,7 @@ New dependencies allowed: none.
   - Extract shared editing helpers (`coreProposal`, `BoardWaiter`, `committedBoard`, `approvePlacement` flow) from `EditingLayer.tsx` and `PhoneEditing.tsx` into `apps/web/src/shell/shared-edit.ts`.
 - **B-044 (`RequestResult`):** Change `RequestResult<T = Record<string, never>>` in `apps/web/src/sync/protocol.ts` to `RequestResult<T = Record<never, never>>` (or `object` if clean with `tags/shared.tsx`) so plain `{ ok: true }` type-checks without casts, and remove all redundant `as RequestResult` casts across the in-scope files (`AcceptedMode.tsx`, `TagsWiring.tsx`, `photo-bundle-section.test.tsx`, `accepted/preview.tsx`, `AcceptedView.test.tsx`, `tags/fixtures.ts`, `tags/preview.tsx`, `MemberTagsEditor.test.tsx`, `assignPhoto.test.ts`).
 - **B-035 (Fixed-height single-line desktop header tabs):** Keep `.shell-header` / `.shell-tabs` in `apps/web/src/app.css` on a single non-wrapping line (`flex-wrap: nowrap; overflow-x: auto`) so a collaborator creating a proposal tab never wraps the header and shifts the board mid-drag.
-- **B-081 (Phone `.shell-account-role` clipping):** In `apps/web/src/app.css`, prevent `.shell-account-role` from shrinking/clipping (`flex-shrink: 0; white-space: nowrap`) so `"Admin"` / `"Editor"` always displays its full word at 390px phone width.
+- **B-081 (Phone `.shell-account-role` clipping):** In `apps/web/src/app.css`, prevent `BoardShell`'s `.shell-account-role` from shrinking/clipping (`flex-shrink: 0; white-space: nowrap`) so `"Admin"` / `"Editor"` always displays its full word at 390px phone width. (The `.wb-settings-role-badge` clipping inside `SettingsPage` at 390px is resolved by `T-141` in `features/settings/settings.css`.)
 - **B-041 (Preserve board tab, zoom, and camera returning from Settings):** In `App.tsx` / `BoardShell.tsx`, keep the active board shell mounted (hidden with `hidden` / `display: none` when Settings is open, without intercepting keyboard shortcuts while hidden) or preserve tab/zoom/camera state across Settings navigation so `"Back to board"` returns to the exact open tab, zoom level, and camera position without re-showing `"Checking server…"`.
 - **B-037 (Desktop editing UX polish):**
   - Show a subtle visible hint on a Draft when drag is turned off on narrow desktop windows (`<1024px`, `NO_DRAG_MEDIA`) in `EditingLayer.tsx` / `editing.css`.
@@ -66,7 +66,7 @@ New dependencies allowed: none.
 | 1 | Web unit tests pass | `pnpm --filter @wardboard/web test` | all existing + new tests pass |
 | 2 | Typecheck & lint pass | `pnpm --filter @wardboard/web typecheck && pnpm --filter @wardboard/web lint` | exits 0, zero warnings |
 | 3 | Production build excludes preview/gallery chunks | `VITE_DISABLE_PREVIEWS=1 pnpm --filter @wardboard/web run build` | exits 0, zero `preview`/`Gallery`/`ward-fixture` chunks in `dist/assets` (then rebuild normal dist or let verify.sh build) |
-| 4 | GUI verification | Run relevant `WARDBOARD_GUI_CAPTURE=1` scenarios and inspect screenshots visually | clean layout, `"Admin"` unclipped at 390px, single-line header |
+| 4 | GUI verification | Run relevant `WARDBOARD_GUI_CAPTURE=1` scenarios and inspect screenshots visually | clean layout, `BoardShell` `.shell-account-role` `"Admin"` unclipped at 390px, single-line header |
 | 5 | Quality gate | `./scripts/verify.sh` | exits 0, `verify: all steps passed` |
 
 ## Unit tests to write
