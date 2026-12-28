@@ -207,6 +207,202 @@ describe('parseConfig', () => {
       expect(message, `val: ${JSON.stringify(val)}`).toContain('WARDBOARD_ENABLE_PHOTO_COLLECTOR');
     }
   });
+
+  it('authMode defaults to tailscale, accepts empty string, and rejects invalid values', () => {
+    const defaultCfg = parseConfig(validEnv);
+    expect(defaultCfg.authMode).toBe('tailscale');
+    expect(defaultCfg.oidc).toBeUndefined();
+
+    const emptyCfg = parseConfig({ ...validEnv, WARDBOARD_AUTH_MODE: '' });
+    expect(emptyCfg.authMode).toBe('tailscale');
+    expect(emptyCfg.oidc).toBeUndefined();
+
+    const explicitTailscale = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'tailscale',
+      WARDBOARD_GOOGLE_CLIENT_ID: 'ignored-partial-id',
+    });
+    expect(explicitTailscale.authMode).toBe('tailscale');
+    expect(explicitTailscale.oidc).toBeUndefined();
+
+    for (const invalid of ['oauth', 'OIDC', 'local', '   ']) {
+      const error = capture(() =>
+        parseConfig({
+          ...validEnv,
+          WARDBOARD_AUTH_MODE: invalid,
+        }),
+      );
+      expect(error, JSON.stringify(invalid)).toBeInstanceOf(ConfigError);
+      const message = error instanceof ConfigError ? error.message : '';
+      expect(message, JSON.stringify(invalid)).toContain('WARDBOARD_AUTH_MODE');
+    }
+  });
+
+  it('oidc mode requires at least one configured provider', () => {
+    const error = capture(() =>
+      parseConfig({
+        ...validEnv,
+        WARDBOARD_AUTH_MODE: 'oidc',
+      }),
+    );
+    expect(error).toBeInstanceOf(ConfigError);
+    const message = error instanceof ConfigError ? error.message : '';
+    expect(message).toMatch(/provider|google|apple/i);
+  });
+
+  it('oidc mode parses Google provider with default and custom issuer, and rejects partial Google config', () => {
+    const googleCfg = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_GOOGLE_CLIENT_ID: 'google-client-id',
+      WARDBOARD_GOOGLE_CLIENT_SECRET: 'google-client-secret',
+    });
+    expect(googleCfg.authMode).toBe('oidc');
+    expect(googleCfg.oidc).toEqual({
+      google: {
+        clientId: 'google-client-id',
+        clientSecret: 'google-client-secret',
+        issuer: 'https://accounts.google.com',
+      },
+      sessionTtlSeconds: 1209600,
+    });
+
+    const customIssuer = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_GOOGLE_CLIENT_ID: 'google-client-id',
+      WARDBOARD_GOOGLE_CLIENT_SECRET: 'google-client-secret',
+      WARDBOARD_GOOGLE_ISSUER: 'http://127.0.0.1:9999///',
+    });
+    expect(customIssuer.oidc?.google?.issuer).toBe('http://127.0.0.1:9999');
+
+    for (const env of [
+      { ...validEnv, WARDBOARD_AUTH_MODE: 'oidc', WARDBOARD_GOOGLE_CLIENT_ID: 'only-id' },
+      { ...validEnv, WARDBOARD_AUTH_MODE: 'oidc', WARDBOARD_GOOGLE_CLIENT_SECRET: 'only-secret' },
+      {
+        ...validEnv,
+        WARDBOARD_AUTH_MODE: 'oidc',
+        WARDBOARD_GOOGLE_CLIENT_ID: 'id',
+        WARDBOARD_GOOGLE_CLIENT_SECRET: 'secret',
+        WARDBOARD_GOOGLE_ISSUER: 'ftp://invalid.example',
+      },
+    ]) {
+      const error = capture(() => parseConfig(env));
+      expect(error).toBeInstanceOf(ConfigError);
+      const message = error instanceof ConfigError ? error.message : '';
+      expect(message).toMatch(/WARDBOARD_GOOGLE_/);
+    }
+  });
+
+  it('oidc mode parses Apple provider, normalizes escaped newlines in PEM, and rejects partial Apple config', () => {
+    const escapedPem = '-----BEGIN PRIVATE KEY-----\\nLINE1\\nLINE2\\n-----END PRIVATE KEY-----\\n';
+    const expectedPem = '-----BEGIN PRIVATE KEY-----\nLINE1\nLINE2\n-----END PRIVATE KEY-----';
+
+    const appleCfg = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_APPLE_CLIENT_ID: 'com.example.wardboard',
+      WARDBOARD_APPLE_TEAM_ID: 'TEAM123456',
+      WARDBOARD_APPLE_KEY_ID: 'KEY1234567',
+      WARDBOARD_APPLE_PRIVATE_KEY: escapedPem,
+    });
+    expect(appleCfg.authMode).toBe('oidc');
+    expect(appleCfg.oidc).toEqual({
+      apple: {
+        clientId: 'com.example.wardboard',
+        teamId: 'TEAM123456',
+        keyId: 'KEY1234567',
+        privateKey: expectedPem,
+        issuer: 'https://appleid.apple.com',
+      },
+      sessionTtlSeconds: 1209600,
+    });
+
+    const rawMultiline = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_APPLE_CLIENT_ID: 'com.example.wardboard',
+      WARDBOARD_APPLE_TEAM_ID: 'TEAM123456',
+      WARDBOARD_APPLE_KEY_ID: 'KEY1234567',
+      WARDBOARD_APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\r\nLINE1\r\n-----END PRIVATE KEY-----\r\n',
+      WARDBOARD_APPLE_ISSUER: 'http://127.0.0.1:9998/',
+    });
+    expect(rawMultiline.oidc?.apple?.privateKey).toBe(
+      '-----BEGIN PRIVATE KEY-----\nLINE1\n-----END PRIVATE KEY-----',
+    );
+    expect(rawMultiline.oidc?.apple?.issuer).toBe('http://127.0.0.1:9998');
+
+    const fullApple = {
+      WARDBOARD_APPLE_CLIENT_ID: 'com.example.wardboard',
+      WARDBOARD_APPLE_TEAM_ID: 'TEAM123456',
+      WARDBOARD_APPLE_KEY_ID: 'KEY1234567',
+      WARDBOARD_APPLE_PRIVATE_KEY: expectedPem,
+    };
+    for (const omitKey of Object.keys(fullApple) as Array<keyof typeof fullApple>) {
+      const partialApple = Object.fromEntries(
+        Object.entries(fullApple).filter(([key]) => key !== omitKey),
+      );
+      const partial: Record<string, string> = {
+        ...validEnv,
+        WARDBOARD_AUTH_MODE: 'oidc',
+        ...partialApple,
+      };
+      const error = capture(() => parseConfig(partial));
+      expect(error, `missing ${omitKey}`).toBeInstanceOf(ConfigError);
+      const message = error instanceof ConfigError ? error.message : '';
+      expect(message, `missing ${omitKey}`).toContain(omitKey);
+    }
+
+    const badAppleIssuer = capture(() =>
+      parseConfig({
+        ...validEnv,
+        WARDBOARD_AUTH_MODE: 'oidc',
+        ...fullApple,
+        WARDBOARD_APPLE_ISSUER: 'not-a-url',
+      }),
+    );
+    expect(badAppleIssuer).toBeInstanceOf(ConfigError);
+    expect(badAppleIssuer instanceof ConfigError ? badAppleIssuer.message : '').toContain(
+      'WARDBOARD_APPLE_ISSUER',
+    );
+
+    const bothProviders = parseConfig({
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_GOOGLE_CLIENT_ID: 'gid',
+      WARDBOARD_GOOGLE_CLIENT_SECRET: 'gsec',
+      ...fullApple,
+    });
+    expect(bothProviders.oidc?.google?.clientId).toBe('gid');
+    expect(bothProviders.oidc?.apple?.clientId).toBe('com.example.wardboard');
+  });
+
+  it('oidc mode validates WARDBOARD_SESSION_TTL_SECONDS bounds', () => {
+    const baseOidc = {
+      ...validEnv,
+      WARDBOARD_AUTH_MODE: 'oidc',
+      WARDBOARD_GOOGLE_CLIENT_ID: 'gid',
+      WARDBOARD_GOOGLE_CLIENT_SECRET: 'gsec',
+    };
+
+    expect(parseConfig(baseOidc).oidc?.sessionTtlSeconds).toBe(1209600);
+    expect(parseConfig({ ...baseOidc, WARDBOARD_SESSION_TTL_SECONDS: '1' }).oidc?.sessionTtlSeconds).toBe(1);
+    expect(
+      parseConfig({ ...baseOidc, WARDBOARD_SESSION_TTL_SECONDS: '7776000' }).oidc?.sessionTtlSeconds,
+    ).toBe(7776000);
+
+    for (const invalid of ['0', '-10', '1.5', 'abc', '', '7776001']) {
+      const error = capture(() =>
+        parseConfig({
+          ...baseOidc,
+          WARDBOARD_SESSION_TTL_SECONDS: invalid,
+        }),
+      );
+      expect(error, JSON.stringify(invalid)).toBeInstanceOf(ConfigError);
+      const message = error instanceof ConfigError ? error.message : '';
+      expect(message, JSON.stringify(invalid)).toContain('WARDBOARD_SESSION_TTL_SECONDS');
+    }
+  });
 });
 
 describe('loadPhotoCollector', () => {

@@ -221,3 +221,12 @@ export function authenticate(
   }
   return result;
 }
+
+export {
+  SESSION_COOKIE_NAME,
+  createSessionStore,
+  sessionCookieIdentityProvider,
+  type CreatedSession,
+  type SessionRecord,
+  type SessionStore,
+} from './session.ts';

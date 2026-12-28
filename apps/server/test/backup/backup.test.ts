@@ -788,4 +788,86 @@ describe('backup', () => {
     expect(sawStagingOnDisk).toBe(true);
     expect(await dotFiles(target.dataDir)).toEqual([]);
   });
+
+  it('backup omits auth_sessions rows, restore clears sessions, and user_identities + invite_links survive intact', async () => {
+    const source = await makeData();
+    insertUser(source.db, 'admin-1', 'admin@example.test', 'admin');
+    insertUser(source.db, 'editor-1', 'editor@example.test', 'editor');
+
+    // Seed user_identities, invite_links, and an active auth_session with a distinct canary hash
+    source.db
+      .prepare(
+        `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+         VALUES ('ui-admin', 'admin-1', 'google', 'google-sub-admin', 'admin@example.test', ?)`,
+      )
+      .run(CLOCK_ISO);
+    source.db
+      .prepare(
+        `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+         VALUES ('il-1', 'invite-hash-preserved-001', 'Counselor Link', 'admin-1', ?, '2026-07-08T15:04:05.000Z')`,
+      )
+      .run(CLOCK_ISO);
+    const sessionCanaryHash = 'deadbeef'.repeat(8);
+    source.db
+      .prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+         VALUES (?, 'admin-1', ?, '2026-07-15T15:04:05.000Z', NULL)`,
+      )
+      .run(sessionCanaryHash, CLOCK_ISO);
+
+    const archive = await createBackup(source.dataDir, clock);
+
+    // Backup archive SQLite must contain zero auth_sessions rows and zero canary hash bytes
+    const entries = mustRead(archive);
+    const snapBytes = sqliteEntry(entries);
+    expect(snapBytes.includes(Buffer.from(sessionCanaryHash, 'utf8'))).toBe(false);
+    const snapFile = path.join(source.root, 'inspect-backup.sqlite');
+    await writeFile(snapFile, snapBytes);
+    const snapDb = new DatabaseSync(snapFile, { readOnly: true });
+    try {
+      expect(countOf(snapDb, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0);
+      expect(countOf(snapDb, 'SELECT COUNT(*) AS n FROM user_identities')).toBe(1);
+      expect(countOf(snapDb, 'SELECT COUNT(*) AS n FROM invite_links')).toBe(1);
+    } finally {
+      snapDb.close();
+      await rm(snapFile, { force: true });
+    }
+
+    // Target has an existing pre-restore session that must be cleared on restore
+    const target = await makeData();
+    insertUser(target.db, 'admin-1', 'admin@example.test', 'admin');
+    target.db
+      .prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+         VALUES (?, 'admin-1', ?, '2026-07-15T15:04:05.000Z', NULL)`,
+      )
+      .run('cafebabe'.repeat(8), CLOCK_ISO);
+
+    const restored = await restoreBackup(target.db, target.dataDir, archive, { mode: 'apply' });
+    expect(restored.ok).toBe(true);
+    expect(countOf(target.db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0);
+    expect(target.db.prepare('SELECT * FROM user_identities ORDER BY id').all()).toEqual(
+      source.db.prepare('SELECT * FROM user_identities ORDER BY id').all(),
+    );
+    expect(target.db.prepare('SELECT * FROM invite_links ORDER BY id').all()).toEqual(
+      source.db.prepare('SELECT * FROM invite_links ORDER BY id').all(),
+    );
+
+    // Even if a crafted/legacy archive contains auth_sessions rows, restore must NOT import them
+    const craftedSqlite = await editSqlite(source.root, snapBytes, (db) => {
+      db.prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+         VALUES (?, 'admin-1', ?, '2026-07-15T15:04:05.000Z', NULL)`,
+      ).run('12345678'.repeat(8), CLOCK_ISO);
+    });
+    const craftedArchive = writeTar(replaceEntry(entries, 'wardboard.sqlite', craftedSqlite));
+    const target2 = await makeData();
+    const restoredCrafted = await restoreBackup(target2.db, target2.dataDir, craftedArchive, {
+      mode: 'apply',
+    });
+    expect(restoredCrafted.ok).toBe(true);
+    expect(countOf(target2.db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0);
+    expect(countOf(target2.db, 'SELECT COUNT(*) AS n FROM user_identities')).toBe(1);
+    expect(countOf(target2.db, 'SELECT COUNT(*) AS n FROM invite_links')).toBe(1);
+  });
 });

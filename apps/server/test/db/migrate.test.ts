@@ -10,6 +10,7 @@ const tempDirs: string[] = [];
 
 const EXPECTED_TABLES = [
   'approvals',
+  'auth_sessions',
   'board_groups',
   'boards',
   'calling_affinities',
@@ -19,6 +20,7 @@ const EXPECTED_TABLES = [
   'dugout_inclusions',
   'external_callings',
   'invitations',
+  'invite_links',
   'member_tags',
   'members',
   'oversight',
@@ -27,6 +29,7 @@ const EXPECTED_TABLES = [
   'schema_migrations',
   'settings',
   'tags',
+  'user_identities',
   'users',
 ];
 

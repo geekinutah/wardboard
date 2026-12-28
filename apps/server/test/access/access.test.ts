@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,10 +8,11 @@ import {
   createAccess,
   type Access,
   type AccessResult,
+  type OidcClaim,
   type User,
 } from '../../src/access/index.ts';
 import { databasePath, migrate, openDatabase } from '../../src/db/index.ts';
-import type { Identity } from '../../src/identity/index.ts';
+import { createSessionStore, type Identity } from '../../src/identity/index.ts';
 
 const TIMESTAMP = '2026-01-02T03:04:05.000Z';
 const OLD_CREATED_AT = '2020-01-01T00:00:00.000Z';
@@ -29,6 +31,8 @@ afterEach(async () => {
 type Harness = {
   access: Access;
   db: DatabaseSync;
+  advanceSeconds: (seconds: number) => void;
+  clock: () => Date;
 };
 
 async function harness(): Promise<Harness> {
@@ -37,16 +41,21 @@ async function harness(): Promise<Harness> {
   const db = openDatabase(databasePath(dir));
   databases.push(db);
   migrate(db);
+  let nowMs = new Date(TIMESTAMP).getTime();
+  const clock = () => new Date(nowMs);
+  const advanceSeconds = (seconds: number) => {
+    nowMs += seconds * 1000;
+  };
   let nextId = 0;
   const access = createAccess(
     db,
-    () => new Date(TIMESTAMP),
+    clock,
     () => {
       nextId += 1;
       return `id-${String(nextId)}`;
     },
   );
-  return { access, db };
+  return { access, db, advanceSeconds, clock };
 }
 
 function identity(login: string, displayName: string): Identity {
@@ -521,6 +530,367 @@ describe('access service', () => {
     expect(userByLogin(access, 'member@example.test')).toMatchObject({
       role: 'admin',
       revokedAt: TIMESTAMP,
+    });
+  });
+
+  it('resolveOidcIdentity binds bootstrapped admin on verified email and resolves by (provider, subject) even if email changes', async () => {
+    const { access, db } = await harness();
+    access.bootstrapAdmin('mike@example.test');
+    const admin = userByLogin(access, 'mike@example.test');
+
+    // Unverified email matching admin MUST NOT bind to admin
+    const unverifiedAttempt = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'google-attacker',
+      email: 'mike@example.test',
+      emailVerified: false,
+      displayName: 'Attacker',
+    });
+    expect(unverifiedAttempt).toEqual({ ok: false, reason: 'uninvited' });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM user_identities').get()?.['n']).toBe(0);
+
+    // Verified email binds bootstrapped admin
+    const firstSignIn = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'google-mike-sub',
+      email: 'Mike@Example.TEST',
+      emailVerified: true,
+      displayName: 'Mike Wilson',
+    });
+    expect(firstSignIn).toEqual({
+      ok: true,
+      user: {
+        ...admin,
+        displayName: 'Mike Wilson',
+      },
+    });
+
+    // Subsequent sign-in resolves by (provider, subject) even if email changes
+    const changedEmail = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'google-mike-sub',
+      email: 'mike.renamed@example.test',
+      emailVerified: true,
+      displayName: 'Michael Wilson',
+    });
+    expect(changedEmail).toEqual({
+      ok: true,
+      user: {
+        ...admin,
+        displayName: 'Michael Wilson',
+      },
+    });
+
+    // Another subject on the same provider claiming Mike's verified email is rejected with already_bound
+    const hijackAttempt = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'google-other-sub',
+      email: 'mike@example.test',
+      emailVerified: true,
+      displayName: 'Other Google Account',
+    });
+    expect(hijackAttempt).toEqual({ ok: false, reason: 'already_bound' });
+  });
+
+  it('resolveOidcIdentity rejects unverified email against email invitations and accepts verified email invitations', async () => {
+    const { access } = await harness();
+    access.bootstrapAdmin('admin@example.test');
+    const admin = userByLogin(access, 'admin@example.test');
+    expectValue(access.invite(admin.id, 'counselor@example.test'));
+
+    const unverified = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'g-coun',
+      email: 'counselor@example.test',
+      emailVerified: false,
+      displayName: 'Counselor',
+    });
+    expect(unverified).toEqual({ ok: false, reason: 'uninvited' });
+    expect(access.listInvitations()).toHaveLength(1);
+
+    const verified = access.resolveOidcIdentity({
+      provider: 'google',
+      subject: 'g-coun',
+      email: 'counselor@example.test',
+      emailVerified: true,
+      displayName: 'First Counselor',
+    });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+    expect(verified.user).toMatchObject({
+      login: 'counselor@example.test',
+      displayName: 'First Counselor',
+      role: 'editor',
+      revokedAt: null,
+    });
+    expect(access.listInvitations()).toEqual([]);
+  });
+
+  it('resolveOidcIdentity redeems single-use invite links atomically for Apple Hide My Email and null email, and rejects reuse/expiry/revocation', async () => {
+    const { access, db, advanceSeconds } = await harness();
+    access.bootstrapAdmin('admin@example.test');
+    const admin = userByLogin(access, 'admin@example.test');
+
+    // Create invite link (only SHA-256 hash stored; listInviteLinks never exposes token_hash)
+    const created = expectValue(access.createInviteLink(admin.id, '  Counselor 1 (Apple)  '));
+    expect(created.link).toMatchObject({
+      label: 'Counselor 1 (Apple)',
+      invitedBy: admin.id,
+      createdAt: TIMESTAMP,
+      expiresAt: new Date(new Date(TIMESTAMP).getTime() + 604800 * 1000).toISOString(),
+      usedBy: null,
+      usedAt: null,
+      revokedAt: null,
+    });
+    const storedHash = db
+      .prepare('SELECT token_hash FROM invite_links WHERE id = ?')
+      .get(created.link.id)?.['token_hash'];
+    expect(storedHash).toBe(createHash('sha256').update(created.token, 'utf8').digest('hex'));
+    expect(storedHash).not.toBe(created.token);
+
+    const listed = expectValue(access.listInviteLinks(admin.id));
+    expect(listed).toEqual([created.link]);
+    expect('token_hash' in (listed[0] ?? {})).toBe(false);
+    expect('tokenHash' in (listed[0] ?? {})).toBe(false);
+
+    // Apple Hide My Email signs in with invite token
+    const relayClaim: OidcClaim = {
+      provider: 'apple',
+      subject: 'apple-sub-relay',
+      email: 'xyz@privaterelay.appleid.com',
+      emailVerified: true,
+      displayName: 'Brother Relay',
+    };
+    const redeemed = access.resolveOidcIdentity(relayClaim, created.token);
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+    expect(redeemed.user).toMatchObject({
+      login: 'xyz@privaterelay.appleid.com',
+      displayName: 'Brother Relay',
+      role: 'editor',
+      revokedAt: null,
+    });
+
+    // Second redemption with the same single-use token MUST fail with invalid_invite
+    const secondAttempt = access.resolveOidcIdentity(
+      {
+        provider: 'google',
+        subject: 'g-second',
+        email: 'second@example.test',
+        emailVerified: true,
+        displayName: 'Second Caller',
+      },
+      created.token,
+    );
+    expect(secondAttempt).toEqual({ ok: false, reason: 'invalid_invite' });
+
+    // Apple user logs back in later without email or displayName (Apple only sends those on first login)
+    const repeatApple = access.resolveOidcIdentity({
+      provider: 'apple',
+      subject: 'apple-sub-relay',
+      email: null,
+      emailVerified: false,
+      displayName: '',
+    });
+    expect(repeatApple).toEqual({
+      ok: true,
+      user: redeemed.user,
+    });
+
+    // Null email with a fresh invite link synthesizes deterministic oidc:apple:... login and logs back in
+    const nullEmailInvite = expectValue(access.createInviteLink(admin.id, 'No Email User', 3600));
+    const nullEmailRedeemed = access.resolveOidcIdentity(
+      {
+        provider: 'apple',
+        subject: 'apple-sub-nomail',
+        email: null,
+        emailVerified: false,
+        displayName: 'Sister Null',
+      },
+      nullEmailInvite.token,
+    );
+    expect(nullEmailRedeemed.ok).toBe(true);
+    if (!nullEmailRedeemed.ok) return;
+    expect(nullEmailRedeemed.user).toMatchObject({
+      login: 'oidc:apple:apple-sub-nomail',
+      displayName: 'Sister Null',
+      role: 'editor',
+      revokedAt: null,
+    });
+    expect(
+      access.resolveOidcIdentity({
+        provider: 'apple',
+        subject: 'apple-sub-nomail',
+        email: null,
+        emailVerified: false,
+        displayName: '',
+      }),
+    ).toEqual({ ok: true, user: nullEmailRedeemed.user });
+
+    // Revoked invite link is rejected
+    const toRevoke = expectValue(access.createInviteLink(admin.id, 'Revoked Link', 3600));
+    expect(access.revokeInviteLink(admin.id, toRevoke.link.id)).toEqual({ ok: true, value: undefined });
+    expect(access.revokeInviteLink(admin.id, toRevoke.link.id)).toEqual({ ok: false, code: 'revoked' });
+    expect(
+      access.resolveOidcIdentity(
+        {
+          provider: 'google',
+          subject: 'g-rev-link',
+          email: 'revlink@example.test',
+          emailVerified: true,
+          displayName: 'Rev Link',
+        },
+        toRevoke.token,
+      ),
+    ).toEqual({ ok: false, reason: 'invalid_invite' });
+
+    // Expired invite link is rejected
+    const expiring = expectValue(access.createInviteLink(admin.id, 'Short Link', 60));
+    advanceSeconds(60);
+    expect(
+      access.resolveOidcIdentity(
+        {
+          provider: 'google',
+          subject: 'g-exp-link',
+          email: 'explink@example.test',
+          emailVerified: true,
+          displayName: 'Exp Link',
+        },
+        expiring.token,
+      ),
+    ).toEqual({ ok: false, reason: 'invalid_invite' });
+
+    // Uninvited stranger without invite link returns uninvited
+    expect(
+      access.resolveOidcIdentity({
+        provider: 'google',
+        subject: 'g-stranger',
+        email: 'stranger@example.test',
+        emailVerified: true,
+        displayName: 'Stranger',
+      }),
+    ).toEqual({ ok: false, reason: 'uninvited' });
+
+    // Revoking an already-used invite link returns 'used'
+    expect(access.revokeInviteLink(admin.id, created.link.id)).toEqual({ ok: false, code: 'used' });
+
+    // Unverified email matching admin even with a valid invite link creates a separate editor, never binds admin
+    const separateInvite = expectValue(access.createInviteLink(admin.id, 'Unverified Test'));
+    const unverifiedWithInvite = access.resolveOidcIdentity(
+      {
+        provider: 'google',
+        subject: 'g-unverified-with-invite',
+        email: 'admin@example.test',
+        emailVerified: false,
+        displayName: 'Not Admin',
+      },
+      separateInvite.token,
+    );
+    expect(unverifiedWithInvite.ok).toBe(true);
+    if (!unverifiedWithInvite.ok) return;
+    expect(unverifiedWithInvite.user.id).not.toBe(admin.id);
+    expect(unverifiedWithInvite.user.role).toBe('editor');
+    expect(unverifiedWithInvite.user.login).toBe('oidc:google:g-unverified-with-invite');
+  });
+
+  it('revokeUser immediately revokes all active auth_sessions for that user and blocks OIDC sign-in until re-invited', async () => {
+    const { access, db, clock } = await harness();
+    access.bootstrapAdmin('admin@example.test');
+    const admin = userByLogin(access, 'admin@example.test');
+    const sessions = createSessionStore(db, clock);
+
+    const link = expectValue(access.createInviteLink(admin.id, 'Editor Invite'));
+    const editorRes = access.resolveOidcIdentity(
+      {
+        provider: 'google',
+        subject: 'g-editor-rev',
+        email: 'editor@example.test',
+        emailVerified: true,
+        displayName: 'Editor User',
+      },
+      link.token,
+    );
+    expect(editorRes.ok).toBe(true);
+    if (!editorRes.ok) return;
+    const editor = editorRes.user;
+
+    const adminSession = sessions.createSession(admin.id, 3600);
+    const editorSession1 = sessions.createSession(editor.id, 3600);
+    const editorSession2 = sessions.createSession(editor.id, 3600);
+
+    expect(access.revokeUser(admin.id, editor.id)).toEqual({ ok: true, value: undefined });
+
+    // Editor sessions are revoked immediately in auth_sessions; admin session stays active
+    const editorSessionRows = db
+      .prepare('SELECT revoked_at FROM auth_sessions WHERE user_id = ?')
+      .all(editor.id);
+    expect(editorSessionRows).toHaveLength(2);
+    expect(editorSessionRows.every((row) => row['revoked_at'] === TIMESTAMP)).toBe(true);
+    expect(sessions.lookupSession(editorSession1.token)).toBeNull();
+    expect(sessions.lookupSession(editorSession2.token)).toBeNull();
+    expect(sessions.lookupSession(adminSession.token)?.userId).toBe(admin.id);
+
+    // Revoked bound user is refused with 'revoked'
+    expect(
+      access.resolveOidcIdentity({
+        provider: 'google',
+        subject: 'g-editor-rev',
+        email: 'editor@example.test',
+        emailVerified: true,
+        displayName: 'Editor User',
+      }),
+    ).toEqual({ ok: false, reason: 'revoked' });
+
+    // Re-inviting with a fresh invite link re-admits them as editor
+    const reInvite = expectValue(access.createInviteLink(admin.id, 'Re-admit Editor'));
+    const reactivated = access.resolveOidcIdentity(
+      {
+        provider: 'google',
+        subject: 'g-editor-rev',
+        email: 'editor@example.test',
+        emailVerified: true,
+        displayName: 'Editor Returned',
+      },
+      reInvite.token,
+    );
+    expect(reactivated).toEqual({
+      ok: true,
+      user: {
+        ...editor,
+        displayName: 'Editor Returned',
+        role: 'editor',
+        revokedAt: null,
+      },
+    });
+  });
+
+  it('editor cannot create, list, or revoke invite links, and invalid label/ttl are rejected', async () => {
+    const { access } = await harness();
+    access.bootstrapAdmin('admin@example.test');
+    const admin = userByLogin(access, 'admin@example.test');
+    expectValue(access.invite(admin.id, 'editor@example.test'));
+    const editor = expectUser(access.resolve(identity('editor@example.test', 'Editor')));
+    const created = expectValue(access.createInviteLink(admin.id, 'Valid Label'));
+
+    expect(access.createInviteLink(editor.id, 'Blocked')).toEqual({ ok: false, code: 'forbidden' });
+    expect(access.listInviteLinks(editor.id)).toEqual({ ok: false, code: 'forbidden' });
+    expect(access.revokeInviteLink(editor.id, created.link.id)).toEqual({
+      ok: false,
+      code: 'forbidden',
+    });
+
+    // Label and TTL validation
+    expect(access.createInviteLink(admin.id, '   ')).toEqual({ ok: false, code: 'invalid_label' });
+    expect(access.createInviteLink(admin.id, 'a'.repeat(121))).toEqual({
+      ok: false,
+      code: 'invalid_label',
+    });
+    expect(access.createInviteLink(admin.id, 'Ok', 0)).toEqual({ ok: false, code: 'invalid_ttl' });
+    expect(access.createInviteLink(admin.id, 'Ok', -5)).toEqual({ ok: false, code: 'invalid_ttl' });
+    expect(access.createInviteLink(admin.id, 'Ok', 1.5)).toEqual({ ok: false, code: 'invalid_ttl' });
+    expect(access.revokeInviteLink(admin.id, 'no-such-link')).toEqual({
+      ok: false,
+      code: 'not_found',
     });
   });
 });

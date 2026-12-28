@@ -244,6 +244,21 @@ function schemaOfFile(file: string): number {
   }
 }
 
+function scrubAuthSessionsFromSnapshot(file: string): void {
+  const db = new DatabaseSync(file);
+  try {
+    const table = db
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_sessions'`)
+      .get();
+    if (table !== undefined) {
+      db.exec('DELETE FROM auth_sessions');
+      db.exec('VACUUM');
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export async function createBackup(dataDir: string, clock: () => Date): Promise<Buffer> {
   const createdAt = clock().toISOString();
   const snapshot = path.join(dataDir, `.backup-${randomBytes(16).toString('hex')}.sqlite`);
@@ -251,6 +266,7 @@ export async function createBackup(dataDir: string, clock: () => Date): Promise<
   try {
     // VACUUM INTO writes a committed snapshot. The live file and its WAL are never copied.
     live.prepare('VACUUM INTO ?').run(snapshot);
+    scrubAuthSessionsFromSnapshot(snapshot);
     const sqlite = await readFile(snapshot);
     const schemaVersion = schemaOfFile(snapshot);
     const photos = await listPhotos(dataDir);
@@ -433,6 +449,7 @@ function applySnapshot(
       db.exec(`DELETE FROM main.${quoteIdent(table)}`);
     }
     for (const table of tables) {
+      if (table === 'auth_sessions') continue;
       const list = columnNames(db, table).map((column) => quoteIdent(column)).join(', ');
       db.exec(
         `INSERT INTO main.${quoteIdent(table)} (${list}) SELECT ${list} FROM restore_src.${quoteIdent(table)}`,

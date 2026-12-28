@@ -531,4 +531,111 @@ describe('schema', () => {
       ).run(structure.callingGroupId);
     }).toThrow(/UNIQUE constraint failed/i);
   });
+
+  it('migration 005: creates user_identities, auth_sessions, and invite_links with constraints and FK cascades', () => {
+    const db = migratedDb();
+    expect(tableNames(db)).toEqual(
+      expect.arrayContaining(['user_identities', 'auth_sessions', 'invite_links']),
+    );
+
+    insertUser(db, 'user-ada');
+    insertUser(db, 'user-bea');
+
+    // user_identities: valid google and apple bindings, nullable email
+    db.prepare(
+      `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+       VALUES ('ui-1', 'user-ada', 'google', 'sub-1', 'ada@example.test', ?)`,
+    ).run(NOW);
+    db.prepare(
+      `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+       VALUES ('ui-2', 'user-ada', 'apple', 'sub-1', NULL, ?)`,
+    ).run(NOW);
+
+    // UNIQUE (provider, subject)
+    expect(() => {
+      db.prepare(
+        `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+         VALUES ('ui-dup', 'user-bea', 'google', 'sub-1', 'bea@example.test', ?)`,
+      ).run(NOW);
+    }).toThrow(/UNIQUE constraint failed/i);
+
+    // CHECK (provider IN ('google', 'apple'))
+    expect(() => {
+      db.prepare(
+        `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+         VALUES ('ui-bad-prov', 'user-bea', 'github', 'sub-2', NULL, ?)`,
+      ).run(NOW);
+    }).toThrow(/CHECK constraint failed/i);
+
+    // CHECK (length(trim(subject)) > 0)
+    expect(() => {
+      db.prepare(
+        `INSERT INTO user_identities (id, user_id, provider, subject, email, created_at)
+         VALUES ('ui-empty-sub', 'user-bea', 'google', '   ', NULL, ?)`,
+      ).run(NOW);
+    }).toThrow(/CHECK constraint failed/i);
+
+    // auth_sessions: FK and user_id index
+    db.prepare(
+      `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+       VALUES ('hash-ada-1', 'user-ada', ?, '2026-04-15T00:00:00.000Z', NULL)`,
+    ).run(NOW);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+         VALUES ('hash-missing-user', 'no-such-user', ?, '2026-04-15T00:00:00.000Z', NULL)`,
+      ).run(NOW);
+    }).toThrow(/FOREIGN KEY constraint failed/i);
+
+    const sessionIndexes = db
+      .prepare(`PRAGMA index_list(auth_sessions)`)
+      .all()
+      .map((row) => row['name']);
+    expect(sessionIndexes.some((name) => typeof name === 'string' && /user_id/i.test(name))).toBe(true);
+
+    // ON DELETE CASCADE from users to user_identities and auth_sessions
+    db.prepare(`DELETE FROM users WHERE id = 'user-ada'`).run();
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM user_identities WHERE user_id = 'user-ada'`).get()?.['n'],
+    ).toBe(0);
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = 'user-ada'`).get()?.['n'],
+    ).toBe(0);
+
+    // invite_links constraints: unique token_hash, non-empty label <= 120, FKs
+    const maxLabel = 'a'.repeat(120);
+    db.prepare(
+      `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+       VALUES ('il-1', 'invite-hash-1', ?, 'user-bea', ?, '2026-04-08T00:00:00.000Z')`,
+    ).run(maxLabel, NOW);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+         VALUES ('il-dup', 'invite-hash-1', 'Second', 'user-bea', ?, '2026-04-08T00:00:00.000Z')`,
+      ).run(NOW);
+    }).toThrow(/UNIQUE constraint failed/i);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+         VALUES ('il-empty', 'invite-hash-2', '   ', 'user-bea', ?, '2026-04-08T00:00:00.000Z')`,
+      ).run(NOW);
+    }).toThrow(/CHECK constraint failed/i);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+         VALUES ('il-long', 'invite-hash-3', ?, 'user-bea', ?, '2026-04-08T00:00:00.000Z')`,
+      ).run('a'.repeat(121), NOW);
+    }).toThrow(/CHECK constraint failed/i);
+
+    expect(() => {
+      db.prepare(
+        `INSERT INTO invite_links (id, token_hash, label, invited_by, created_at, expires_at)
+         VALUES ('il-bad-fk', 'invite-hash-4', 'Valid', 'missing-user', ?, '2026-04-08T00:00:00.000Z')`,
+      ).run(NOW);
+    }).toThrow(/FOREIGN KEY constraint failed/i);
+  });
 });

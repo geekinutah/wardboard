@@ -1,13 +1,27 @@
-export { ConfigError, parseConfig, type Config } from './config.ts';
+export {
+  ConfigError,
+  parseConfig,
+  type AppleOidcConfig,
+  type AuthMode,
+  type Config,
+  type GoogleOidcConfig,
+  type OidcConfig,
+} from './config.ts';
 export { startServer, isLoopbackHost, type RunningServer, type StartServerOptions } from './server.ts';
 export {
+  SESSION_COOKIE_NAME,
   authenticate,
+  createSessionStore,
   fixtureIdentityProvider,
   getAuthenticatedIdentity,
+  sessionCookieIdentityProvider,
   tailscaleIdentityProvider,
+  type CreatedSession,
   type Identity,
   type IdentityProvider,
   type IdentityResult,
+  type SessionRecord,
+  type SessionStore,
 } from './identity/index.ts';
 export {
   createAccess,
@@ -16,6 +30,10 @@ export {
   type AccessErrorCode,
   type AccessResult,
   type Invitation,
+  type InviteLink,
+  type OidcClaim,
+  type OidcProviderName,
+  type OidcResolveResult,
   type Role,
   type User,
 } from './access/index.ts';

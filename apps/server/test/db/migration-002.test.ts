@@ -5,6 +5,7 @@ import { type DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDatabase } from '../../src/db/index.ts';
 import { initialMigration } from '../../src/db/migrations/001-initial.ts';
+import { boardPersistenceMigration } from '../../src/db/migrations/002-board-persistence.ts';
 
 const NOW = '2026-04-01T00:00:00.000Z';
 const databases: DatabaseSync[] = [];
@@ -74,10 +75,10 @@ describe('migration 002', () => {
   it('002 keeps the table list', () => {
     const onlyInitial = fileDb();
     migrate(onlyInitial, [initialMigration]);
-    const fullyMigrated = fileDb();
-    migrate(fullyMigrated);
+    const migratedTo002 = fileDb();
+    migrate(migratedTo002, [initialMigration, boardPersistenceMigration]);
 
-    expect(tableNames(fullyMigrated)).toEqual(tableNames(onlyInitial));
+    expect(tableNames(migratedTo002)).toEqual(tableNames(onlyInitial));
   });
 
   it('002 preserves existing oversight rows', () => {

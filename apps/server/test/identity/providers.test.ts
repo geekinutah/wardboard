@@ -1,7 +1,13 @@
+import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { migrate, openDatabase } from '../../src/db/index.ts';
 import {
+  SESSION_COOKIE_NAME,
+  createSessionStore,
   fixtureIdentityProvider,
+  sessionCookieIdentityProvider,
   tailscaleIdentityProvider,
   type Identity,
 } from '../../src/index.ts';
@@ -281,5 +287,177 @@ describe('fixtureIdentityProvider', () => {
       ok: false,
       reason: 'missing',
     });
+  });
+});
+
+describe('sessionCookieIdentityProvider and session store', () => {
+  const openDbs: DatabaseSync[] = [];
+
+  afterEach(() => {
+    for (const db of openDbs.splice(0)) {
+      db.close();
+    }
+  });
+
+  function setupSessionHarness(initialIso = '2026-08-01T12:00:00.000Z') {
+    const db = openDatabase(':memory:');
+    openDbs.push(db);
+    migrate(db);
+    let nowMs = new Date(initialIso).getTime();
+    const clock = () => new Date(nowMs);
+    const advanceSeconds = (seconds: number) => {
+      nowMs += seconds * 1000;
+    };
+    const sessions = createSessionStore(db, clock);
+    const provider = sessionCookieIdentityProvider(sessions);
+    return { db, sessions, provider, clock, advanceSeconds };
+  }
+
+  function insertUser(
+    db: DatabaseSync,
+    id: string,
+    login: string,
+    displayName: string,
+    revokedAt: string | null = null,
+  ): void {
+    db.prepare(
+      `INSERT INTO users (id, login, display_name, role, created_at, revoked_at)
+       VALUES (?, ?, ?, 'editor', '2026-08-01T00:00:00.000Z', ?)`,
+    ).run(id, login, displayName, revokedAt);
+  }
+
+  it('authenticates valid session cookie and never stores plaintext token in auth_sessions', () => {
+    const { db, sessions, provider } = setupSessionHarness();
+    insertUser(db, 'u-alice', 'alice@example.test', 'Alice Example');
+
+    const created = sessions.createSession('u-alice', 3600);
+    expect(created.token).toMatch(/^[A-Za-z0-9_-]{32,}$/);
+    expect(created.expiresAt).toBe('2026-08-01T13:00:00.000Z');
+
+    // Verify plaintext token is NEVER stored in auth_sessions; only SHA-256 hex hash is stored.
+    const expectedHash = createHash('sha256').update(created.token, 'utf8').digest('hex');
+    const rows = db.prepare('SELECT token_hash, user_id, expires_at, revoked_at FROM auth_sessions').all();
+    expect(rows).toEqual([
+      {
+        token_hash: expectedHash,
+        user_id: 'u-alice',
+        expires_at: '2026-08-01T13:00:00.000Z',
+        revoked_at: null,
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(created.token);
+
+    const req = makeRequest(['Cookie', `theme=light; ${SESSION_COOKIE_NAME}=${created.token}; other=1`]);
+    expect(provider.identify(req)).toEqual({
+      ok: true,
+      identity: {
+        login: 'alice@example.test',
+        displayName: 'Alice Example',
+      },
+    });
+  });
+
+  it('rejects missing, unknown, expired, revoked-session, and revoked-user cookies as missing', () => {
+    const { db, sessions, provider, advanceSeconds } = setupSessionHarness();
+    insertUser(db, 'u-alice', 'alice@example.test', 'Alice Example');
+    insertUser(db, 'u-bob', 'bob@example.test', 'Bob Example');
+
+    // Missing Cookie header / missing session cookie
+    expect(provider.identify(makeRequest([]))).toEqual({ ok: false, reason: 'missing' });
+    expect(provider.identify(makeRequest(['Cookie', 'other=value']))).toEqual({
+      ok: false,
+      reason: 'missing',
+    });
+
+    // Unknown session token
+    expect(
+      provider.identify(makeRequest(['Cookie', `${SESSION_COOKIE_NAME}=unknown_session_token_12345`])),
+    ).toEqual({ ok: false, reason: 'missing' });
+
+    // Expired session (at exact expiry boundary and past)
+    const expSession = sessions.createSession('u-alice', 60);
+    advanceSeconds(60);
+    expect(
+      provider.identify(makeRequest(['Cookie', `${SESSION_COOKIE_NAME}=${expSession.token}`])),
+    ).toEqual({ ok: false, reason: 'missing' });
+
+    // Revoked session
+    const revSession = sessions.createSession('u-alice', 3600);
+    expect(provider.identify(makeRequest(['Cookie', `${SESSION_COOKIE_NAME}=${revSession.token}`])).ok).toBe(
+      true,
+    );
+    sessions.revokeSession(revSession.token);
+    expect(
+      provider.identify(makeRequest(['Cookie', `${SESSION_COOKIE_NAME}=${revSession.token}`])),
+    ).toEqual({ ok: false, reason: 'missing' });
+
+    // revokeUserSessions revokes all sessions for that user only
+    const aliceA = sessions.createSession('u-alice', 3600);
+    const aliceB = sessions.createSession('u-alice', 3600);
+    const bobA = sessions.createSession('u-bob', 3600);
+    sessions.revokeUserSessions('u-alice');
+    expect(sessions.lookupSession(aliceA.token)).toBeNull();
+    expect(sessions.lookupSession(aliceB.token)).toBeNull();
+    expect(sessions.lookupSession(bobA.token)?.userId).toBe('u-bob');
+
+    // Revoked user
+    db.prepare(`UPDATE users SET revoked_at = '2026-08-01T12:05:00.000Z' WHERE id = 'u-bob'`).run();
+    expect(provider.identify(makeRequest(['Cookie', `${SESSION_COOKIE_NAME}=${bobA.token}`]))).toEqual({
+      ok: false,
+      reason: 'missing',
+    });
+  });
+
+  it('rejects malformed and duplicate wardboard_session cookies as malformed', () => {
+    const { db, sessions, provider } = setupSessionHarness();
+    insertUser(db, 'u-alice', 'alice@example.test', 'Alice Example');
+    const valid = sessions.createSession('u-alice', 3600);
+
+    const malformedCases: Array<[string, string[]]> = [
+      ['empty value', ['Cookie', `${SESSION_COOKIE_NAME}=`]],
+      ['whitespace value', ['Cookie', `${SESSION_COOKIE_NAME}=   `]],
+      ['missing equals', ['Cookie', SESSION_COOKIE_NAME]],
+      ['inner space', ['Cookie', `${SESSION_COOKIE_NAME}=bad token`]],
+      ['control char', ['Cookie', `${SESSION_COOKIE_NAME}=bad\u0000token`]],
+      ['quoted value', ['Cookie', `${SESSION_COOKIE_NAME}="${valid.token}"`]],
+      ['invalid chars', ['Cookie', `${SESSION_COOKIE_NAME}=abc/def+ghi=`]],
+      ['too long', ['Cookie', `${SESSION_COOKIE_NAME}=${'a'.repeat(257)}`]],
+      [
+        'duplicate in single Cookie header',
+        ['Cookie', `${SESSION_COOKIE_NAME}=${valid.token}; ${SESSION_COOKIE_NAME}=${valid.token}`],
+      ],
+      [
+        'duplicate across multiple Cookie headers',
+        ['Cookie', `${SESSION_COOKIE_NAME}=${valid.token}`, 'Cookie', `${SESSION_COOKIE_NAME}=other`],
+      ],
+    ];
+
+    for (const [label, rawHeaders] of malformedCases) {
+      expect(provider.identify(makeRequest(rawHeaders)), label).toEqual({
+        ok: false,
+        reason: 'malformed',
+      });
+    }
+  });
+
+  it('pruneExpiredSessions deletes expired and revoked sessions while keeping active sessions', () => {
+    const { db, sessions, advanceSeconds } = setupSessionHarness();
+    insertUser(db, 'u-alice', 'alice@example.test', 'Alice Example');
+
+    const expired = sessions.createSession('u-alice', 30);
+    const revoked = sessions.createSession('u-alice', 3600);
+    const active = sessions.createSession('u-alice', 3600);
+
+    sessions.revokeSession(revoked.token);
+    advanceSeconds(31);
+
+    const pruned = sessions.pruneExpiredSessions();
+    expect(pruned).toBe(2);
+
+    const remaining = db.prepare('SELECT token_hash FROM auth_sessions').all();
+    expect(remaining).toHaveLength(1);
+    expect(sessions.lookupSession(expired.token)).toBeNull();
+    expect(sessions.lookupSession(revoked.token)).toBeNull();
+    expect(sessions.lookupSession(active.token)?.userId).toBe('u-alice');
   });
 });
