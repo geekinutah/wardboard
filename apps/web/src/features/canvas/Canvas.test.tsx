@@ -420,40 +420,59 @@ describe('Canvas', () => {
     expect(levelText()).toBe('Ward');
   });
 
-  it('wheel is anchored on the pointer and does not scroll the page', () => {
+  it('mouse wheel is not prevented and does not change camera', () => {
     const onCameraChange = vi.fn<(action: CameraAction) => void>();
-    const { container } = render(
-      <Canvas
-        camera={INITIAL_CAMERA}
-        onCameraChange={onCameraChange}
-        onSelect={() => undefined}
-        onOpenNotes={() => undefined}
-        selection={null}
-        renderLevel={() => <div data-zoom-target="org:sunday-school">Sunday School</div>}
-      />,
-    );
+
+    function Harness(): ReactElement {
+      const [camera, dispatch] = useReducer(cameraReducer, INITIAL_CAMERA);
+      return (
+        <Canvas
+          camera={camera}
+          onCameraChange={(action) => {
+            onCameraChange(action);
+            dispatch(action);
+          }}
+          onSelect={() => undefined}
+          onOpenNotes={() => undefined}
+          selection={null}
+          renderLevel={() => <div data-zoom-target="org:sunday-school">Sunday School</div>}
+        />
+      );
+    }
+
+    const { container } = render(<Harness />);
     const viewport = container.querySelector('.wb-canvas-viewport');
     if (!(viewport instanceof HTMLElement)) throw new Error('missing viewport');
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(
       DOMRect.fromRect({ x: 10, y: 30, width: 200, height: 100 }),
     );
 
-    const event = new WheelEvent('wheel', {
-      deltaY: -50,
+    const tileEvent = new WheelEvent('wheel', {
+      deltaY: -1000,
       clientX: 40,
       clientY: 70,
       bubbles: true,
       cancelable: true,
     });
-    screen.getByText('Sunday School').dispatchEvent(event);
+    screen.getByText('Sunday School').dispatchEvent(tileEvent);
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(onCameraChange).toHaveBeenCalledWith({
-      type: 'wheel',
-      deltaY: -50,
-      anchor: { x: 30, y: 40 },
-      target: { kind: 'org', id: 'sunday-school' },
+    expect(tileEvent.defaultPrevented).toBe(false);
+    expect(onCameraChange).not.toHaveBeenCalled();
+    expect(levelText()).toBe('Ward');
+    expect(layerTransform(container)).toBe('translate(0px, 0px) scale(1)');
+
+    const viewportEvent = new WheelEvent('wheel', {
+      deltaY: 400,
+      clientX: 20,
+      clientY: 40,
+      bubbles: true,
+      cancelable: true,
     });
+    viewport.dispatchEvent(viewportEvent);
+
+    expect(viewportEvent.defaultPrevented).toBe(false);
+    expect(onCameraChange).not.toHaveBeenCalled();
+    expect(levelText()).toBe('Ward');
   });
 
   it('pinch dispatches the distance ratio at the midpoint', () => {

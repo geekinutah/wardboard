@@ -76,13 +76,13 @@ A person may hold multiple callings. Each occupied slot shows the same person's 
 
 The overview should include clear vacancy counts and a clear Current/Proposed indicator. It must remain useful on a laptop connected to an office TV.
 
-**CONFIRMED:** Use a spatial board with double-click zoom into an area, mouse-wheel zoom, and pinch zoom, plus pan, zoom-out, and fit-ward controls. **CONFIRMED:** Zoom levels are explicitly defined rather than left to implementation. **PROPOSED** levels:
+**CONFIRMED:** Use a spatial board with double-click zoom into an area and pinch zoom, plus pan and explicit **Zoom in**, **Zoom out**, and **Fit ward** controls; mouse-wheel scrolling scrolls the page normally rather than zooming. **CONFIRMED:** Zoom levels are explicitly defined rather than left to implementation. **PROPOSED** levels:
 
 1. **Ward:** organization tiles with labels, leaders' photos, vacancy counts, and proposed-change counts. Leaders can be dragged; holding a dragged card over a tile opens that organization.
 2. **Organization:** the presidency or leadership as cards, and each group (class, committee, quorum) as a one-line summary with filled and vacant counts. Leaders can be dragged; holding a dragged card over a group opens it.
 3. **Group:** every position with member cards, tags, preference matches, vacancies, and the add-position (+) control. Full drag, swap, release, and dugout behavior. This is the deepest level; further zoom only enlarges.
 
-Double-click on an area or group goes one level deeper (double-click on a member card opens notes instead); zoom-out or Esc goes up one level; wheel and pinch move continuously and switch levels at thresholds; Fit ward returns to level 1. A single click selects and never zooms. **PROPOSED:** Also provide explicit zoom controls for keyboard/accessibility use.
+Double-click on an area or group goes one level deeper (double-click on a member card opens notes instead); **Zoom in**, **Zoom out**, `Escape`, and pinch move between levels (pinch moves continuously and switches levels at thresholds); **Fit ward** returns to level 1; mouse-wheel scrolling scrolls normally. A single click selects and never zooms.
 
 ### Organization detail
 
@@ -330,7 +330,7 @@ These describe intended outcomes, not claims that software exists or has been ve
 - Dropping onto an occupied single calling offers swap/release/cancel; list drops add without displacing occupants or duplicating a person.
 - Removing from a list preserves a visible vacancy; filling it clears the vacancy.
 - Imported standard and custom callings coexist; optional roles that were never imported or added are not shown as vacancies.
-- Double-click, mouse wheel, and pinch support spatial zoom; fit-ward restores the overview.
+- Double-click, pinch, **Zoom in**, **Zoom out**, and `Escape` support spatial zoom; **Fit ward** restores the overview; mouse-wheel scrolling scrolls normally.
 - Search finds people, callings, and tags, including vacant callings and custom assignments.
 - Phone edits propagate to another client viewing the same proposal without refresh; concurrent conflicting edits cannot silently overwrite.
 - Each shared tab represents one proposal; every invited Editor can edit it. Active-tab selection and zoom remain local to each user/client.

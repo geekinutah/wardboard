@@ -30,6 +30,11 @@ test('canvas zoom levels', async ({ page, baseURL }, testInfo) => {
   await expect(section.getByText('Selected: Primary', { exact: true })).toBeVisible();
   await shot(section, testInfo.project.name, 'level-1');
 
+  const touchAction = await section
+    .locator('.wb-canvas-viewport')
+    .evaluate((el) => getComputedStyle(el).touchAction);
+  expect(touchAction).toBe('pan-y');
+
   const overflow = await pageOverflow(page);
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 
@@ -52,7 +57,18 @@ test('canvas zoom levels', async ({ page, baseURL }, testInfo) => {
   if (box === null) throw new Error('Primary tile has no box');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -500);
+  await expect(level).toHaveText('Ward');
+
+  const zoomIn = section.getByRole('button', { name: 'Zoom in' });
+  await zoomIn.click();
+  await zoomIn.click();
+  await zoomIn.click();
   await expect(level).toHaveText('Organization');
+  await expect
+    .poll(() =>
+      section.locator('.wb-canvas-layer').evaluate((el) => getComputedStyle(el).transform),
+    )
+    .toBe('matrix(1, 0, 0, 1, 0, 0)');
   await shot(section, testInfo.project.name, 'level-2');
 
   await section.locator('[data-zoom-target="group:teachers"]').dblclick();

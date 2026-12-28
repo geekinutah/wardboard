@@ -5,7 +5,6 @@ import {
   INITIAL_CAMERA,
   MAX_SCALE_DEEPEST,
   MIN_SCALE,
-  WHEEL_FACTOR,
   type Camera,
   type ZoomTarget,
 } from './camera.ts';
@@ -21,12 +20,12 @@ function contentPoint(camera: Camera, anchor: { x: number; y: number }): { x: nu
 }
 
 describe('cameraReducer', () => {
-  it('wheel zoom keeps the anchor point fixed', () => {
+  it('pinch zoom keeps the anchor point fixed', () => {
     const camera: Camera = { level: 1, orgId: null, groupId: null, scale: 1.1, x: 30, y: -12 };
     const anchor = { x: 180, y: 90 };
-    const next = cameraReducer(camera, { type: 'wheel', deltaY: -25, anchor, target: null });
+    const next = cameraReducer(camera, { type: 'pinch', ratio: 1.15, anchor, target: null });
 
-    expect(next.scale).not.toBe(camera.scale);
+    expect(next.scale).toBeCloseTo(camera.scale * 1.15, 10);
     expect(next.level).toBe(1);
     const before = contentPoint(camera, anchor);
     const after = contentPoint(next, anchor);
@@ -34,11 +33,11 @@ describe('cameraReducer', () => {
     expect(Math.abs(before.y - after.y)).toBeLessThan(1e-9);
   });
 
-  it('wheel in past ENTER_SCALE over an org goes to level 2 focused on it', () => {
+  it('pinch in past ENTER_SCALE over an org goes to level 2 focused on it', () => {
     const camera: Camera = { level: 1, orgId: null, groupId: null, scale: 1, x: 10, y: 20 };
     const next = cameraReducer(camera, {
-      type: 'wheel',
-      deltaY: -1000,
+      type: 'pinch',
+      ratio: 2,
       anchor: { x: 120, y: 80 },
       target: ORG,
     });
@@ -46,10 +45,10 @@ describe('cameraReducer', () => {
     expect(next).toEqual({ level: 2, orgId: 'primary', groupId: null, scale: 1, x: 0, y: 0 });
   });
 
-  it('wheel in past ENTER_SCALE with no target clamps at ENTER_SCALE', () => {
+  it('pinch in past ENTER_SCALE with no target clamps at ENTER_SCALE', () => {
     const camera: Camera = { level: 1, orgId: null, groupId: null, scale: 1, x: 10, y: 20 };
     const anchor = { x: 120, y: 80 };
-    const next = cameraReducer(camera, { type: 'wheel', deltaY: -1000, anchor, target: null });
+    const next = cameraReducer(camera, { type: 'pinch', ratio: 2.5, anchor, target: null });
 
     expect(next.level).toBe(1);
     expect(next.orgId).toBeNull();
@@ -65,8 +64,8 @@ describe('cameraReducer', () => {
     const anchor = { x: 40, y: 50 };
     const level1: Camera = { level: 1, orgId: null, groupId: null, scale: 1, x: 2, y: 3 };
     const clamped1 = cameraReducer(level1, {
-      type: 'wheel',
-      deltaY: -800,
+      type: 'pinch',
+      ratio: 2.5,
       anchor,
       target: GROUP,
     });
@@ -100,16 +99,16 @@ describe('cameraReducer', () => {
       y: 0,
     });
 
-    const wheeled = cameraReducer(
+    const pinched = cameraReducer(
       { ...camera, scale: 1.2 },
       {
-        type: 'wheel',
-        deltaY: -700,
+        type: 'pinch',
+        ratio: 2,
         anchor: { x: 10, y: 10 },
         target: { kind: 'group', id: 'nursery' },
       },
     );
-    expect(wheeled).toEqual({
+    expect(pinched).toEqual({
       level: 3,
       orgId: 'elders-quorum',
       groupId: 'nursery',
@@ -135,16 +134,17 @@ describe('cameraReducer', () => {
     expect(zoomed.groupId).toBe('teachers');
     expect(zoomed.scale).toBe(MAX_SCALE_DEEPEST);
 
-    const wheeled = cameraReducer(camera, { type: 'wheel', deltaY: -500, anchor, target: null });
-    expect(wheeled.level).toBe(3);
-    expect(wheeled.scale).toBe(MAX_SCALE_DEEPEST);
-    expect(wheeled.groupId).toBe('teachers');
+    const pinched = cameraReducer(camera, { type: 'pinch', ratio: 2, anchor, target: null });
+    expect(pinched.level).toBe(3);
+    expect(pinched.scale).toBe(MAX_SCALE_DEEPEST);
+    expect(pinched.groupId).toBe('teachers');
 
     const capped: Camera = { ...camera, scale: MAX_SCALE_DEEPEST };
     expect(cameraReducer(capped, { type: 'zoomIn', anchor, target: null })).toBe(capped);
+    expect(cameraReducer(capped, { type: 'pinch', ratio: 1.5, anchor, target: null })).toBe(capped);
   });
 
-  it('wheel out below MIN_SCALE goes up one level and clears the deeper focus', () => {
+  it('pinch out below MIN_SCALE goes up one level and clears the deeper focus', () => {
     const level3: Camera = {
       level: 3,
       orgId: 'primary',
@@ -154,7 +154,7 @@ describe('cameraReducer', () => {
       y: 4,
     };
     expect(
-      cameraReducer(level3, { type: 'wheel', deltaY: 400, anchor: { x: 0, y: 0 }, target: null }),
+      cameraReducer(level3, { type: 'pinch', ratio: 0.5, anchor: { x: 0, y: 0 }, target: null }),
     ).toEqual({ level: 2, orgId: 'primary', groupId: null, scale: 1, x: 0, y: 0 });
     expect(cameraReducer(level3, { type: 'up' })).toEqual({
       level: 2,
@@ -168,8 +168,8 @@ describe('cameraReducer', () => {
     const level2: Camera = { level: 2, orgId: 'primary', groupId: null, scale: 1, x: 20, y: 10 };
     expect(
       cameraReducer(level2, {
-        type: 'wheel',
-        deltaY: 400,
+        type: 'pinch',
+        ratio: 0.5,
         anchor: { x: 1, y: 1 },
         target: ORG,
       }),
@@ -180,7 +180,7 @@ describe('cameraReducer', () => {
   it('level 1 clamps at MIN_SCALE and up is a no-op returning the same object', () => {
     const camera: Camera = { level: 1, orgId: null, groupId: null, scale: 0.75, x: 8, y: 14 };
     const anchor = { x: 50, y: 60 };
-    const clamped = cameraReducer(camera, { type: 'wheel', deltaY: 800, anchor, target: null });
+    const clamped = cameraReducer(camera, { type: 'pinch', ratio: 0.5, anchor, target: null });
     expect(clamped.level).toBe(1);
     expect(clamped.scale).toBe(MIN_SCALE);
     expect(clamped.orgId).toBeNull();
@@ -242,23 +242,28 @@ describe('cameraReducer', () => {
     expect(cameraReducer(camera, { type: 'pan', dx: Number.NaN, dy: 4 })).toBe(camera);
   });
 
-  it('pinch uses ratio and midpoint anchor like wheel', () => {
+  it('pinch scales by ratio around the midpoint anchor for zoom in and out', () => {
     const camera: Camera = { level: 1, orgId: null, groupId: null, scale: 1.2, x: 15, y: -8 };
     const anchor = { x: 90, y: 40 };
-    const ratio = 1.15;
-    const pinched = cameraReducer(camera, { type: 'pinch', ratio, anchor, target: null });
-    const deltaY = -Math.log(ratio) / WHEEL_FACTOR;
-    const wheeled = cameraReducer(camera, { type: 'wheel', deltaY, anchor, target: null });
+    const zoomInRatio = 1.15;
+    const zoomedIn = cameraReducer(camera, { type: 'pinch', ratio: zoomInRatio, anchor, target: null });
 
-    expect(pinched.level).toBe(camera.level);
-    expect(pinched.scale).toBeCloseTo(camera.scale * ratio, 10);
-    expect(pinched.scale).toBeCloseTo(wheeled.scale, 8);
-    expect(pinched.x).toBeCloseTo(wheeled.x, 8);
-    expect(pinched.y).toBeCloseTo(wheeled.y, 8);
-    const before = contentPoint(camera, anchor);
-    const after = contentPoint(pinched, anchor);
-    expect(Math.abs(before.x - after.x)).toBeLessThan(1e-9);
-    expect(Math.abs(before.y - after.y)).toBeLessThan(1e-9);
+    expect(zoomedIn.level).toBe(camera.level);
+    expect(zoomedIn.scale).toBeCloseTo(camera.scale * zoomInRatio, 10);
+    expect(zoomedIn.x).toBeCloseTo(anchor.x - (anchor.x - camera.x) * zoomInRatio, 10);
+    expect(zoomedIn.y).toBeCloseTo(anchor.y - (anchor.y - camera.y) * zoomInRatio, 10);
+    const beforeIn = contentPoint(camera, anchor);
+    const afterIn = contentPoint(zoomedIn, anchor);
+    expect(Math.abs(beforeIn.x - afterIn.x)).toBeLessThan(1e-9);
+    expect(Math.abs(beforeIn.y - afterIn.y)).toBeLessThan(1e-9);
+
+    const zoomOutRatio = 0.8;
+    const zoomedOut = cameraReducer(camera, { type: 'pinch', ratio: zoomOutRatio, anchor, target: null });
+    expect(zoomedOut.level).toBe(camera.level);
+    expect(zoomedOut.scale).toBeCloseTo(camera.scale * zoomOutRatio, 10);
+    const afterOut = contentPoint(zoomedOut, anchor);
+    expect(Math.abs(beforeIn.x - afterOut.x)).toBeLessThan(1e-9);
+    expect(Math.abs(beforeIn.y - afterOut.y)).toBeLessThan(1e-9);
   });
 
   it('zoomIn crosses into the selection only when valid', () => {
@@ -317,26 +322,18 @@ describe('cameraReducer', () => {
     const camera: Camera = { level: 2, orgId: 'primary', groupId: null, scale: 1.2, x: 6, y: 7 };
     expect(
       cameraReducer(camera, {
-        type: 'wheel',
-        deltaY: Number.NaN,
+        type: 'pinch',
+        ratio: Number.POSITIVE_INFINITY,
         anchor: { x: 1, y: 1 },
-        target: null,
-      }),
-    ).toBe(camera);
-    expect(
-      cameraReducer(camera, {
-        type: 'wheel',
-        deltaY: Number.POSITIVE_INFINITY,
-        anchor: { x: 1, y: 1 },
-        target: ORG,
+        target: GROUP,
       }),
     ).toBe(camera);
     expect(
       cameraReducer(camera, {
         type: 'pinch',
-        ratio: Number.POSITIVE_INFINITY,
+        ratio: Number.NEGATIVE_INFINITY,
         anchor: { x: 1, y: 1 },
-        target: GROUP,
+        target: ORG,
       }),
     ).toBe(camera);
     expect(
@@ -349,8 +346,8 @@ describe('cameraReducer', () => {
     ).toBe(camera);
     expect(
       cameraReducer(camera, {
-        type: 'wheel',
-        deltaY: 10,
+        type: 'pinch',
+        ratio: 1.2,
         anchor: { x: Number.NaN, y: 0 },
         target: null,
       }),

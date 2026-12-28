@@ -23,12 +23,10 @@ export const INITIAL_CAMERA: Camera = {
 export const MIN_SCALE = 0.6;
 export const ENTER_SCALE = 1.8;
 export const MAX_SCALE_DEEPEST = 3;
-export const WHEEL_FACTOR = 0.002;
 
 const ZOOM_IN_FACTOR = 1.25;
 
 export type CameraAction =
-  | { type: 'wheel'; deltaY: number; anchor: { x: number; y: number }; target: ZoomTarget | null }
   | { type: 'pinch'; ratio: number; anchor: { x: number; y: number }; target: ZoomTarget | null }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'enter'; target: ZoomTarget }
@@ -118,13 +116,6 @@ function scaleAround(camera: Camera, newScale: number, anchor: Point, target: Zo
   return commit(camera, anchored(camera, newScale, anchor));
 }
 
-function reduceWheel(camera: Camera, deltaY: number, anchor: Point, target: ZoomTarget | null): Camera {
-  if (!Number.isFinite(deltaY) || !isFinitePoint(anchor)) return camera;
-  const factor = Math.exp(-deltaY * WHEEL_FACTOR);
-  if (!Number.isFinite(factor)) return camera;
-  return scaleAround(camera, camera.scale * factor, anchor, target);
-}
-
 function reducePinch(camera: Camera, ratio: number, anchor: Point, target: ZoomTarget | null): Camera {
   if (!Number.isFinite(ratio) || !isFinitePoint(anchor)) return camera;
   return scaleAround(camera, camera.scale * ratio, anchor, target);
@@ -155,8 +146,6 @@ function reduceFit(camera: Camera): Camera {
 
 export function cameraReducer(camera: Camera, action: CameraAction): Camera {
   switch (action.type) {
-    case 'wheel':
-      return reduceWheel(camera, action.deltaY, action.anchor, action.target);
     case 'pinch':
       return reducePinch(camera, action.ratio, action.anchor, action.target);
     case 'pan':

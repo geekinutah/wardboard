@@ -264,26 +264,6 @@ export function Canvas({
     };
   }, []);
 
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (viewport === null) return undefined;
-    // React's onWheel is passive, so it cannot cancel page scrolling.
-    const onWheel = (event: WheelEvent): void => {
-      event.preventDefault();
-      const rect = viewport.getBoundingClientRect();
-      onCameraChangeRef.current({
-        type: 'wheel',
-        deltaY: event.deltaY,
-        anchor: { x: event.clientX - rect.left, y: event.clientY - rect.top },
-        target: zoomTargetFrom(event.target),
-      });
-    };
-    viewport.addEventListener('wheel', onWheel, { passive: false });
-    return () => {
-      viewport.removeEventListener('wheel', onWheel);
-    };
-  }, []);
-
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     if (event.button !== 0) return;
     if (isControlTarget(event.target)) return;
