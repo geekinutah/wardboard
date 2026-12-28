@@ -635,6 +635,9 @@ function applyMemberProfile(
         merged.push(added);
       }
     }
+    if (merged.length > 20) {
+      return invalid('tagIds must contain at most 20 tags');
+    }
     const tagged = setMemberTags(next, id, merged);
     if (!tagged.ok) {
       if (tagged.error.code === 'not_found' && next.members[id] === undefined) {

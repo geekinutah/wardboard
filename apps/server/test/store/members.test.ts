@@ -15,6 +15,7 @@ import {
   type Proposal,
   type ProposalId,
   type Tag,
+  type TagId,
   type UserId,
   type Ward,
 } from '@wardboard/core';
@@ -208,6 +209,21 @@ describe('member profile store', () => {
     const badAdd = store.updateMemberProfile(ada.id, { addTagIds: [tagId('missing-tag')] });
     expect(refusal(badAdd).code).toBe('invalid');
     expect(store.loadWard().members[ada.id]?.tagIds).toEqual([spanish.id]);
+
+    // Repeated addTagIds cannot exceed the 20-tag limit on a single member
+    const extraTagIds: TagId[] = [];
+    const tagIdsGen = sequentialIds('cap-tag');
+    for (let index = 0; index < 21; index += 1) {
+      extraTagIds.push(take(store.createTag(`Cap Tag ${String(index)}`, tagIdsGen)).tagId);
+    }
+    take(store.updateMemberProfile(ada.id, { tagIds: [] }));
+    take(store.updateMemberProfile(ada.id, { addTagIds: extraTagIds.slice(0, 15) }));
+    take(store.updateMemberProfile(ada.id, { addTagIds: extraTagIds.slice(15, 20) }));
+    expect(store.loadWard().members[ada.id]?.tagIds).toHaveLength(20);
+
+    const overflow = store.updateMemberProfile(ada.id, { addTagIds: extraTagIds.slice(20, 21) });
+    expect(refusal(overflow).code).toBe('invalid');
+    expect(store.loadWard().members[ada.id]?.tagIds).toHaveLength(20);
   });
 
   it('edits a removed member', () => {

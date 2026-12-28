@@ -275,18 +275,7 @@ describe('operation channel broadcast', () => {
       socket.once('error', reject);
     });
 
-    const silentClosed = await Promise.race([
-      new Promise<boolean>((resolve) => {
-        silent.once('close', () => {
-          resolve(true);
-        });
-      }),
-      new Promise<boolean>((resolve) => {
-        setTimeout(() => {
-          resolve(false);
-        }, 500);
-      }),
-    ]);
+    const silentClosed = await waitForClose(silent, 500);
     try {
       expect(silentClosed).toBe(true);
       expect(healthy.readyState).toBe(WebSocket.OPEN);
@@ -301,55 +290,45 @@ describe('operation channel broadcast', () => {
       identity: ADMIN,
       initialAdminLogin: ADMIN.login,
       seed: seedDraftProposals(1),
-      wsMaxBufferedBytes: 64 * 1024,
+      wsMaxBufferedBytes: 32 * 1024,
     });
-    const summary = session.store.listProposals()[0];
-    if (summary === undefined) throw new Error('missing proposal');
-    const group = Object.values(requireBoard(session.store, summary.boardId).boardGroups)[0];
-    if (group === undefined) throw new Error('missing board group');
+    const ada = memberNamed(session.store.loadWard(), 'Ada Fictional');
 
     const healthy = await openSocket(session);
     const healthyInbox = new Inbox(healthy);
     const slow = await openSocket(session);
-    const slowInbox = new Inbox(slow);
-    await subscribe(healthy, healthyInbox, summary.boardId);
-    await subscribe(slow, slowInbox, summary.boardId);
 
-    // Pause reads on the slow client so the kernel + server send buffers fill past 64 KiB
-    // while the healthy client actively drains every committed frame.
+    // Pause reads on the slow client so the kernel + server send buffers fill past 32 KiB
+    // while the healthy client actively drains every ward broadcast.
     slow.pause();
+    slow.on('error', () => undefined);
 
-    const closedPromise = new Promise<boolean>((resolve) => {
-      slow.once('close', () => {
-        resolve(true);
-      });
-    });
-
-    const totalCommits = 200;
-    for (let index = 0; index < totalCommits; index += 1) {
-      const pending = healthyInbox.next();
+    // Drive broadcast volume with lightweight single-row updateMember writes (broadcasting the full
+    // ward JSON without rewriting board tables). Healthy drains every pair of frames so its own
+    // bufferedAmount stays near 0, while slow backs up and gets terminated by the server.
+    const notePad = 'n'.repeat(260);
+    for (let index = 0; index < 300 && slow.readyState === WebSocket.OPEN; index += 1) {
+      const ack = healthyInbox.next();
+      const ward = healthyInbox.next();
       healthy.send(
-        opMessage({
-          requestId: `backpressure-${String(index)}`,
-          boardId: summary.boardId,
-          baseVersion: index,
-          kind: 'renameGroup',
-          request: { target: { kind: 'boardGroup', id: group.id }, name: `Name ${String(index)}` },
+        JSON.stringify({
+          type: 'updateMember',
+          requestId: `bp-${String(index)}`,
+          memberId: ada.id,
+          patch: { note: `${notePad}-${String(index)}` },
         }),
       );
-      expect(asRecord(await pending).type).toBe('committed');
+      expect(asRecord(await ack).type).toBe('memberUpdated');
+      expect(asRecord(await ward).type).toBe('ward');
+      // Probing with a client ping detects server-side termination promptly without resuming reads.
+      if (index % 10 === 9 && isOpen(slow)) {
+        slow.ping();
+      }
     }
 
-    // Resume the paused client so any pending server FIN/RST is delivered to Node.
     slow.resume();
-    const slowClosed = await Promise.race([
-      closedPromise,
-      new Promise<boolean>((resolve) => {
-        setTimeout(() => {
-          resolve(false);
-        }, 500);
-      }),
-    ]);
+    const slowClosed = await waitForClose(slow, 500);
+
     try {
       expect(slowClosed).toBe(true);
       expect(healthy.readyState).toBe(WebSocket.OPEN);
@@ -359,3 +338,22 @@ describe('operation channel broadcast', () => {
     }
   });
 });
+
+function isOpen(socket: WebSocket): boolean {
+  return socket.readyState === WebSocket.OPEN;
+}
+
+function waitForClose(socket: WebSocket, timeoutMs: number): Promise<boolean> {
+  if (socket.readyState === WebSocket.CLOSED) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const onClose = (): void => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      socket.off('close', onClose);
+      resolve(false);
+    }, timeoutMs);
+    socket.once('close', onClose);
+  });
+}
