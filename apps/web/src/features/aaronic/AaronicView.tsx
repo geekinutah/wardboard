@@ -164,11 +164,18 @@ function PositionCard({
         )
       ) : positionRemoved ? (
         <RemovedCard name={memberName(ward, memberId)} kind="position" proposed={position.proposed} />
+      ) : memberRemoved ? (
+        <RemovedCard
+          name={memberName(ward, memberId)}
+          kind="member"
+          proposed={position.proposed}
+          removedDate={ward.members[memberId]?.removedDate}
+          {...(titled ? { callingTitle: assignment.title } : {})}
+        />
       ) : (
         <PersonCard
           name={memberName(ward, memberId)}
           proposed={position.proposed}
-          removed={memberRemoved}
           photoUrl={portraitUrl(ward, memberId)}
           {...(titled ? { callingTitle: assignment.title } : {})}
         />

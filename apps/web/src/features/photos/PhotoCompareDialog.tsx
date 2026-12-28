@@ -35,6 +35,7 @@ export type PhotoCompareDialogProps = {
   readonly index: number;
   readonly total: number;
   readonly skippedHousehold: number;
+  readonly error?: string | null | undefined;
   readonly onKeepCurrent: () => void;
   readonly onUseNew: () => void;
   readonly onCancelImport: () => void;
@@ -54,6 +55,7 @@ export function PhotoCompareDialog({
   index,
   total,
   skippedHousehold,
+  error = null,
   onKeepCurrent,
   onUseNew,
   onCancelImport,
@@ -138,6 +140,11 @@ export function PhotoCompareDialog({
           </figure>
         </div>
         {skipped === null ? null : <p className="wb-photo-compare-skipped">{skipped}</p>}
+        {error === null || error === '' ? null : (
+          <p className="wb-photo-upload-alert" role="alert">
+            {error}
+          </p>
+        )}
         <div className="wb-photo-compare-actions">
           <Button variant="ghost" onClick={onCancelImport}>
             Cancel import

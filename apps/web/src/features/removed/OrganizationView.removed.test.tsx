@@ -41,14 +41,14 @@ describe('OrganizationView removed', () => {
     // The removed president is marked; the marker text, not just the hatch, carries the state.
     const fayeWrapper = wrapperFor(faye.id) as HTMLElement;
     const fayeCard = within(fayeWrapper).getByRole('article');
-    expect(within(fayeCard).getByText('Removed from Current')).toBeInTheDocument();
+    expect(within(fayeCard).getByText('Removed Jan 10')).toBeInTheDocument();
     expect(within(fayeCard).getByText('REMOVED', { exact: true })).toBeInTheDocument();
 
     // Unaffected leaders keep the ordinary card.
     for (const member of [gwen, hana]) {
       const wrapper = wrapperFor(member.id) as HTMLElement;
       const card = within(wrapper).getByRole('article');
-      expect(within(card).queryByText('Removed from Current')).toBeNull();
+      expect(within(card).queryByText(/Removed Jan 10|Removed from Current/)).toBeNull();
       expect(within(card).queryByText('REMOVED', { exact: true })).toBeNull();
     }
 

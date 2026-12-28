@@ -457,4 +457,51 @@ describe('Present mode', () => {
       restoreFullscreen();
     }
   });
+
+  it('B-039: threads proposal baseline date (from getProposal fallback) and Current import date to the footer', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = await presentProposal(user, harness);
+
+    // Proposal baseline lacks capturedAt, so PresentMode falls back to getProposal(id).createdAt.
+    const detailReqId = lastRequestId(harness.sockets, 'getProposal');
+    await act(async () => {
+      socket.receive({
+        type: 'proposalDetail',
+        requestId: detailReqId,
+        proposal: {
+          id: data.proposal.id,
+          name: data.proposal.name,
+          status: data.proposal.status,
+          rationale: data.proposal.rationale,
+          baselineBoardId: data.proposal.baseline.id,
+          boardId: data.proposal.board.id,
+          createdAt: '2026-10-19T02:00:00.000Z',
+          updatedAt: '2026-10-19T02:00:00.000Z',
+          accepted: null,
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Baseline Oct 19, 2026')).toBeInTheDocument();
+
+    // Switch to Current and present it: footer shows Current's import date.
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('tab', { name: /Current/ }));
+    act(() => {
+      socket.receive({
+        type: 'snapshot',
+        boardId: data.current.id,
+        version: data.current.version,
+        board: data.current,
+        ward: data.ward,
+        proposal: null,
+      });
+    });
+    await user.click(screen.getByRole('button', { name: 'Present' }));
+    respondToSettings(socket, harness, false);
+    expect(screen.getByText('Imported Jul 1, 2026')).toBeInTheDocument();
+  });
 });

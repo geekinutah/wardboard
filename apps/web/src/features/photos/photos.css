@@ -49,19 +49,32 @@
   max-width: 28rem;
 }
 
-.wb-photo-upload-label {
-  font-size: 14px;
-  font-weight: 600;
+.wb-photo-upload-button {
+  position: relative;
+  align-self: flex-start;
+  overflow: hidden;
+  max-width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  white-space: normal;
+  text-align: center;
+}
+
+.wb-photo-upload-button:has(:focus-visible) {
+  outline: 2px solid var(--wb-accent-dark);
+  outline-offset: 2px;
 }
 
 .wb-photo-upload-input {
+  position: absolute;
+  inset: -1px;
   box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  color: var(--wb-ink);
-  font: inherit;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .wb-photo-compare-backdrop {

@@ -173,6 +173,19 @@ function PositionCard({
         )
       ) : positionRemoved ? (
         <RemovedCard name={memberName(ward, position.memberId)} kind="position" proposed={position.proposed} />
+      ) : memberRemoved ? (
+        <>
+          <RemovedCard
+            name={memberName(ward, position.memberId)}
+            kind="member"
+            tags={memberTagNames(ward, position.memberId)}
+            needsApproval={ward.members[position.memberId]?.needsApproval ?? false}
+            proposed={position.proposed}
+            removedDate={ward.members[position.memberId]?.removedDate}
+            {...(titled ? { callingTitle: assignment.title } : {})}
+          />
+          {matches.length > 0 ? <TagLine lead="Matches preferred:" names={matches} match /> : null}
+        </>
       ) : (
         <>
           <PersonCard
@@ -180,7 +193,6 @@ function PositionCard({
             tags={memberTagNames(ward, position.memberId)}
             needsApproval={ward.members[position.memberId]?.needsApproval ?? false}
             proposed={position.proposed}
-            removed={memberRemoved}
             photoUrl={portraitUrl(ward, position.memberId)}
             {...(titled ? { callingTitle: assignment.title } : {})}
           />

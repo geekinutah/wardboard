@@ -24,6 +24,8 @@
   --wb-removed-hatch-a: #E6E8E5;
   --wb-removed-hatch-b: #F4F5F3;
   --wb-removed-border: #8A929A;
+  --wb-removed-panel-border: #B9BEC4;
+  --wb-removed-line-fill: #F1F2F0;
   --wb-removed-hatch: repeating-linear-gradient(135deg, #E6E8E5 0 6px, #F4F5F3 6px 12px);
   --wb-accepted: #2E5B3A;
   --wb-tv-ground: #10171E;

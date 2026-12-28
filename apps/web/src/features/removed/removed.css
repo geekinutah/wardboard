@@ -8,7 +8,7 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  border: 1px solid #b9bec4;
+  border: 1px solid var(--wb-removed-panel-border);
   border-radius: 12px;
   background: var(--wb-surface);
   overflow: hidden;
@@ -71,7 +71,7 @@
   gap: 4px 12px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: #f1f2f0;
+  background: var(--wb-removed-line-fill);
   font-size: 13px;
   min-width: 0;
 }

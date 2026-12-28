@@ -24,7 +24,7 @@ function cardWrappers(container: HTMLElement) {
 }
 
 describe('GroupDetail removed', () => {
-  it("removed member's card shows REMOVED text and Removed from Current; others unchanged", () => {
+  it("removed member's card shows REMOVED text and Removed {date}; others unchanged", () => {
     const scenario = buildRemovedScenario();
     const jo = findMember(scenario.data.ward, 'Jo Testwell');
     const { container } = renderGroupDetail(scenario, true);
@@ -33,7 +33,7 @@ describe('GroupDetail removed', () => {
     const joWrapper = wrappers.find((wrapper) => wrapper.getAttribute('data-member-id') === jo.id);
     expect(joWrapper).toBeDefined();
     const joCard = within(joWrapper as HTMLElement).getByRole('article');
-    expect(within(joCard).getByText('Removed from Current')).toBeInTheDocument();
+    expect(within(joCard).getByText('Removed Jan 10')).toBeInTheDocument();
     expect(within(joCard).getByText('REMOVED', { exact: true })).toBeInTheDocument();
 
     // Every other card in the group keeps its ordinary treatment.
@@ -43,7 +43,7 @@ describe('GroupDetail removed', () => {
       }
       const article = wrapper.querySelector('article');
       expect(article).not.toBeNull();
-      expect(within(article as HTMLElement).queryByText('Removed from Current')).toBeNull();
+      expect(within(article as HTMLElement).queryByText(/Removed Jan 10|Removed from Current/)).toBeNull();
       expect(within(article as HTMLElement).queryByText('REMOVED', { exact: true })).toBeNull();
     }
   });

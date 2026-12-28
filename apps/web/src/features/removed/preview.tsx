@@ -84,7 +84,7 @@ function buildScenario(data: PreviewData): RemovedPreviewScenario {
   }
   const removedWard: Ward = {
     ...ward,
-    members: { ...ward.members, [jo.id]: { ...jo, removedDate: '2026-01-10' } },
+    members: { ...ward.members, [jo.id]: { ...jo, removedDate: '2026-10-24' } },
   };
 
   const kit = findMember(ward, 'Kit Notreal');

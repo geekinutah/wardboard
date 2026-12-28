@@ -59,6 +59,8 @@ describe('design tokens', () => {
     expect(tokens['--wb-removed-hatch-a']).toBe('#E6E8E5');
     expect(tokens['--wb-removed-hatch-b']).toBe('#F4F5F3');
     expect(tokens['--wb-removed-border']).toBe('#8A929A');
+    expect(tokens['--wb-removed-panel-border']).toBe('#B9BEC4');
+    expect(tokens['--wb-removed-line-fill']).toBe('#F1F2F0');
     expect(tokens['--wb-removed-hatch']).toBe(
       'repeating-linear-gradient(135deg, #E6E8E5 0 6px, #F4F5F3 6px 12px)',
     );
@@ -74,5 +76,16 @@ describe('design tokens', () => {
     expect(tokens['--wb-section-label-weight']).toBe('600');
     expect(tokens['--wb-section-label-transform']).toBe('uppercase');
     expect(tokens['--wb-section-label-spacing']).toBe('0.06em');
+  });
+
+  it('removed.css uses design tokens instead of raw #b9bec4 / #f1f2f0 hex values', () => {
+    const removedCss = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../features/removed/removed.css'),
+      'utf8',
+    );
+    expect(removedCss).toContain('var(--wb-removed-panel-border)');
+    expect(removedCss).toContain('var(--wb-removed-line-fill)');
+    expect(removedCss.toLowerCase()).not.toContain('#b9bec4');
+    expect(removedCss.toLowerCase()).not.toContain('#f1f2f0');
   });
 });

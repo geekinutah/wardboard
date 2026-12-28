@@ -684,7 +684,7 @@ describe('board-levels and removed markers', () => {
     expect(levelText()).toBe('Organization');
 
     const teachersRegion = screen.getByRole('region', { name: 'Teachers Quorum' });
-    expect(teachersRegion).toHaveTextContent('Removed from Current');
+    expect(teachersRegion).toHaveTextContent('Removed Oct 24');
 
     // Double-clicking the quorum column drills down to Level 3 GroupDetail.
     await user.dblClick(teachersRegion);

@@ -42,12 +42,13 @@ function csvLine(section: string, who: string, what: string): string {
 export function summaryCsv(proposal: Proposal, current: Board, ward: Ward): string {
   const board = proposal.board;
   const baseline = proposal.baseline;
+  const diff = diffBoards(baseline, board);
   const lines: string[] = ['Section,Who,What'];
 
-  for (const placement of diffBoards(baseline, board).callings) {
+  for (const placement of diff.callings) {
     lines.push(csvLine('Suggested calling', memberName(ward, placement.memberId), whatOf(board, placement)));
   }
-  for (const placement of diffBoards(baseline, board).releases) {
+  for (const placement of diff.releases) {
     lines.push(csvLine('Suggested release', memberName(ward, placement.memberId), whatOf(baseline, placement)));
   }
   for (const vacancy of vacancies(board)) {

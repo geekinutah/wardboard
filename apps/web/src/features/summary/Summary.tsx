@@ -61,7 +61,6 @@ function downloadCsv(csvText: string, filename: string): void {
 
 export function Summary({ proposal, current, ward, importedAt, onExit }: SummaryProps): ReactElement {
   const rows = useMemo(() => summaryRows(proposal, current, ward), [proposal, current, ward]);
-  const csvText = useMemo(() => summaryCsv(proposal, current, ward), [proposal, current, ward]);
   const filename = summaryFilename(proposal.name);
 
   const baselineDate = formatShortDate(proposal.createdAt);
@@ -91,7 +90,7 @@ export function Summary({ proposal, current, ward, importedAt, onExit }: Summary
           type="button"
           className="wb-summary-download"
           onClick={() => {
-            downloadCsv(csvText, filename);
+            downloadCsv(summaryCsv(proposal, current, ward), filename);
           }}
         >
           Download CSV
@@ -188,7 +187,7 @@ export function Summary({ proposal, current, ward, importedAt, onExit }: Summary
                 <span className="wb-summary-row-what">
                   {section.titles.length > 0
                     ? section.titles.join(', ')
-                    : `${String(section.count)} positions across ${String(section.groups)} groups`}
+                    : `${plural(section.count, 'position', 'positions')} across ${plural(section.groups, 'group', 'groups')}`}
                 </span>
               </div>
             ))

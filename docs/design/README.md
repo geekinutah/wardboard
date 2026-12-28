@@ -26,7 +26,7 @@ This folder is the visual reference for building WardBoard. `SPEC.md` is the sou
 | proposed | `#1F4E99` text, `#E6EDF8`/`#F3F7FD` fill | "+ Proposed" / suggested callings |
 | release | `#3A444F` on `#ECEEEA`, struck-through | "−" suggested releases |
 | needs approval | `#5B2B6E` on `#F2EAF5`, lock icon | The `needs_approval` member property |
-| removed | grey cross-hatch `repeating-linear-gradient(135deg, #E6E8E5 0 6px, #F4F5F3 6px 12px)`, dashed `#8A929A` border, faint rotated REMOVED / POSITION REMOVED watermark | Members/positions no longer in Current |
+| removed | grey cross-hatch `repeating-linear-gradient(135deg, #E6E8E5 0 6px, #F4F5F3 6px 12px)`, dashed `#8A929A` border, summary panel border `#B9BEC4`, diff-line fill `#F1F2F0`, faint rotated REMOVED / POSITION REMOVED watermark | Members/positions no longer in Current |
 | accepted | `#2E5B3A` | ACCEPTED status badge |
 | TV | `#10171E` ground, `#18222C` cards | Presentation mode only |
 
@@ -57,7 +57,7 @@ This folder is the visual reference for building WardBoard. `SPEC.md` is the sou
 | 14 | `PhotoCompare.dc.html` | Photo replacement | Current vs incoming, Keep Current / Use New Photo, batch progress. |
 | 15 | `StartProposal.dc.html` | Current read-only + Start proposal | No drag on Current; Start proposal button opens from-Current/duplicate dialog. |
 | 16 | `Aaronic.dc.html` | Aaronic Priesthood | Bishop as fixed linked card in priests quorum; "Overseen by" on each quorum, editable for counselors. |
-| 17 | `Zoom.dc.html` | Three zoom levels | Ward → Organization → Group; double-click/scroll/pinch in, zoom-out/Esc/scroll out, Fit ward; double-click on a member opens notes. |
+| 17 | `Zoom.dc.html` | Three zoom levels | Ward → Organization → Group; double-click/Zoom in/pinch in, Zoom out/Esc/pinch out, Fit ward (mouse-wheel scrolls normally); double-click on a member opens notes. |
 | 18 | `Settings.dc.html` | Settings | People & access (last-admin protection), one presentation setting (Show Needs approval, Admins only), backup & restore with validation. |
 | 19–25 | `Phone*.dc.html` | Phone set | Bottom tabs (Board, Search, Dugout, Changes); zoom levels become tap-through screens; person sheet offers Move / Release per calling and Add to dugout; changes screen with blocked Accept; board switcher with Start proposal. |
 | 26 | `Accepted.dc.html` | Accepted proposal | Status selector (Accepted read-only ↔ Draft), past accepted list, plain-text callings/releases per bishopric member (and an Elders Quorum presidency block for the stake presidency) with Copy buttons. |

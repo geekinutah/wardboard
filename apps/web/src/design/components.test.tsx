@@ -104,6 +104,24 @@ describe('design components', () => {
     expect(screen.queryByText('Removed from Current')).not.toBeInTheDocument();
   });
 
+  it('RemovedCard formats valid removedDate and falls back safely when omitted, null, or invalid', () => {
+    const { rerender } = render(<RemovedCard name="John Doe" removedDate="2026-10-24" />);
+    expect(screen.getByText('Removed Oct 24')).toBeInTheDocument();
+    expect(screen.queryByText('Removed from Current')).not.toBeInTheDocument();
+
+    rerender(<RemovedCard name="John Doe" removedDate={null} />);
+    expect(screen.getByText('Removed from Current')).toBeInTheDocument();
+
+    rerender(<RemovedCard name="John Doe" removedDate="not-a-date" />);
+    expect(screen.getByText('Removed from Current')).toBeInTheDocument();
+
+    rerender(<RemovedCard name="John Doe" removedDate="2026-02-31" />);
+    expect(screen.getByText('Removed from Current')).toBeInTheDocument();
+
+    rerender(<RemovedCard name="John Doe" kind="position" removedDate="2026-10-24" />);
+    expect(screen.getByText('Position removed from Current')).toBeInTheDocument();
+  });
+
   it('Chip variant text carries meaning', () => {
     const cases = [
       ['tag', 'Teaching'],

@@ -1,8 +1,17 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Board, Member, Proposal, Ward } from '@wardboard/core';
+import * as csvModule from './csv.ts';
 import { buildBoard, buildProposal, buildWard, type OrgSpec } from './fixtures.ts';
 import { Summary, type SummaryProps } from './Summary.tsx';
+
+vi.mock('./csv.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./csv.ts')>();
+  return {
+    ...actual,
+    summaryCsv: vi.fn(actual.summaryCsv),
+  };
+});
 
 function memberByName(ward: Ward, name: string): Member {
   const member = Object.values(ward.members).find((m) => m.name === name);
@@ -377,6 +386,72 @@ describe('Summary', () => {
       revokeSpy.mockRestore();
       clickSpy.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it('B-033: collapsed vacancies row and divergence heading use singular/plural grammar', () => {
+    const buildCollapsed = (tailVacanciesPerOrg: readonly number[]): Scenario => {
+      const names = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'];
+      const spec: OrgSpec[] = [
+        ...names.slice(0, 5).map(
+          (name): OrgSpec => ({
+            name,
+            groups: [{ name: `${name} Group`, assignments: [{ title: `${name} Seat`, type: 'list', occupants: [null] }] }],
+          }),
+        ),
+        ...tailVacanciesPerOrg.map(
+          (count, idx): OrgSpec => ({
+            name: names[5 + idx] ?? `Extra ${String(idx)}`,
+            groups: [
+              {
+                name: `Extra Group ${String(idx)}`,
+                assignments: [{ title: `Seat ${String(idx)}`, type: 'list', occupants: Array.from({ length: count }, () => null) }],
+              },
+            ],
+          }),
+        ),
+      ];
+      const ward = buildWard(['Ann Alpha']);
+      const current = buildBoard(spec, { kind: 'current', id: 'b-current' }, ward);
+      const baseline = buildBoard(spec, { kind: 'baseline', id: 'b-baseline' }, ward);
+      const board = buildBoard(spec, { kind: 'proposal', id: 'b-board' }, ward);
+      const proposal = buildProposal(baseline, board, ward, { name: 'Spring adjustments' });
+      return { ward, current, proposal };
+    };
+
+    const { rerender } = render(<Summary {...summaryProps(buildCollapsed([1]))} />);
+    expect(screen.getByText('1 position across 1 group')).toBeInTheDocument();
+
+    rerender(<Summary {...summaryProps(buildCollapsed([2]))} />);
+    expect(screen.getByText('2 positions across 1 group')).toBeInTheDocument();
+
+    rerender(<Summary {...summaryProps(buildCollapsed([1, 2]))} />);
+    expect(screen.getByText('3 positions across 2 groups')).toBeInTheDocument();
+
+    // Singular divergence heading ("1 difference").
+    const quiet = quietScenario();
+    const removedWard = wardWithRemovedMember(quiet.ward, 'Ann Alpha');
+    rerender(<Summary {...summaryProps(quiet, { ward: removedWard })} />);
+    expect(screen.getByRole('heading', { name: 'Current changed since this baseline · 1 difference' })).toBeInTheDocument();
+  });
+
+  it('B-105: summaryCsv is computed lazily on Download CSV click, not on render', () => {
+    const csvSpy = vi.mocked(csvModule.summaryCsv);
+    csvSpy.mockClear();
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:lazy-csv');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      const scenario = quietScenario();
+      render(<Summary {...summaryProps(scenario)} />);
+      expect(csvSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+      expect(csvSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      clickSpy.mockRestore();
     }
   });
 });

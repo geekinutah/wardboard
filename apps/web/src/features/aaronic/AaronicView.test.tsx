@@ -12,6 +12,7 @@ import {
   type MemberId,
   type OperationResult,
   type PositionId,
+  type Ward,
 } from '@wardboard/core';
 import { buildPreviewData } from '../../preview/data.ts';
 import { AaronicView, type AaronicViewProps } from './AaronicView.tsx';
@@ -302,5 +303,44 @@ describe('AaronicView', () => {
       'missing removed position card',
     );
     expect(posCard).toHaveTextContent('Position removed from Current');
+  });
+
+  it('B-029: renders Removed {date} on AaronicView when member.removedDate is set', () => {
+    const data = buildPreviewData();
+    const board = data.proposal.board;
+    const teachers = callingGroupByKey(board, 'teachers_quorum');
+    const assignments = Object.values(board.assignments).filter((item) => item.groupId === teachers.id && item.enabled);
+    const positions = Object.values(board.positions).filter((pos) =>
+      assignments.some((a) => a.id === pos.assignmentId),
+    );
+    const filledPos = required(
+      positions.find((pos) => board.placements[pos.id] !== undefined),
+      'expected a filled Teachers Quorum position',
+    );
+    const filledMemberId = required(board.placements[filledPos.id], 'missing occupant');
+    const filledMember = required(data.ward.members[filledMemberId], 'missing member');
+    const ward: Ward = {
+      ...data.ward,
+      members: {
+        ...data.ward.members,
+        [filledMemberId]: { ...filledMember, removedDate: '2026-10-24' },
+      },
+    };
+
+    renderAaronic({
+      board,
+      ward,
+      removed: {
+        members: [{ memberId: filledMemberId, positionIds: [filledPos.id] }],
+        positions: [],
+      },
+    });
+
+    const region = screen.getByRole('region', { name: 'Teachers Quorum' });
+    const memberCard = required(
+      region.querySelector<HTMLElement>(`[data-position-id="${filledPos.id}"]`),
+      'missing removed member card',
+    );
+    expect(memberCard).toHaveTextContent('Removed Oct 24');
   });
 });

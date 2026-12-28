@@ -88,7 +88,6 @@
   border: 1px solid var(--wb-line, #d9ddd8);
   border-radius: 10px;
   background: var(--wb-surface, #fff);
-  color: var(--wb-ink, #18212b);
   font: inherit;
   font-size: 14px;
   /* The chosen file name is shown once, in the caption below; hide the native input's own text. */

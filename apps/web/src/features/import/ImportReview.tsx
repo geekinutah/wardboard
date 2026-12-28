@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { Button } from '../../design/Button.tsx';
 import {
   planImportReview,
@@ -10,6 +10,8 @@ import {
   type ImportPreview,
 } from './plan.ts';
 import './import.css';
+
+const NEW_PAGE_SIZE = 10;
 
 export type ImportReplaceHandler = (input: {
   expectedVersion: number;
@@ -115,6 +117,9 @@ export function ImportReview({
   const [choices, setChoices] = useState<Record<string, ImportResolution>>({});
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ReplaceOutcome | null>(null);
+  const [newPage, setNewPage] = useState(0);
+  const [newCollapsed, setNewCollapsed] = useState(false);
+  const [pendingFocusKey, setPendingFocusKey] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const review = planImportReview(preview, expectedVersion === 0);
   const idBase = useId();
@@ -122,6 +127,24 @@ export function ImportReview({
   const decision = resolutionsFor(preview, choices);
   const blocked = blockedMessage(review.blocked);
   const ready = decision.ready;
+
+  const individualRows = review.rows.filter(
+    (row) => row.kind === 'namesake' || row.kind === 'resembles' || row.kind === 'report_conflict',
+  );
+  const returningRows = review.rows.filter((row) => row.kind === 'returning');
+  const newRows = review.rows.filter((row) => row.kind === 'new');
+  const orderedRows = [...individualRows, ...returningRows, ...newRows];
+
+  const newPageCount = Math.max(1, Math.ceil(newRows.length / NEW_PAGE_SIZE));
+  const clampedNewPage = Math.min(newPage, newPageCount - 1);
+  const newPageStart = clampedNewPage * NEW_PAGE_SIZE;
+  const visibleNewRows = newCollapsed ? [] : newRows.slice(newPageStart, newPageStart + NEW_PAGE_SIZE);
+
+  const bulkEligibleNewRows = newRows.filter((row) => {
+    if (row.key in decision.resolutions || !row.needsCategory) return false;
+    const choice = choices[row.key];
+    return choice?.action !== 'new' || choice.category === undefined;
+  });
 
   function choose(key: string, resolution: ImportResolution): void {
     setChoices((current) => ({ ...current, [key]: resolution }));
@@ -136,15 +159,47 @@ export function ImportReview({
     choose(row.key, { action: 'match', memberId });
   }
 
-  const unresolvedRows = review.rows.filter((row) => !(row.key in decision.resolutions));
+  function acceptRemainingNewAsAdult(): void {
+    if (bulkEligibleNewRows.length === 0) return;
+    setChoices((current) => {
+      const next = { ...current };
+      for (const row of bulkEligibleNewRows) {
+        const existing = current[row.key];
+        const gender = existing?.action === 'new' ? existing.gender : undefined;
+        next[row.key] =
+          gender === undefined ? { action: 'new', category: 'adult' } : { action: 'new', category: 'adult', gender };
+      }
+      return next;
+    });
+    setResult(null);
+  }
+
+  const unresolvedRows = orderedRows.filter((row) => !(row.key in decision.resolutions));
   const firstUnresolved = unresolvedRows[0];
 
-  function goToNext(): void {
-    if (firstUnresolved === undefined) return;
-    const element = rowRefs.current.get(firstUnresolved.key);
+  useEffect(() => {
+    if (pendingFocusKey === null) return;
+    const element = rowRefs.current.get(pendingFocusKey);
     if (element === undefined) return;
     if (typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center' });
     element.focus({ preventScroll: true });
+    setPendingFocusKey(null);
+  }, [pendingFocusKey, clampedNewPage, newCollapsed]);
+
+  function goToNext(): void {
+    if (firstUnresolved === undefined) return;
+    const existing = rowRefs.current.get(firstUnresolved.key);
+    if (existing !== undefined) {
+      if (typeof existing.scrollIntoView === 'function') existing.scrollIntoView({ block: 'center' });
+      existing.focus({ preventScroll: true });
+      return;
+    }
+    const newIndex = newRows.findIndex((row) => row.key === firstUnresolved.key);
+    if (newIndex >= 0) {
+      setNewCollapsed(false);
+      setNewPage(Math.floor(newIndex / NEW_PAGE_SIZE));
+      setPendingFocusKey(firstUnresolved.key);
+    }
   }
 
   function chooseNew(row: ImportReviewRow): void {
@@ -179,6 +234,99 @@ export function ImportReview({
       pendingRef.current = false;
       setPending(false);
     }
+  }
+
+  function renderRow(row: ImportReviewRow, rowIndex: number): ReactElement {
+    const choice = choices[row.key];
+    const noMatch = row.matchOptions.length === 0;
+    const unresolved = !(row.key in decision.resolutions);
+    const showCategory = row.needsCategory && (choice?.action === 'new' || noMatch);
+    const showGender = row.needsGender && (choice?.action === 'new' || noMatch);
+    const detail =
+      noMatch && row.kind === 'new' && (row.needsCategory || row.needsGender)
+        ? newPersonDetail(row.needsCategory, row.needsGender)
+        : row.detail;
+    const tagId = `${idBase}-tag-${String(rowIndex)}`;
+    return (
+      <article
+        key={row.key}
+        className={unresolved ? 'wb-import-row is-unresolved' : 'wb-import-row'}
+        aria-label={row.name}
+        aria-describedby={unresolved ? tagId : undefined}
+        tabIndex={-1}
+        ref={(element) => {
+          if (element === null) rowRefs.current.delete(row.key);
+          else rowRefs.current.set(row.key, element);
+        }}
+      >
+        <div className="wb-import-person-copy">
+          <p className="wb-import-person">{row.name}</p>
+          {unresolved ? (
+            <p className="wb-import-tag" id={tagId}>
+              Needs a choice
+            </p>
+          ) : null}
+          <p className="wb-import-muted">{noMatch && !row.needsCategory && !row.needsGender ? 'Will be added' : detail}</p>
+        </div>
+        <div className="wb-import-choices">
+          {row.matchOptions.map((option) => (
+            <ChoiceButton
+              key={option.memberId}
+              label={option.label}
+              pressed={matchPressed(choice, option.memberId, row.kind)}
+              onClick={() => {
+                chooseMatch(row, option.memberId);
+              }}
+            />
+          ))}
+          {noMatch ? null : (
+            <ChoiceButton
+              label="Treat as new person"
+              pressed={choice?.action === 'new'}
+              onClick={() => {
+                chooseNew(row);
+              }}
+            />
+          )}
+          {showCategory ? (
+            <>
+              <ChoiceButton
+                label="Adult"
+                pressed={choice?.action === 'new' && choice.category === 'adult'}
+                onClick={() => {
+                  chooseCategory(row, 'adult');
+                }}
+              />
+              <ChoiceButton
+                label="Youth"
+                pressed={choice?.action === 'new' && choice.category === 'youth'}
+                onClick={() => {
+                  chooseCategory(row, 'youth');
+                }}
+              />
+            </>
+          ) : null}
+          {showGender ? (
+            <div role="group" aria-label={`Gender for ${row.name}`}>
+              <ChoiceButton
+                label="Male"
+                pressed={choice?.action === 'new' && choice.gender === 'M'}
+                onClick={() => {
+                  chooseGender(row, 'M');
+                }}
+              />
+              <ChoiceButton
+                label="Female"
+                pressed={choice?.action === 'new' && choice.gender === 'F'}
+                onClick={() => {
+                  chooseGender(row, 'F');
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+      </article>
+    );
   }
 
   return (
@@ -224,98 +372,83 @@ export function ImportReview({
           <p className="wb-import-count" aria-live="polite">
             {unresolvedRows.length > 0 ? `${String(unresolvedRows.length)} of ${String(review.rows.length)} need a choice` : ''}
           </p>
-          {review.rows.map((row, rowIndex) => {
-            const choice = choices[row.key];
-            const noMatch = row.matchOptions.length === 0;
-            const unresolved = !(row.key in decision.resolutions);
-            const showCategory = row.needsCategory && (choice?.action === 'new' || noMatch);
-            const showGender = row.needsGender && (choice?.action === 'new' || noMatch);
-            const detail =
-              noMatch && row.kind === 'new' && (row.needsCategory || row.needsGender)
-                ? newPersonDetail(row.needsCategory, row.needsGender)
-                : row.detail;
-            const tagId = `${idBase}-tag-${String(rowIndex)}`;
-            return (
-              <article
-                key={row.key}
-                className={unresolved ? 'wb-import-row is-unresolved' : 'wb-import-row'}
-                aria-label={row.name}
-                aria-describedby={unresolved ? tagId : undefined}
-                tabIndex={-1}
-                ref={(element) => {
-                  if (element === null) rowRefs.current.delete(row.key);
-                  else rowRefs.current.set(row.key, element);
-                }}
-              >
-                <div className="wb-import-person-copy">
-                  <p className="wb-import-person">{row.name}</p>
-                  {unresolved ? (
-                    <p className="wb-import-tag" id={tagId}>
-                      Needs a choice
-                    </p>
+          {individualRows.length > 0 ? (
+            <div className="wb-import-group">
+              <div className="wb-import-group-head">
+                <h3 className="wb-import-group-title">{`Needs individual review · ${String(individualRows.length)}`}</h3>
+              </div>
+              {individualRows.map((row, index) => renderRow(row, index))}
+            </div>
+          ) : null}
+          {returningRows.length > 0 ? (
+            <div className="wb-import-group">
+              <div className="wb-import-group-head">
+                <h3 className="wb-import-group-title">{`Returning members · ${String(returningRows.length)}`}</h3>
+              </div>
+              {returningRows.map((row, index) => renderRow(row, individualRows.length + index))}
+            </div>
+          ) : null}
+          {newRows.length > 0 ? (
+            <div className="wb-import-group">
+              <div className="wb-import-group-head">
+                <h3 className="wb-import-group-title">{`New members · ${String(newRows.length)}`}</h3>
+                <div className="wb-import-group-actions">
+                  {newRows.some((row) => row.needsCategory) ? (
+                    <Button
+                      variant="secondary"
+                      className="wb-import-bulk"
+                      disabled={bulkEligibleNewRows.length === 0}
+                      onClick={acceptRemainingNewAsAdult}
+                    >
+                      {bulkEligibleNewRows.length > 0
+                        ? `Accept remaining new as Adult (${String(bulkEligibleNewRows.length)})`
+                        : 'Accept remaining new as Adult'}
+                    </Button>
                   ) : null}
-                  <p className="wb-import-muted">{noMatch && !row.needsCategory && !row.needsGender ? 'Will be added' : detail}</p>
-                </div>
-                <div className="wb-import-choices">
-                  {row.matchOptions.map((option) => (
-                    <ChoiceButton
-                      key={option.memberId}
-                      label={option.label}
-                      pressed={matchPressed(choice, option.memberId, row.kind)}
+                  {newRows.length > NEW_PAGE_SIZE ? (
+                    <Button
+                      variant="secondary"
+                      className="wb-import-collapse"
+                      aria-expanded={!newCollapsed}
                       onClick={() => {
-                        chooseMatch(row, option.memberId);
+                        setNewCollapsed((value) => !value);
                       }}
-                    />
-                  ))}
-                  {noMatch ? null : (
-                    <ChoiceButton
-                      label="Treat as new person"
-                      pressed={choice?.action === 'new'}
-                      onClick={() => {
-                        chooseNew(row);
-                      }}
-                    />
-                  )}
-                  {showCategory ? (
-                    <>
-                      <ChoiceButton
-                        label="Adult"
-                        pressed={choice?.action === 'new' && choice.category === 'adult'}
-                        onClick={() => {
-                          chooseCategory(row, 'adult');
-                        }}
-                      />
-                      <ChoiceButton
-                        label="Youth"
-                        pressed={choice?.action === 'new' && choice.category === 'youth'}
-                        onClick={() => {
-                          chooseCategory(row, 'youth');
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  {showGender ? (
-                    <div role="group" aria-label={`Gender for ${row.name}`}>
-                      <ChoiceButton
-                        label="Male"
-                        pressed={choice?.action === 'new' && choice.gender === 'M'}
-                        onClick={() => {
-                          chooseGender(row, 'M');
-                        }}
-                      />
-                      <ChoiceButton
-                        label="Female"
-                        pressed={choice?.action === 'new' && choice.gender === 'F'}
-                        onClick={() => {
-                          chooseGender(row, 'F');
-                        }}
-                      />
-                    </div>
+                    >
+                      {newCollapsed ? 'Show list' : 'Hide list'}
+                    </Button>
                   ) : null}
                 </div>
-              </article>
-            );
-          })}
+              </div>
+              {visibleNewRows.map((row, index) =>
+                renderRow(row, individualRows.length + returningRows.length + newPageStart + index),
+              )}
+              {!newCollapsed && newRows.length > NEW_PAGE_SIZE ? (
+                <div className="wb-import-pager" aria-label="New members pagination">
+                  <Button
+                    variant="secondary"
+                    disabled={clampedNewPage === 0}
+                    onClick={() => {
+                      setNewPage((page) => Math.max(0, page - 1));
+                    }}
+                  >
+                    Previous page
+                  </Button>
+                  <span className="wb-import-muted">
+                    {`Showing ${String(newPageStart + 1)}–${String(Math.min(newPageStart + NEW_PAGE_SIZE, newRows.length))} of ${String(newRows.length)}`}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    disabled={clampedNewPage >= newPageCount - 1}
+                    onClick={() => {
+                      setNewPage((page) => Math.min(newPageCount - 1, page + 1));
+                    }}
+                  >
+                    Next page
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         <section className="wb-import-panel wb-import-discarded">

@@ -38,8 +38,10 @@ test('present the fixture proposal', async ({ page }, testInfo) => {
 
   await page.getByRole('button', { name: 'Present' }).click();
   await expect(page.locator('.wb-presentation')).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
+  const title = page.getByRole('heading', { level: 1, name: 'Spring adjustments' });
+  await expect(title).toBeVisible();
   await expect(page.getByText('PROPOSED', { exact: true })).toBeVisible();
+  await expect(page.locator('.wb-presentation-baseline')).toHaveText(/Baseline /u);
   await expect(page.getByRole('button', { name: 'Exit presentation' })).toBeVisible();
   // No editing chrome, no notes.
   await expect(page.locator('.shell-header')).toHaveCount(0);
@@ -49,8 +51,14 @@ test('present the fixture proposal', async ({ page }, testInfo) => {
   await expect(page.getByText('Travels for work most weekdays in March.')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await page.evaluate(async () => {
+    window.scrollTo(0, 0);
     await document.fonts.ready;
   });
+  const titleBox = await title.boundingBox();
+  expect(titleBox).not.toBeNull();
+  if (titleBox !== null) {
+    expect(titleBox.y).toBeGreaterThanOrEqual(0);
+  }
   await shot('presenting-proposal');
 
   // Exit with the keyboard and capture the restored board.

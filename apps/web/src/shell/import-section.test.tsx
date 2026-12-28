@@ -366,8 +366,14 @@ describe('Import section in Settings', () => {
     await renderSettings(ADMIN, null);
     const section = screen.getByRole('heading', { name: 'Import', level: 2 }).closest('section');
     if (section === null) throw new Error('expected a section');
+    expect(
+      within(section).getByText('Create Current from the four LCR reports. Nothing changes until you confirm.'),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText(/Replace Current with the/)).not.toBeInTheDocument();
     expect(within(section).queryByText('Import needs an existing Current board.')).not.toBeInTheDocument();
     for (const label of LABELS) expect(within(section).getByLabelText(label)).toBeInTheDocument();
+    await user.upload(within(section).getByLabelText(LABELS[0]), pdf(NAMES[0], CONTENTS[0]));
+    expect(within(section).getAllByText(NAMES[0])).toHaveLength(1);
     await openReview(user);
     await user.click(screen.getByRole('button', { name: 'Treat as new person' }));
     await user.click(screen.getByRole('button', { name: 'Replace Current' }));

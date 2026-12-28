@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PhotoUpload, type PhotoUploadProps } from './PhotoUpload.tsx';
@@ -107,5 +107,30 @@ describe('PhotoUpload', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('disk full');
     expect(assign).not.toHaveBeenCalled();
     expect(screen.queryByText('Photo added for Cal Sample')).not.toBeInTheDocument();
+  });
+
+  it('B-051: a failed replacement surfaces its alert inside the open comparison dialog', async () => {
+    const user = userEvent.setup();
+    const member: PhotoMember = { id: 'ada', name: 'Ada Fictional', photoRef: 'already-there' };
+    const assign = vi.fn<PhotoUploadProps['assign']>(() => Promise.reject(new Error('network error')));
+    const { input } = renderUpload(member, { assign });
+
+    await user.upload(input, new File(['png'], 'ada.png', { type: 'image/png' }));
+    const dialog = screen.getByRole('dialog', { name: "Replace Ada Fictional's photo?" });
+    await user.click(within(dialog).getByRole('button', { name: 'Use New Photo' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('network error');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByText(/Using the new photo/)).not.toBeInTheDocument();
+  });
+
+  it('B-057: renders a design-system styled button label wrapping the hidden file input', () => {
+    const member: PhotoMember = { id: 'cal-sample', name: 'Cal Sample', photoRef: null };
+    const { input } = renderUpload(member);
+    const label = input.closest('label');
+    expect(label).not.toBeNull();
+    expect(label).toHaveClass('wb-button', 'wb-photo-upload-button');
+    expect(label).toHaveTextContent('Upload photo for Cal Sample');
+    expect(input).toHaveAttribute('type', 'file');
   });
 });

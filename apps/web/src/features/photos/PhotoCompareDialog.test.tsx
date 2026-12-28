@@ -149,4 +149,27 @@ describe('PhotoCompareDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
+
+  it('B-051: displays optional error alert inside the dialog when provided', () => {
+    const { rerender } = renderDialog({ error: null });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    rerender(
+      <PhotoCompareDialog
+        memberName="Ada Fictional"
+        currentUrl="data:image/svg+xml,current"
+        incomingUrl="data:image/svg+xml,incoming"
+        sourceLabel="Directory import"
+        index={1}
+        total={2}
+        skippedHousehold={0}
+        error="Storage unavailable."
+        onKeepCurrent={vi.fn()}
+        onUseNew={vi.fn()}
+        onCancelImport={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { name: "Replace Ada Fictional's photo?" });
+    expect(dialog.querySelector('[role="alert"]')).toHaveTextContent('Storage unavailable.');
+  });
 });

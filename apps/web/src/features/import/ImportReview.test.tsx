@@ -249,4 +249,100 @@ describe('ImportReview', () => {
     expect(screen.getByRole('article', { name: 'Pineda, Otto' })).toBeInTheDocument();
     expect(screen.queryByText(/Replaced Current/)).not.toBeInTheDocument();
   });
+
+  it('B-062: groups rows by kind, paginates large New-member lists, and bulk-resolves only unambiguous new rows', async () => {
+    const user = userEvent.setup();
+    const onReplace = replaceHandler();
+    const manyNew = Array.from({ length: 15 }, (_, index) => ({
+      name: `Newcomer, Person ${String(index + 1).padStart(2, '0')}`,
+      key: `newcomer, person ${String(index + 1).padStart(2, '0')}`,
+      category: null as 'adult' | 'youth' | null,
+      sources: ['organizations'] as const,
+      externalCallings: [] as const,
+      kind: 'new' as const,
+    }));
+    const mixed: ImportPreview = {
+      decisions: [
+        ...manyNew,
+        {
+          name: 'Lark, June',
+          key: 'lark, june',
+          category: null,
+          sources: ['organizations'],
+          externalCallings: [],
+          kind: 'ambiguous',
+          reason: 'namesake',
+          candidates: [
+            { memberId: 'm-june', name: 'June Lark' },
+            { memberId: 'm-junel', name: 'June L. Lark' },
+          ],
+        },
+        {
+          name: 'Conflict, Cam',
+          key: 'conflict, cam',
+          category: null,
+          sources: ['organizations'],
+          externalCallings: [],
+          kind: 'ambiguous',
+          reason: 'report_conflict',
+          candidates: [],
+        },
+        {
+          name: 'Return, Riley',
+          key: 'return, riley',
+          category: 'adult',
+          sources: ['organizations'],
+          externalCallings: [],
+          kind: 'matched',
+          memberId: 'm-riley',
+        },
+      ],
+      absent: [],
+      duplicates: [],
+      inconsistentReports: false,
+      returning: [{ key: 'return, riley', memberId: 'm-riley' }],
+      needsCategory: [...manyNew.map((d) => d.key), 'lark, june'],
+      unfamiliar: [],
+      keptPositions: 0,
+      matchedPositions: 0,
+    };
+
+    render(<ImportReview preview={mixed} expectedVersion={3} onReplace={onReplace} />);
+
+    // Three distinct grouped sections in priority order: Individual review, Returning, New members.
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings.slice(0, 3)).toEqual([
+      'Needs individual review · 2',
+      'Returning members · 1',
+      'New members · 15',
+    ]);
+
+    // Large New-member list is paginated (10 per page) instead of rendering all 15 at once.
+    expect(screen.getByRole('article', { name: 'Newcomer, Person 01' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'Newcomer, Person 15' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByRole('article', { name: 'Newcomer, Person 15' })).toBeInTheDocument();
+
+    // Bulk action resolves all 15 unambiguous new members as Adult, leaving namesake/conflict/returning untouched!
+    const bulkButton = screen.getByRole('button', { name: /Accept remaining new as Adult/i });
+    expect(bulkButton).toBeEnabled();
+    await user.click(bulkButton);
+
+    // Namesake, report_conflict, and returning remain unresolved (3 identities left).
+    expect(screen.getByRole('button', { name: 'Resolve 3 identities to continue' })).toBeDisabled();
+    expect(within(screen.getByRole('article', { name: 'Lark, June' })).getByText('Needs a choice')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'Conflict, Cam' })).getByText('Needs a choice')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'Return, Riley' })).getByText('Needs a choice')).toBeInTheDocument();
+
+    // Bulk button is disabled/absent once no unresolved new rows remain.
+    const afterBulk = screen.queryByRole('button', { name: /Accept remaining new as Adult/i });
+    if (afterBulk !== null) {
+      expect(afterBulk).toBeDisabled();
+    }
+  });
+
+  it('B-062 edge: bulk new-members button is absent when there are no unresolved new rows', () => {
+    render(<ImportReview preview={larkPreview()} expectedVersion={3} onReplace={replaceHandler()} />);
+    expect(screen.queryByRole('button', { name: /Accept remaining new/i })).not.toBeInTheDocument();
+  });
 });

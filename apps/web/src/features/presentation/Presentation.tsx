@@ -24,6 +24,7 @@ export interface PresentationProps {
   title: string;
   status: PresentationStatus;
   baselineCapturedAt: string | null;
+  wardName?: string | null | undefined;
   showNeedsApproval: boolean;
   onExit: () => void;
 }
@@ -50,10 +51,22 @@ function statusLabel(status: PresentationStatus): string {
   }
 }
 
-function formatBaseline(iso: string): string | null {
+function formatFooterDate(iso: string, status: PresentationStatus): string | null {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return `Baseline ${baselineDateFormat.format(date)}`;
+  const prefix = status === 'current' ? 'Imported' : 'Baseline';
+  return `${prefix} ${baselineDateFormat.format(date)}`;
+}
+
+function formatFooterLeft(
+  wardName: string | null | undefined,
+  capturedAt: string | null,
+  status: PresentationStatus,
+): string | null {
+  const trimmedWard = typeof wardName === 'string' && wardName.trim().length > 0 ? wardName.trim() : null;
+  const dateLabel = capturedAt === null ? null : formatFooterDate(capturedAt, status);
+  if (trimmedWard !== null && dateLabel !== null) return `${trimmedWard} · ${dateLabel}`;
+  return trimmedWard ?? dateLabel;
 }
 
 function memberTags(member: Member, ward: Ward): readonly { id: TagId; name: string }[] {
@@ -128,6 +141,7 @@ export function Presentation({
   title,
   status,
   baselineCapturedAt,
+  wardName,
   showNeedsApproval,
   onExit,
 }: PresentationProps): ReactElement {
@@ -199,9 +213,9 @@ export function Presentation({
 
       <footer className="wb-presentation-footer">
         {(() => {
-          const baselineLabel = baselineCapturedAt === null ? null : formatBaseline(baselineCapturedAt);
-          return baselineLabel !== null ? (
-            <span className="wb-presentation-baseline">{baselineLabel}</span>
+          const footerLabel = formatFooterLeft(wardName, baselineCapturedAt, status);
+          return footerLabel !== null ? (
+            <span className="wb-presentation-baseline">{footerLabel}</span>
           ) : (
             <span className="wb-presentation-baseline" />
           );

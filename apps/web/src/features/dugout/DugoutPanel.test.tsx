@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -292,5 +295,20 @@ describe('DugoutPanel', () => {
     render(<DugoutPanel board={board} ward={ward} />);
 
     expect(within(rowFor(cy.id)).getByText('Needs approval')).toBeInTheDocument();
+  });
+
+  it('B-064: All pressed chip keeps visible text, accessible name, and high-contrast pressed background', () => {
+    const { ward, current } = buildFixtureWard();
+    render(<DugoutPanel board={current} ward={ward} />);
+
+    const allButton = screen.getByRole('button', { name: 'All' });
+    expect(allButton).toHaveAttribute('aria-pressed', 'true');
+    expect(allButton).toHaveTextContent('All');
+    expect(allButton).toBeVisible();
+
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'dugout.css'), 'utf8');
+    // Regression guard: .wb-dugout-filter must not be grouped with background-color: transparent !important.
+    expect(css).not.toMatch(/\.wb-dugout-filter\s*,[\s\S]*?background-color\s*:\s*transparent\s*!important/u);
+    expect(css).toMatch(/\.wb-dugout-filter\[aria-pressed='true'\]\s*\{[\s\S]*?background\s*:\s*var\(--wb-ink\)/u);
   });
 });

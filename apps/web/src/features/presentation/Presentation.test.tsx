@@ -379,4 +379,54 @@ describe('Presentation', () => {
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(screen.queryByText(/Baseline /u)).toBeNull();
   });
+
+  it('B-039: footer renders optional wardName with Baseline/Imported date cleanly', () => {
+    const { rerender } = render(
+      <Presentation
+        {...presentationProps({
+          wardName: 'Maple Creek Ward',
+          baselineCapturedAt: '2026-10-19T02:00:00Z',
+          status: 'draft',
+        })}
+      />,
+    );
+    expect(screen.getByText('Maple Creek Ward · Baseline Oct 19, 2026')).toBeInTheDocument();
+
+    rerender(
+      <Presentation
+        {...presentationProps({
+          wardName: 'Maple Creek Ward',
+          baselineCapturedAt: '2026-10-19T02:00:00Z',
+          status: 'current',
+          baseline: null,
+          title: 'Current',
+        })}
+      />,
+    );
+    expect(screen.getByText('Maple Creek Ward · Imported Oct 19, 2026')).toBeInTheDocument();
+
+    rerender(
+      <Presentation
+        {...presentationProps({
+          wardName: null,
+          baselineCapturedAt: '2026-10-19T02:00:00Z',
+          status: 'current',
+          baseline: null,
+          title: 'Current',
+        })}
+      />,
+    );
+    expect(screen.getByText('Imported Oct 19, 2026')).toBeInTheDocument();
+
+    rerender(
+      <Presentation
+        {...presentationProps({
+          wardName: 'Maple Creek Ward',
+          baselineCapturedAt: null,
+          status: 'draft',
+        })}
+      />,
+    );
+    expect(screen.getByText('Maple Creek Ward')).toBeInTheDocument();
+  });
 });

@@ -110,12 +110,19 @@ export function OrganizationView({
                   {isOccupied ? (
                     positionRemoved ? (
                       <RemovedCard name={memberName} kind="position" proposed={card.proposed} />
+                    ) : memberRemoved ? (
+                      <RemovedCard
+                        name={memberName}
+                        kind="member"
+                        callingTitle={card.title}
+                        proposed={card.proposed}
+                        removedDate={member?.removedDate}
+                      />
                     ) : (
                       <PersonCard
                         name={memberName}
                         callingTitle={card.title}
                         proposed={card.proposed}
-                        removed={memberRemoved}
                         photoUrl={member === undefined || member.photoRef === null ? null : photoUrl(member.photoRef)}
                       />
                     )

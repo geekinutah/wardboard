@@ -44,6 +44,7 @@ export function PhotoUpload({ member, upload, assign, currentUrl = null }: Photo
     setIncomingUrl(null);
     setFile(null);
     setSuccess(null);
+    setError(null);
   }
 
   async function save(next: File, kind: 'added' | 'replaced'): Promise<void> {
@@ -89,15 +90,17 @@ export function PhotoUpload({ member, upload, assign, currentUrl = null }: Photo
 
   return (
     <div className="wb-photo-upload">
-      <label className="wb-photo-upload-label" htmlFor={inputId}>{`Upload photo for ${member.name}`}</label>
-      <input
-        id={inputId}
-        className="wb-photo-upload-input"
-        type="file"
-        accept="image/jpeg,image/png"
-        onChange={onChoose}
-      />
-      {error === null ? null : (
+      <label className="wb-button wb-button-secondary wb-photo-upload-button" htmlFor={inputId}>
+        <span>{`Upload photo for ${member.name}`}</span>
+        <input
+          id={inputId}
+          className="wb-photo-upload-input"
+          type="file"
+          accept="image/jpeg,image/png"
+          onChange={onChoose}
+        />
+      </label>
+      {error === null || incomingUrl !== null ? null : (
         <p className="wb-photo-upload-alert" role="alert">
           {error}
         </p>
@@ -112,6 +115,7 @@ export function PhotoUpload({ member, upload, assign, currentUrl = null }: Photo
           index={1}
           total={1}
           skippedHousehold={0}
+          error={error}
           onKeepCurrent={closeCompare}
           onCancelImport={closeCompare}
           onUseNew={() => {

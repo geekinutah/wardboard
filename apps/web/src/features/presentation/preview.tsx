@@ -127,6 +127,7 @@ function PresentationPreview(data: PreviewData): ReactElement {
     baseline: data.proposal.baseline,
     title: data.proposal.name,
     status: data.proposal.status,
+    wardName: 'Maple Creek Ward',
     baselineCapturedAt: data.proposal.createdAt,
     onExit: exitPreview,
   };

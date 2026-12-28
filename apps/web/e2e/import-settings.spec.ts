@@ -34,14 +34,15 @@ test('an Admin imports the four reports from Settings and replaces Current', asy
 
   // A second page on the same server watches Current's tab while the first replaces it.
   let watcher: Page | null = null;
-  let before = '';
   if (!phone) {
     watcher = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await watcher.goto(`${server.url}/?layout=desktop`);
     await expect(watcher.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
     await expect(watcher.locator('.shell-tab-meta', { hasText: 'imported' }).first()).toBeVisible();
     await expect(watcher.locator('.wb-canvas-level')).toHaveText('Ward');
-    before = await watcher.locator('body').innerText();
+    const bishopric = watcher.getByRole('article', { name: 'Bishopric' });
+    await expect(bishopric).toContainText('Ada Fictional');
+    await expect(bishopric).not.toContainText('Stanley, Zed');
   }
 
   await page.goto(`${server.url}/settings`);
@@ -74,9 +75,10 @@ test('an Admin imports the four reports from Settings and replaces Current', asy
   await checkOverflow();
 
   if (watcher !== null) {
-    // The seeded Current is dated today, so its tab date cannot change; the board content does.
-    const watched = watcher;
-    await expect.poll(() => watched.locator('body').innerText()).not.toBe(before);
+    // Confirm the Bishopric tile updates from the seeded Bishop to the imported fixture's Bishop.
+    const bishopric = watcher.getByRole('article', { name: 'Bishopric' });
+    await expect(bishopric).toContainText('Stanley, Zed');
+    await expect(bishopric).not.toContainText('Ada Fictional');
     await watcher.close();
   }
 });

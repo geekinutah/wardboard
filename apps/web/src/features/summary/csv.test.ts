@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as core from '@wardboard/core';
 import { buildBoard, buildProposal, buildWard, type OrgSpec } from './fixtures.ts';
 import { csvField, summaryCsv, summaryFilename } from './csv.ts';
+
+vi.mock('@wardboard/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@wardboard/core')>();
+  return {
+    ...actual,
+    diffBoards: vi.fn(actual.diffBoards),
+  };
+});
 
 describe('summaryCsv', () => {
   it('exact rows, order, and RFC 4180 escaping for comma/quote names', () => {
@@ -141,6 +150,25 @@ describe('summaryCsv', () => {
     const proposal = buildProposal(baseline, board, ward);
 
     expect(summaryCsv(proposal, current, ward)).toBe('Section,Who,What');
+  });
+
+  it('B-105: computes diffBoards once per summaryCsv call', () => {
+    const diffSpy = vi.mocked(core.diffBoards);
+    diffSpy.mockClear();
+    const spec: OrgSpec[] = [
+      {
+        name: 'Alpha',
+        groups: [{ name: 'Alpha Group', assignments: [{ title: 'Alpha One', type: 'single', occupants: ['Ann Alpha'] }] }],
+      },
+    ];
+    const ward = buildWard(['Ann Alpha']);
+    const current = buildBoard(spec, { kind: 'current', id: 'b-current' }, ward);
+    const baseline = buildBoard(spec, { kind: 'baseline', id: 'b-baseline' }, ward);
+    const board = buildBoard(spec, { kind: 'proposal', id: 'b-board' }, ward);
+    const proposal = buildProposal(baseline, board, ward);
+
+    summaryCsv(proposal, current, ward);
+    expect(diffSpy).toHaveBeenCalledTimes(1);
   });
 });
 
