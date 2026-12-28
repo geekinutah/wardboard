@@ -4,11 +4,13 @@ import {
   APPROVAL_ERROR_CODES,
   approvalRequirements,
   approvePlacement,
+  assignmentId,
   boardGroupId,
   boardId,
   createBoard,
   createProposal,
   createWard,
+  diffBoards,
   dropAllApprovals,
   dropMemberApprovals,
   lineageId,
@@ -691,6 +693,375 @@ describe('needs-approval placements', () => {
     expect(unapprovedPlacements(proposal, cleared)).toEqual([]);
     expect(proposal.board.approvals).toEqual([approvalOf(setup.cy, setup.chorister)]);
     expect(proposal).toEqual(snapshot);
+  });
+
+  it('flagged member returning to a different slot of their baseline list requires no approval and does not block acceptance', () => {
+    const setup = fixtureProposal();
+    const teachers = assignmentNamed(setup.proposal.board, ...PRIMARY);
+    const primary0 = positionNamed(setup.proposal.board, ...PRIMARY, 0);
+    const bea = memberNamed(setup.ward, 'Bea Placeholder');
+    expect(setup.proposal.baseline.placements[setup.primary]).toBe(setup.cy);
+    expect(setup.proposal.baseline.placements[primary0]).toBe(bea);
+
+    // Move Bea out of slot 0 and Cy out of slot 1, then return Cy to the list (lands in slot 0).
+    const vacatedBea = place(setup.proposal, setup.ward, bea, primary0, setup.chorister);
+    const vacatedBoth = place(vacatedBea, setup.ward, setup.cy, setup.primary, positionNamed(vacatedBea.board, ...SS_SECRETARY));
+    const returnedBoard = expectOk(
+      addToList(vacatedBoth.board, contextFor(setup.ward, 'fill'), {
+        memberId: setup.cy,
+        from: positionNamed(vacatedBoth.board, ...SS_SECRETARY),
+        assignmentId: teachers.id,
+      }),
+    );
+    const returned = replaceBoard(vacatedBoth, setup.ward, returnedBoard);
+
+    expect(returned.board.placements[primary0]).toBe(setup.cy);
+    expect(returned.board.placements[setup.primary]).toBeUndefined();
+    expect(returned.board.positions[primary0]?.lineageId).not.toBe(
+      returned.baseline.positions[setup.primary]?.lineageId,
+    );
+    expect(diffBoards(returned.baseline, returned.board).callings.filter((c) => c.memberId === setup.cy)).toEqual([]);
+    expect(approvalRequirements(returned, setup.ward)).toEqual([]);
+    expect(unapprovedPlacements(returned, setup.ward)).toEqual([]);
+    expect(
+      expectError(
+        approvePlacement(returned.board, contextFor(setup.ward), {
+          baseline: returned.baseline,
+          memberId: setup.cy,
+          positionId: primary0,
+          approvedBy: APPROVER,
+          approvedAt: APPROVED_AT,
+        }),
+      ).code,
+    ).toBe('approval_not_required');
+  });
+
+  it('flagged member moved to a newly added slot of their baseline list requires no approval', () => {
+    const flagged = member('m-flag', { name: 'Ada Flagged', needsApproval: true });
+    const other = member('m-other', { name: 'Ben Other', needsApproval: false });
+    const third = member('m-third', { name: 'Cal Third', needsApproval: false });
+    const ward = wardOf(flagged, other, third);
+    const bg = boardGroupId('bg-list-add');
+    const cg = callingGroup('cg-list-add', { name: 'Teachers', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const listId = assignmentId('a-teachers');
+    const slot0 = position('p-0', listId, { lineageId: lineageId('ln-t-0'), order: 0 });
+    const slot1 = position('p-1', listId, { lineageId: lineageId('ln-t-1'), order: 1 });
+    const common = {
+      version: 1,
+      boardGroups: { [bg]: { id: bg, name: 'Primary', order: 0, visible: true, key: null } },
+      callingGroups: { [cg.id]: cg },
+      assignments: { [listId]: assignment(listId, { groupId: cg.id, title: 'Teachers', type: 'list' }) },
+      positions: { [slot0.id]: slot0, [slot1.id]: slot1 },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const baseline = valueOf(
+      createBoard(
+        { ...common, id: boardId('b-add-base'), kind: 'baseline', placements: { [slot0.id]: other.id, [slot1.id]: flagged.id } },
+        ward,
+      ),
+    );
+    // Both baseline slots are occupied by other members; flagged member is moved into a newly added 3rd slot.
+    const fullBoard = valueOf(
+      createBoard(
+        { ...common, id: boardId('b-add-prop'), kind: 'proposal', placements: { [slot0.id]: other.id, [slot1.id]: third.id } },
+        ward,
+      ),
+    );
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: proposalId('pr-list-add'),
+          name: 'List add',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board: fullBoard,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    const added = expectOk(
+      addToList(proposal.board, contextFor(ward, 'add'), {
+        memberId: flagged.id,
+        from: null,
+        assignmentId: listId,
+      }),
+    );
+    const created = positionsOf(added, listId).filter((slot) => !(slot.id in proposal.board.positions));
+    expect(created).toHaveLength(1);
+    const createdId = created[0]?.id;
+    if (createdId === undefined) {
+      throw new Error('expected a new list position');
+    }
+    const createdLineage = added.positions[createdId]?.lineageId;
+    expect(Object.values(baseline.positions).some((slot) => slot.lineageId === createdLineage)).toBe(false);
+
+    const moved = replaceBoard(proposal, ward, added);
+    expect(moved.board.placements[createdId]).toBe(flagged.id);
+    expect(moved.board.placements[slot1.id]).toBe(third.id);
+    expect(diffBoards(moved.baseline, moved.board).callings.filter((c) => c.memberId === flagged.id)).toEqual([]);
+    expect(approvalRequirements(moved, ward)).toEqual([]);
+    expect(unapprovedPlacements(moved, ward)).toEqual([]);
+    expect(
+      expectError(
+        approvePlacement(moved.board, contextFor(ward), {
+          baseline: moved.baseline,
+          memberId: flagged.id,
+          positionId: createdId,
+          approvedBy: APPROVER,
+          approvedAt: APPROVED_AT,
+        }),
+      ).code,
+    ).toBe('approval_not_required');
+  });
+
+  it('flagged member placed into a different list calling still requires approval', () => {
+    const setup = fixtureProposal();
+    const rsTeachers = assignmentNamed(setup.proposal.board, ...RS_TEACHERS);
+    const added = expectOk(
+      addToList(setup.proposal.board, contextFor(setup.ward, 'fill'), {
+        memberId: setup.cy,
+        from: setup.primary,
+        assignmentId: rsTeachers.id,
+      }),
+    );
+    const placedAt = positionsOf(added, rsTeachers.id).find((slot) => added.placements[slot.id] === setup.cy)?.id;
+    if (placedAt === undefined) {
+      throw new Error('expected Cy to be placed in RS Teachers');
+    }
+    const moved = replaceBoard(setup.proposal, setup.ward, added);
+
+    expect(
+      diffBoards(moved.baseline, moved.board).callings.map((c) => ({ memberId: c.memberId, positionId: c.positionId })),
+    ).toContainEqual({ memberId: setup.cy, positionId: placedAt });
+    expect(approvalRequirements(moved, setup.ward)).toEqual([
+      { memberId: setup.cy, positionId: placedAt, approval: null },
+    ]);
+    expect(unapprovedPlacements(moved, setup.ward)).toEqual([
+      { memberId: setup.cy, positionId: placedAt, approval: null },
+    ]);
+  });
+
+  it('flagged member moved to a different single-person calling still requires approval', () => {
+    const flagged = member('m-flag', { name: 'Ada Flagged', needsApproval: true });
+    const ward = wardOf(flagged);
+    const bg = boardGroupId('bg-singles');
+    const cg = callingGroup('cg-singles', { name: 'Singles', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const first = positioned('p-single-a', 'a-single-a', cg.id, 'ln-single-a', 0);
+    const second = positioned('p-single-b', 'a-single-b', cg.id, 'ln-single-b', 1);
+    const shared = {
+      version: 1,
+      boardGroups: { [bg]: { id: bg, name: 'Singles Area', order: 0, visible: true, key: null } },
+      callingGroups: { [cg.id]: cg },
+      assignments: {
+        [first.assignment.id]: first.assignment,
+        [second.assignment.id]: second.assignment,
+      },
+      positions: {
+        [first.position.id]: first.position,
+        [second.position.id]: second.position,
+      },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const baseline = valueOf(
+      createBoard({ ...shared, id: boardId('b-single-base'), kind: 'baseline', placements: { [first.position.id]: flagged.id } }, ward),
+    );
+    const board = valueOf(
+      createBoard({ ...shared, id: boardId('b-single-prop'), kind: 'proposal', placements: { [second.position.id]: flagged.id } }, ward),
+    );
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: proposalId('pr-singles'),
+          name: 'Single move',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    expect(
+      diffBoards(baseline, board).callings.map((c) => ({ memberId: c.memberId, positionId: c.positionId })),
+    ).toEqual([{ memberId: flagged.id, positionId: second.position.id }]);
+    expect(approvalRequirements(proposal, ward)).toEqual([
+      { memberId: flagged.id, positionId: second.position.id, approval: null },
+    ]);
+    expect(unapprovedPlacements(proposal, ward)).toEqual([
+      { memberId: flagged.id, positionId: second.position.id, approval: null },
+    ]);
+  });
+
+  it('distinct PositionIds and AssignmentIds connected only by lineageId require no approval on the same list', () => {
+    const flagged = member('m-flag', { name: 'Ada Flagged', needsApproval: true });
+    const ward = wardOf(flagged);
+    const bg = boardGroupId('bg-lists');
+    const cg = callingGroup('cg-lists', { name: 'Lists', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const baseListId = assignmentId('a-base-teachers');
+    const propListId = assignmentId('a-prop-teachers');
+    const baseSlot0 = position('p-base-0', baseListId, { lineageId: lineageId('ln-teacher-0'), order: 0 });
+    const baseSlot1 = position('p-base-1', baseListId, { lineageId: lineageId('ln-teacher-1'), order: 1 });
+    const propSlot0 = position('p-prop-0', propListId, { lineageId: lineageId('ln-teacher-0'), order: 0 });
+    const propSlot1 = position('p-prop-1', propListId, { lineageId: lineageId('ln-teacher-1'), order: 1 });
+    const common = {
+      version: 1,
+      boardGroups: { [bg]: { id: bg, name: 'Lists Area', order: 0, visible: true, key: null } },
+      callingGroups: { [cg.id]: cg },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const baseline = valueOf(
+      createBoard(
+        {
+          ...common,
+          id: boardId('b-list-base'),
+          kind: 'baseline',
+          assignments: { [baseListId]: assignment(baseListId, { groupId: cg.id, title: 'Teachers', type: 'list' }) },
+          positions: { [baseSlot0.id]: baseSlot0, [baseSlot1.id]: baseSlot1 },
+          placements: { [baseSlot0.id]: flagged.id },
+        },
+        ward,
+      ),
+    );
+    const board = valueOf(
+      createBoard(
+        {
+          ...common,
+          id: boardId('b-list-prop'),
+          kind: 'proposal',
+          assignments: { [propListId]: assignment(propListId, { groupId: cg.id, title: 'Teachers', type: 'list' }) },
+          positions: { [propSlot0.id]: propSlot0, [propSlot1.id]: propSlot1 },
+          placements: { [propSlot1.id]: flagged.id },
+        },
+        ward,
+      ),
+    );
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: proposalId('pr-distinct-ids'),
+          name: 'Distinct ids',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    expect(baseListId).not.toBe(propListId);
+    expect(propSlot1.id).not.toBe(baseSlot0.id);
+    expect(propSlot1.lineageId).not.toBe(baseSlot0.lineageId);
+    expect(diffBoards(baseline, board).callings).toEqual([]);
+    expect(approvalRequirements(proposal, ward)).toEqual([]);
+    expect(unapprovedPlacements(proposal, ward)).toEqual([]);
+    expect(
+      expectError(
+        approvePlacement(board, contextFor(ward), {
+          baseline,
+          memberId: flagged.id,
+          positionId: propSlot1.id,
+          approvedBy: APPROVER,
+          approvedAt: APPROVED_AT,
+        }),
+      ).code,
+    ).toBe('approval_not_required');
+  });
+
+  it('newly added list assignment with no matching baseline lineage still requires approval', () => {
+    const flagged = member('m-flag', { name: 'Ada Flagged', needsApproval: true });
+    const ward = wardOf(flagged);
+    const bg = boardGroupId('bg-added-list');
+    const cg = callingGroup('cg-added-list', { name: 'Lists', order: 0, parent: { kind: 'boardGroup', id: bg } });
+    const baseListId = assignmentId('a-base-list');
+    const newListId = assignmentId('a-new-list');
+    const baseSlot = position('p-base-0', baseListId, { lineageId: lineageId('ln-base-0'), order: 0 });
+    const newSlot = position('p-new-0', newListId, { lineageId: lineageId('ln-new-0'), order: 0 });
+    const common = {
+      version: 1,
+      boardGroups: { [bg]: { id: bg, name: 'Lists Area', order: 0, visible: true, key: null } },
+      callingGroups: { [cg.id]: cg },
+      oversight: [],
+      dugoutInclusions: [],
+      approvals: [],
+    };
+    const baseline = valueOf(
+      createBoard(
+        {
+          ...common,
+          id: boardId('b-added-base'),
+          kind: 'baseline',
+          assignments: { [baseListId]: assignment(baseListId, { groupId: cg.id, title: 'Existing List', type: 'list' }) },
+          positions: { [baseSlot.id]: baseSlot },
+          placements: { [baseSlot.id]: flagged.id },
+        },
+        ward,
+      ),
+    );
+    const board = valueOf(
+      createBoard(
+        {
+          ...common,
+          id: boardId('b-added-prop'),
+          kind: 'proposal',
+          assignments: {
+            [baseListId]: assignment(baseListId, { groupId: cg.id, title: 'Existing List', type: 'list', order: 0 }),
+            [newListId]: assignment(newListId, { groupId: cg.id, title: 'New List', type: 'list', order: 1 }),
+          },
+          positions: { [baseSlot.id]: baseSlot, [newSlot.id]: newSlot },
+          placements: { [newSlot.id]: flagged.id },
+        },
+        ward,
+      ),
+    );
+    const proposal = valueOf(
+      createProposal(
+        {
+          id: proposalId('pr-added-list'),
+          name: 'Added list',
+          rationale: null,
+          status: 'draft',
+          accepted: null,
+          baseline,
+          board,
+          tabOrder: 0,
+          createdAt: '2026-01-04T12:00:00Z',
+          updatedAt: '2026-01-04T12:00:00Z',
+        },
+        ward,
+      ),
+    );
+
+    expect(
+      diffBoards(baseline, board).callings.map((c) => ({ memberId: c.memberId, positionId: c.positionId })),
+    ).toEqual([{ memberId: flagged.id, positionId: newSlot.id }]);
+    expect(approvalRequirements(proposal, ward)).toEqual([
+      { memberId: flagged.id, positionId: newSlot.id, approval: null },
+    ]);
+    expect(unapprovedPlacements(proposal, ward)).toEqual([
+      { memberId: flagged.id, positionId: newSlot.id, approval: null },
+    ]);
   });
 });
 

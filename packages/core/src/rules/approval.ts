@@ -1,5 +1,5 @@
 import { deepFreeze } from '../model/freeze.ts';
-import { positionId, type MemberId, type PositionId, type UserId } from '../model/ids.ts';
+import { positionId, type AssignmentId, type LineageId, type MemberId, type PositionId, type UserId } from '../model/ids.ts';
 import type { Approval, Board, CallingGroup, Position, Proposal, Ward } from '../model/types.ts';
 import { isIsoTimestamp, isNonEmptyString } from '../model/validate.ts';
 import {
@@ -17,8 +17,11 @@ import {
 /*
  * Needs-approval placements (SPEC §6). A placement requires approval when the
  * member's needsApproval flag is set and the placement is a suggested calling:
- * no baseline position with the same lineageId is occupied by that member.
- * Accepted proposals report no requirements. The caller supplies the time.
+ * for a single assignment, no baseline position with the same lineageId is
+ * occupied by that member; for a list assignment, the member does not occupy
+ * any position in the corresponding baseline list (matched by shared position
+ * lineages, as in diffBoards). Accepted proposals report no requirements. The
+ * caller supplies the time.
  */
 
 /** One placement that requires approval, plus the approval that satisfies it, if any. */
@@ -49,8 +52,72 @@ interface StructuralOrder {
   readonly positionId: string;
 }
 
-/** Suggested calling: the baseline has no position of this lineage occupied by the member. */
-function isSuggestedCalling(baseline: Board, slot: Position, member: MemberId): boolean {
+function minLineage(lineages: readonly LineageId[]): LineageId | undefined {
+  return lineages.slice().sort((a, b) => a.localeCompare(b, 'en'))[0];
+}
+
+function listLineages(board: Board): ReadonlyMap<AssignmentId, readonly LineageId[]> {
+  const lists = new Map<AssignmentId, LineageId[]>();
+  for (const position of Object.values(board.positions)) {
+    if (board.assignments[position.assignmentId]?.type === 'list') {
+      lists.set(position.assignmentId, [...(lists.get(position.assignmentId) ?? []), position.lineageId]);
+    }
+  }
+  return lists;
+}
+
+/**
+ * Matches a proposal list assignment to its baseline list key using diffBoards's
+ * lineage-correspondence rule: baseline lists are keyed by their lowest lineage;
+ * a proposal list takes the lowest key among baseline lists sharing a lineage.
+ */
+function matchingBaselineList(
+  baseline: Board,
+  board: Board,
+  targetAssignmentId: AssignmentId,
+): { readonly key: string; readonly baselineKeys: ReadonlyMap<AssignmentId, string> } | null {
+  const baselineKeys = new Map<AssignmentId, string>();
+  const baselineListOfLineage = new Map<LineageId, string>();
+  for (const [id, lineages] of listLineages(baseline)) {
+    const key = `list:${minLineage(lineages) ?? id}`;
+    baselineKeys.set(id, key);
+    for (const lineage of lineages) {
+      baselineListOfLineage.set(lineage, key);
+    }
+  }
+  const targetLineages = listLineages(board).get(targetAssignmentId) ?? [];
+  const matches = targetLineages
+    .flatMap((lineage) => baselineListOfLineage.get(lineage) ?? [])
+    .sort((a, b) => a.localeCompare(b, 'en'));
+  const key = matches[0];
+  if (key === undefined) {
+    return null;
+  }
+  return { key, baselineKeys };
+}
+
+/**
+ * Suggested calling: for a single assignment, the baseline has no position of
+ * this lineage occupied by the member; for a list assignment, the member does
+ * not occupy any position in the corresponding baseline list.
+ */
+function isSuggestedCalling(baseline: Board, board: Board, slot: Position, member: MemberId): boolean {
+  if (board.assignments[slot.assignmentId]?.type === 'list') {
+    const match = matchingBaselineList(baseline, board, slot.assignmentId);
+    if (match === null) {
+      return true;
+    }
+    for (const candidate of Object.values(baseline.positions)) {
+      if (
+        match.baselineKeys.get(candidate.assignmentId) === match.key &&
+        Object.hasOwn(baseline.placements, candidate.id) &&
+        baseline.placements[candidate.id] === member
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
   for (const candidate of Object.values(baseline.positions)) {
     if (candidate.lineageId === slot.lineageId) {
       return baseline.placements[candidate.id] !== member;
@@ -76,7 +143,7 @@ function requiresApproval(board: Board, baseline: Board, ward: Ward, id: Positio
   if (slot === undefined) {
     return false;
   }
-  return isSuggestedCalling(baseline, slot, member);
+  return isSuggestedCalling(baseline, board, slot, member);
 }
 
 /** Board-group order, then calling-group chain orders from the root, then assignment, position, and id. */
@@ -222,7 +289,7 @@ export function approvePlacement(
 
   const person = ctx.ward.members[memberId];
   const slot = board.positions[placedAt];
-  if (person === undefined || slot === undefined || !person.needsApproval || !isSuggestedCalling(baseline, slot, memberId)) {
+  if (person === undefined || slot === undefined || !person.needsApproval || !isSuggestedCalling(baseline, board, slot, memberId)) {
     return operationError(
       'approval_not_required',
       `placement of ${memberId} in ${placedAt} does not require approval`,
