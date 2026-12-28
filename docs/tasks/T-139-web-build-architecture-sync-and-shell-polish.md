@@ -14,6 +14,7 @@ May change:
 - `apps/web/src/App.tsx`
 - `apps/web/src/App.test.tsx`
 - `apps/web/src/app.css`
+- `apps/web/src/design/gallery.test.tsx`
 - `apps/web/src/sync/protocol.ts`
 - `apps/web/src/sync/react.tsx`
 - `apps/web/src/sync/react.test.tsx`
@@ -45,7 +46,7 @@ New dependencies allowed: none.
 - Read `B-105`, `B-035`, `B-037`, `B-041`, `B-044`, `B-050`, and `B-081` in full before implementing.
 - **B-105 (Preview gating, code-splitting, sync selectors, `whoami` dedup, shared editing helpers):**
   - Gate `/__gallery` and `/__preview/*` behind `import.meta.env.VITE_DISABLE_PREVIEWS !== '1'` (enabled by default in dev, unit tests, Playwright e2e, and `gui:capture`; omitted from bundle chunks when built with `VITE_DISABLE_PREVIEWS=1` — verify with `VITE_DISABLE_PREVIEWS=1 pnpm --filter web run build` that `dist/assets` contains zero `preview-*` or `Gallery` / `ward-fixture` chunks and rebuild cleanly afterward!).
-  - Use `React.lazy()` + `<Suspense>` in `App.tsx` / `main.tsx` to code-split `Gallery`, `PreviewApp`, `BoardShell`, `PhoneApp`, and `SettingsRoute` (and verify e2e + unit tests remain fast and green).
+  - Use `React.lazy()` + `<Suspense>` in `App.tsx` / `main.tsx` to code-split `Gallery` (updating `apps/web/src/design/gallery.test.tsx` to await lazy load) and `PreviewApp` behind `VITE_DISABLE_PREVIEWS !== '1'`. Keep `BoardShell`, `PhoneApp`, and `SettingsRoute` eagerly imported in `T-139` — their `React.lazy()` split (plus extracting `navigation.ts` from `SettingsRoute.tsx` / `PhoneApp.tsx` and updating `first-import.test.tsx` / `phone-app.test.tsx` to async) is deferred to Wave 4 to avoid overlapping `T-140` (`first-import.test.tsx`) and `T-141` (`PhoneApp.tsx`, `phone-app.test.tsx`).
   - In `apps/web/src/sync/react.tsx`: add a `useSyncSelector(selector)` hook (or slice selectors used by consumers) so components subscribing to a slice do not re-render on unrelated `SyncState` patches; share a single `whoami` request/subscription inside `SyncProvider` (or `SyncClient` cache) so multiple `useMe()` mounts issue only ONE `whoami` request per live connect!
   - Extract shared editing helpers (`coreProposal`, `BoardWaiter`, `committedBoard`, `approvePlacement` flow) from `EditingLayer.tsx` and `PhoneEditing.tsx` into `apps/web/src/shell/shared-edit.ts`.
 - **B-044 (`RequestResult`):** Change `RequestResult<T = Record<string, never>>` in `apps/web/src/sync/protocol.ts` to `RequestResult<T = Record<never, never>>` (or `object` if clean with `tags/shared.tsx`) so plain `{ ok: true }` type-checks without casts, and remove all redundant `as RequestResult` casts across the in-scope files (`AcceptedMode.tsx`, `TagsWiring.tsx`, `photo-bundle-section.test.tsx`, `accepted/preview.tsx`, `AcceptedView.test.tsx`, `tags/fixtures.ts`, `tags/preview.tsx`, `MemberTagsEditor.test.tsx`, `assignPhoto.test.ts`).
