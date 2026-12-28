@@ -4,13 +4,11 @@
 # Builds the image, runs it on an ephemeral loopback port with a fresh named
 # volume, and proves: the health check becomes healthy, /api/health answers
 # {"status":"ok"}, the built web shell is served, the container runs non-root,
-# /data survives a restart, and no fixtures/ directory made it into the image.
-# Cleans up everything it created on every exit path.
+# /data survives a restart, and no fixtures/ or tools/ directory made it into
+# the image. Cleans up everything it created on every exit path.
 #
 # Usage: ./scripts/docker-smoke.sh
 set -euo pipefail
-
-cd "$(dirname "$0")/.."
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker smoke: docker CLI not found on PATH — install OrbStack on macOS, or Docker Engine, to build and run the image." >&2
@@ -22,13 +20,26 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-IMAGE="wardboard:smoke-$(date +%s)-$$"
-NAME="wardboard-smoke-$(date +%s)-$$"
-VOLUME="wardboard-smoke-$(date +%s)-$$"
+if [ "${WARDBOARD_DOCKER_SLOT_HELD:-}" != "1" ]; then
+  exec "$(dirname "$0")/docker-slot.pl" "$0" "$@"
+fi
+
+cd "$(dirname "$0")/.."
+
+STAMP="$(date +%s)-$$"
+IMAGE="wardboard:smoke-${STAMP}"
+NAME="wardboard-smoke-${STAMP}"
+VOLUME="wardboard-smoke-${STAMP}"
 PROBE_NAME=""
 
+CLEANED=0
 cleanup() {
   local status=$?
+  if [ "$CLEANED" -eq 1 ]; then
+    return "$status"
+  fi
+  CLEANED=1
+  trap '' INT TERM
   [ -n "$NAME" ] && docker rm -f "$NAME" >/dev/null 2>&1 || true
   # The probe container has an anonymous /data volume (the image declares
   # VOLUME /data); -v removes it with the container, since modern engines no
@@ -39,6 +50,8 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
   echo "docker smoke: FAILED — $*" >&2
@@ -116,14 +129,17 @@ docker exec "$NAME" sh -c 'grep -q wardboard-smoke-probe /data/smoke-probe.txt' 
   || fail "probe file in /data did not survive the container restart"
 echo "    /data survived the restart"
 
-echo "==> [docker-smoke] checking the image contains no fixtures/"
+echo "==> [docker-smoke] checking the image contains no fixtures/ or tools/"
 PROBE_NAME="${NAME}-image"
 docker create --name "$PROBE_NAME" "$IMAGE" >/dev/null
-if ! FIXTURE_LIST="$(docker export "$PROBE_NAME" | tar -tf -)"; then
+if ! IMAGE_FILES="$(docker export "$PROBE_NAME" | tar -tf -)"; then
   fail "could not inspect the image filesystem"
 fi
-FIXTURE_HITS="$(grep -E '(^|/)fixtures(/|$)' <<<"$FIXTURE_LIST" || true)"
+FIXTURE_HITS="$(grep -E '(^|/)fixtures(/|$)' <<<"$IMAGE_FILES" || true)"
 [ -z "$FIXTURE_HITS" ] || fail "image contains fixtures: ${FIXTURE_HITS}"
 echo "    no fixtures/ in the image"
+TOOLS_HITS="$(grep -E '(^|/)tools(/|$)' <<<"$IMAGE_FILES" || true)"
+[ -z "$TOOLS_HITS" ] || fail "image contains tools: ${TOOLS_HITS}"
+echo "    no tools/ in the image"
 
 echo "docker smoke: OK"

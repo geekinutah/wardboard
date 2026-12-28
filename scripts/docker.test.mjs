@@ -179,6 +179,11 @@ describe('scripts (docker edge cases)', () => {
 
   it('docker-smoke.sh exits non-zero with a clear message when docker is missing', () => {
     const bin = dockerlessPath();
+    assert.notEqual(
+      spawnSync('/bin/sh', ['-c', 'command -v perl'], { env: { PATH: bin } }).status,
+      0,
+      'sandbox must omit perl',
+    );
     const result = spawnSync(join(bin, 'bash'), [smoke], { encoding: 'utf8', env: { PATH: bin } });
 
     assert.notEqual(result.status, 0, `smoke must fail without docker: ${result.stdout}${result.stderr}`);
@@ -194,6 +199,11 @@ describe('scripts (docker edge cases)', () => {
     dirs.push(join(log, '..'));
     const fakeDocker = `#!/usr/bin/env bash\necho "$*" >> '${log}'\nif [ "$1" = "info" ]; then exit 1; fi\nexit 0\n`;
     const bin = dockerlessPath({ docker: fakeDocker });
+    assert.notEqual(
+      spawnSync('/bin/sh', ['-c', 'command -v perl'], { env: { PATH: bin } }).status,
+      0,
+      'sandbox must omit perl',
+    );
     const result = spawnSync(join(bin, 'bash'), [smoke], { encoding: 'utf8', env: { PATH: bin } });
 
     assert.notEqual(result.status, 0, `smoke must fail when the daemon is down: ${result.stdout}${result.stderr}`);
@@ -219,6 +229,125 @@ describe('scripts (docker edge cases)', () => {
     const output = `${result.stdout}\n${result.stderr}`;
     assert.match(output, /Docker not found/);
     assert.match(output, /OrbStack/);
+  });
+
+  function smokeSandbox({ exportLines = [], signalOnBuild = '' } = {}) {
+    const work = mkdtempSync(join(tmpdir(), 'wardboard-smoke-sandbox-'));
+    dirs.push(work);
+    const bin = join(work, 'bin');
+    const log = join(work, 'docker.log');
+    const counter = join(work, 'date.count');
+    writeFileSync(counter, '0\n');
+    const binTools = ['bash', 'sh', 'env', 'dirname', 'grep'];
+    const result = spawnSync('/bin/sh', ['-c', `mkdir -p '${bin}'`]);
+    assert.equal(result.status, 0);
+    for (const tool of binTools) symlinkSync(toolPath(tool), join(bin, tool));
+
+    // Monotonically incrementing fake clock so multiple `date +%s` calls for
+    // IMAGE/NAME/VOLUME would visibly diverge if STAMP were not cached.
+    writeFileSync(
+      join(bin, 'date'),
+      [
+        '#!/usr/bin/env bash',
+        `IFS= read -r n < '${counter}'`,
+        'n=$((n + 1))',
+        `echo "$n" > '${counter}'`,
+        'echo $((1700000000 + n))',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bin, 'docker'),
+      [
+        '#!/usr/bin/env bash',
+        `echo "$*" >> '${log}'`,
+        'case "$1" in',
+        '  info) exit 0 ;;',
+        `  build) ${signalOnBuild ? `kill -${signalOnBuild} "$PPID"` : ':'}; exit 0 ;;`,
+        '  inspect) echo healthy; exit 0 ;;',
+        '  port) echo 127.0.0.1:12345; exit 0 ;;',
+        '  exec) if [ "${3:-}" = "id" ]; then echo 1000; fi; exit 0 ;;',
+        '  export) exit 0 ;;',
+        '  *) exit 0 ;;',
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bin, 'curl'),
+      [
+        '#!/usr/bin/env bash',
+        'args="$*"',
+        'case "$args" in',
+        '  */api/health*) echo \'{"status":"ok"}\' ;;',
+        '  *stranger@example.test*) printf "403" ;;',
+        '  *smoke@example.test*) echo "<html>WardBoard</html>" ;;',
+        '  *) printf "401" ;;',
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bin, 'tar'),
+      ['#!/usr/bin/env bash', ...exportLines.map((line) => `echo '${line}'`), ''].join('\n'),
+      { mode: 0o755 },
+    );
+    return { bin, log };
+  }
+
+  it('docker-smoke.sh uses one STAMP for IMAGE, NAME, and VOLUME and rejects tools/ in image', () => {
+    const clean = smokeSandbox({ exportLines: ['app/apps/server/src/main.ts'] });
+    const okRun = spawnSync(join(clean.bin, 'bash'), [smoke], {
+      encoding: 'utf8',
+      env: { PATH: clean.bin, WARDBOARD_DOCKER_SLOT_HELD: '1' },
+    });
+    assert.equal(okRun.status, 0, `${okRun.stdout}\n${okRun.stderr}`);
+    assert.match(okRun.stdout, /no tools\/ in the image/);
+    assert.match(okRun.stdout, /docker smoke: OK/);
+
+    const calls = readFileSync(clean.log, 'utf8').split('\n').filter(Boolean);
+    const buildLine = calls.find((c) => c.startsWith('build '));
+    const volLine = calls.find((c) => c.startsWith('volume create '));
+    const runLine = calls.find((c) => c.startsWith('run '));
+    assert.ok(buildLine && volLine && runLine, `missing expected docker calls: ${calls.join(' | ')}`);
+    const imageStamp = /-t wardboard:smoke-(\S+)/.exec(buildLine)?.[1];
+    const volumeStamp = /^volume create wardboard-smoke-(\S+)/.exec(volLine)?.[1];
+    const nameStamp = /--name wardboard-smoke-(\S+)/.exec(runLine)?.[1];
+    assert.ok(imageStamp && volumeStamp && nameStamp, 'missing stamps in docker calls');
+    assert.equal(imageStamp, volumeStamp, 'IMAGE and VOLUME must share the same STAMP');
+    assert.equal(imageStamp, nameStamp, 'IMAGE and NAME must share the same STAMP');
+
+    const withTools = smokeSandbox({ exportLines: ['app/tools/collector/package.json'] });
+    const badRun = spawnSync(join(withTools.bin, 'bash'), [smoke], {
+      encoding: 'utf8',
+      env: { PATH: withTools.bin, WARDBOARD_DOCKER_SLOT_HELD: '1' },
+    });
+    assert.notEqual(badRun.status, 0, 'smoke must fail when tools/ exists in the image');
+    assert.match(badRun.stderr, /tools/i);
+  });
+
+  it('docker-smoke.sh runs cleanup once and preserves exit code on INT and TERM', () => {
+    for (const [sig, expectedCode] of [
+      ['INT', 130],
+      ['TERM', 143],
+    ]) {
+      const sb = smokeSandbox({ signalOnBuild: sig });
+      const res = spawnSync(join(sb.bin, 'bash'), [smoke], {
+        encoding: 'utf8',
+        env: { PATH: sb.bin, WARDBOARD_DOCKER_SLOT_HELD: '1' },
+      });
+      assert.equal(res.status, expectedCode, `${sig}: expected exit ${expectedCode}, got ${res.status} (${res.stderr})`);
+      const calls = readFileSync(sb.log, 'utf8').split('\n').filter(Boolean);
+      const rmImageCalls = calls.filter((c) => c.startsWith('rmi '));
+      const rmVolCalls = calls.filter((c) => c.startsWith('volume rm '));
+      const rmContainerCalls = calls.filter((c) => c.startsWith('rm -f '));
+      assert.equal(rmImageCalls.length, 1, `${sig}: expected cleanup to rmi once, got ${rmImageCalls.length}`);
+      assert.equal(rmVolCalls.length, 1, `${sig}: expected cleanup to volume rm once, got ${rmVolCalls.length}`);
+      assert.ok(rmContainerCalls.length >= 1, `${sig}: expected cleanup to rm container`);
+    }
   });
 });
 
