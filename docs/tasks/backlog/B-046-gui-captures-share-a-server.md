@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web e2e gui  
-**State:** candidate  
+**State:** resolved  
 **Found:** 2026-10-28, T-081 verifier (round 2)  
-**Promoted to:** —
+**Promoted to:** T-118
 
 ## Finding
 

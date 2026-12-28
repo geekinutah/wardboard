@@ -23,7 +23,7 @@ Unexpected `gender_mismatch` blocks, misclassified imported/custom calling gende
 
 ## Direction
 
-Triage each sub-item against `SPEC.md` (especially confirming whether EQ Secretary belongs under `eq_president` before changing the pinned test in `summary.test.ts:154`), then fix with targeted unit tests in `packages/core/test/`.
+Confirmed by Mike (2026-12-28): move Elders Quorum Secretary under `Elders Quorum president` (`eq_president`) per General Handbook 30.8.1 / 8.3.4 and update the existing `summary.test.ts:154` assertion accordingly. Fix all sub-items with targeted unit tests in `packages/core/test/`.
 
 ## Evidence
 

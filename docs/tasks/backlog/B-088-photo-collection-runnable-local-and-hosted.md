@@ -19,6 +19,10 @@ Additionally, Mike confirmed on 2026-12-28 that a random ward should be able to 
 
 No documented way to run WardBoard (`docker compose`, `node apps/server/src/main.ts`, or `pnpm dev`) can execute Milestone 8's Settings collection workflow, and a non-developer ward running WardBoard on a hosted provider or Docker has no self-contained way to run the collector on their own computer.
 
+## Confirmed Decision (2026-12-28)
+
+Mike confirmed both paths: (1) wire opt-in native `main.ts` + non-repo dev `dataDir` for own-computer servers, and (2) make `@wardboard/collector` cleanly runnable standalone on a user's own computer against any hosted/Docker WardBoard instance (e.g., via `npx`/documented local CLI + Settings bundle upload, with clear remote/Docker guidance in Settings).
+
 ## Direction
 
 - **Own-computer / native server:** Support opt-in collector wiring in `apps/server/src/main.ts` (when `@wardboard/collector` is installed and enabled on a desktop/local host) and allow a non-repo `dataDir` (or external staging dir) in `dev-server.ts` so `pnpm dev` can test Settings collection end-to-end.

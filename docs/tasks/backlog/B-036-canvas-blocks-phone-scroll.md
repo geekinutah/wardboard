@@ -16,7 +16,7 @@ On a phone, a finger that lands on the board can't scroll past it to the dugout 
 
 ## Direction
 
-The phone-layout task should replace the canvas with tap-through screens (SPEC §10) or relax `touch-action` at phone widths.
+Confirmed by Mike (2026-12-28): allow normal vertical scrolling over the canvas (e.g. `touch-action: pan-y` or relaxing `touch-action` when not pinching/dragging) alongside removing desktop mouse-wheel zoom (`B-110`), while preserving pinch, background drag-pan, double-click, and toolbar zoom controls.
 
 ## Evidence
 

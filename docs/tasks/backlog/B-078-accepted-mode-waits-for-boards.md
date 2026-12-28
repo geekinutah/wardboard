@@ -2,9 +2,9 @@
 
 **Priority:** P3
 **Area:** web e2e
-**State:** candidate
+**State:** resolved
 **Found:** 2026-11-01, T-118 verification
-**Promoted to:** —
+**Promoted to:** T-125
 
 ## Finding
 
