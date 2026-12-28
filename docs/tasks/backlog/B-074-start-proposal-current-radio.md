@@ -2,9 +2,9 @@
 
 **Priority:** P3
 **Area:** web e2e
-**State:** candidate
+**State:** accepted
 **Found:** 2026-10-31, T-101 verification
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

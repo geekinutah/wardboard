@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web phone shell  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-092 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-141
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** web e2e harness  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-25, T-003 round 1 verifier  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

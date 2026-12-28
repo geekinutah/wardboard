@@ -4,7 +4,7 @@
 **Area:** docker / ci / docs  
 **State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** T-122 (partial: CI), T-123 (partial: docker-smoke)
+**Promoted to:** T-122 (partial: CI), T-123 (partial: docker-smoke), T-142
 
 ## Finding
 

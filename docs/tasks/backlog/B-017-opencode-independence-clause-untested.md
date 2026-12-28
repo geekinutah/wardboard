@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** agent docs (OpenCode)  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-065 round 2 verifier  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

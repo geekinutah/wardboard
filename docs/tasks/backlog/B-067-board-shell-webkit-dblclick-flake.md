@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** e2e / web canvas  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-29, controller integrated gate for T-104  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

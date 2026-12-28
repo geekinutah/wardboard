@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** tooling / quality gate  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-067 round 1 verifier  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

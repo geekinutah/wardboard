@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** web build / architecture  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, repo-wide review  
-**Promoted to:** —
+**Promoted to:** T-139, T-140, T-141
 
 ## Finding
 

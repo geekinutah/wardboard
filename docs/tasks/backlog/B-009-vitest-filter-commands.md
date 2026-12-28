@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** task contracts  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-007 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

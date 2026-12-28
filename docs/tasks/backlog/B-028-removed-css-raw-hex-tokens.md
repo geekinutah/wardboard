@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** design tokens  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-27, T-040 round-1 verifier  
-**Promoted to:** —
+**Promoted to:** T-140
 
 ## Finding
 

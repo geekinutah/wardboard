@@ -2,9 +2,9 @@
 
 **Priority:** P3
 **Area:** web phone shell
-**State:** candidate
+**State:** accepted
 **Found:** 2026-11-01, T-096 independent verification
-**Promoted to:** —
+**Promoted to:** T-141
 
 ## Finding
 

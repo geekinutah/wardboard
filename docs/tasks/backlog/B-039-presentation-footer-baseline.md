@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web presentation / core model  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-081 implementer round 1  
-**Promoted to:** —
+**Promoted to:** T-140
 
 ## Finding
 

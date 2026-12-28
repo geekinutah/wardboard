@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** design docs  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-12-28, T-126 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-140
 
 ## Finding
 

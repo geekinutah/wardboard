@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** docker  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-26, T-006 independent verification round 1 (also observed by the T-006 implementer during its first smoke run)  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

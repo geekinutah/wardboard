@@ -2,9 +2,9 @@
 
 **Priority:** P2  
 **Area:** tooling  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-25, T-001 verifier  
-**Promoted to:** —
+**Promoted to:** T-142
 
 ## Finding
 

@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web shell / search  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-077 implementer and verifier  
-**Promoted to:** —
+**Promoted to:** T-139
 
 ## Finding
 

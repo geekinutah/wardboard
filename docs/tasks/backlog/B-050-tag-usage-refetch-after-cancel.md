@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web shell  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-28, T-089 round 2 verifier  
-**Promoted to:** —
+**Promoted to:** T-139
 
 ## Finding
 

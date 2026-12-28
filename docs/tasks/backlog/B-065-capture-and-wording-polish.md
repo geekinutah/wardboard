@@ -2,9 +2,9 @@
 
 **Priority:** P3  
 **Area:** web phone / e2e  
-**State:** candidate  
+**State:** accepted  
 **Found:** 2026-10-29, T-094, T-097, T-100 and T-103 verifier reports  
-**Promoted to:** —
+**Promoted to:** T-140, T-141
 
 ## Finding
 
