@@ -18,7 +18,7 @@ May change:
 - `apps/server/test/auth/**` (new: real local mock OIDC server + full Google/Apple/invite-link/logout/security tests)
 - `apps/server/test/identity/isolation.test.ts`
 - `apps/server/test/identity/loopback.test.ts`
-- `apps/server/test/ws/access.test.ts`
+- `apps/server/test/ws/access-messages.test.ts`
 - `apps/server/test/ws/helpers.ts`
 - `apps/server/test/http.test.ts`
 
@@ -66,7 +66,7 @@ New dependencies allowed: none (use Node built-in `node:crypto`, `fetch`, `node:
 ## Acceptance criteria
 | # | Check | Command | Expected result |
 |---|---|---|---|
-| 1 | Auth, identity, HTTP, and WS server tests pass | `pnpm --filter @wardboard/server exec vitest run test/auth/ test/identity/ test/http.test.ts test/ws/access.test.ts` | all pass |
+| 1 | Auth, identity, HTTP, and WS server tests pass | `pnpm --filter @wardboard/server exec vitest run test/auth/ test/identity/ test/http.test.ts test/ws/access-messages.test.ts` | all pass |
 | 2 | Full server test suite, typecheck, and lint pass | `pnpm --filter @wardboard/server test && pnpm -r typecheck && pnpm -r lint` | exits 0 |
 | 3 | Quality gate | `./scripts/verify.sh` | exits 0, `verify: all steps passed` |
 
@@ -81,7 +81,7 @@ New dependencies allowed: none (use Node built-in `node:crypto`, `fetch`, `node:
   - `tailscale` mode continues returning `401`/`403` on `/` and `404` on `/api/auth/login/*` and `/api/auth/logout`.
 - `test/identity/loopback.test.ts`: `oidc` mode allows non-loopback `0.0.0.0` without `WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1`, while `tailscale` mode still refuses.
 - `test/identity/isolation.test.ts`: enforces request cookie/header reading stays strictly inside `apps/server/src/identity/**`.
-- `test/ws/access.test.ts`: Admin `createInviteLink`, `listAccess` includes `inviteLinks`, `revokeInviteLink` works and broadcasts; Editor is refused `createInviteLink` and `revokeInviteLink` with `forbidden`.
+- `test/ws/access-messages.test.ts`: Admin `createInviteLink`, `listAccess` includes `inviteLinks`, `revokeInviteLink` works and broadcasts; Editor is refused `createInviteLink` and `revokeInviteLink` with `forbidden`.
 
 ## Edge cases (each needs a test)
 - Replaying the same OIDC `state` + `code` callback a second time fails cleanly (single-use transaction).
