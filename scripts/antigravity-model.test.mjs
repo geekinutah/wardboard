@@ -55,31 +55,48 @@ describe('antigravity model choice', () => {
     assert.doesNotMatch(crlfBody, /Other harnesses/);
   });
 
-  it('antigravity model section names both models by id', () => {
+  it('antigravity model section names current Gemini 4 models and Orchestrator', () => {
     const s = modelChoiceSection();
-    assert.match(s, /Gemini Flash/);
-    assert.match(s, /gemini-3\.8-flash/);
-    assert.match(s, /Gemini 4 Argon/);
-    assert.match(s, /gemini-4-argon/);
+    assert.match(s, /Gemini 4 Neon/);
+    assert.match(s, /gemini-4-neon/);
+    assert.match(s, /Gemini 4 Carbon/);
+    assert.match(s, /gemini-4-carbon/);
+    assert.match(s, /Gemini Helium/);
+    assert.match(s, /gemini-helium/);
+    assert.match(s, /Gemini 4 Hydrogen/);
+    assert.match(s, /gemini-4-hydrogen/);
+    assert.match(s, /Orchestrator/);
   });
 
-  it('escalation targets Gemini 4 Argon, not an alias', () => {
+  it('deprecated Argon and 3.8 Flash models are not recommended', () => {
+    const sec = antigravitySection();
+    assert.doesNotMatch(sec, /gemini-4-argon/i);
+    assert.doesNotMatch(sec, /Gemini 4 Argon/i);
+    assert.doesNotMatch(sec, /gemini-3\.8-flash/i);
+  });
+
+  it('escalation targets Gemini 4 Neon and Gemini 4 Carbon, not an alias', () => {
     const s = modelChoiceSection();
-    assert.match(s, /[Ee]scalate[^.\n]*Gemini 4 Argon/);
+    assert.match(s, /[Ee]scalate[^.\n]*Gemini 4 Neon/);
+    assert.match(s, /Gemini 4 Carbon/);
     assert.doesNotMatch(s, /[Ee]scalate[^.\n]*`'pro'`/);
   });
 
-  it('model values are documented as tier aliases', () => {
+  it('explicit invoke_subagent Model strings and thinking levels are documented', () => {
     const s = modelChoiceSection();
-    assert.match(s, /alias/i);
-    const lines = s.split('\n');
-    const mapLine = lines.find((l) => l.includes("'pro'") && l.includes('Gemini 4 Argon'));
-    assert.ok(mapLine, "must map 'pro' to Gemini 4 Argon on one line");
-    assert.match(s, /no Gemini Pro model/i);
+    assert.ok(s.includes("'Gemini Helium (High)'"), "must document 'Gemini Helium (High)'");
+    assert.ok(s.includes("'Gemini Neon (High)'"), "must document 'Gemini Neon (High)'");
+    assert.ok(s.includes("'Gemini Neon (XHigh)'"), "must document 'Gemini Neon (XHigh)'");
+    assert.ok(s.includes("'Gemini Carbon (High)'"), "must document 'Gemini Carbon (High)'");
+    assert.match(s, /thinking level/i);
   });
 
-  it('no Gemini Pro model is presented', () => {
+  it('legacy tier aliases are documented and no Gemini Pro model is presented', () => {
     const sec = antigravitySection();
+    const s = modelChoiceSection();
+    assert.match(s, /alias/i);
+    assert.match(s, /no Gemini Pro model/i);
+
     const lines = sec.split('\n');
     const disclaimerLines = lines.filter((l) => /no gemini pro model/i.test(l));
     assert.equal(disclaimerLines.length, 1, 'expected exactly one disclaimer line');
@@ -87,16 +104,13 @@ describe('antigravity model choice', () => {
     const filteredText = otherLines.join('\n');
     assert.doesNotMatch(filteredText, /Gemini[ -]?[\d.]*\s?Pro\b/i);
     assert.doesNotMatch(filteredText, /\bpro model\b/i);
-  });
 
-  it("every 'pro' mention is explained", () => {
-    const sec = antigravitySection();
-    const proLines = sec.split('\n').filter((l) => l.includes("'pro'"));
-    assert.ok(proLines.length >= 1, "expected at least one line containing 'pro'");
+    const proLines = lines.filter((l) => l.includes("'pro'"));
+    assert.ok(proLines.length >= 1, "expected at least one line explaining legacy 'pro' alias");
     for (const line of proLines) {
       assert.ok(
-        line.includes('Gemini 4 Argon') || line.includes('alias'),
-        `Line containing 'pro' must mention Gemini 4 Argon or alias: ${line}`
+        /alias/i.test(line),
+        `Line containing 'pro' must explain that it is an alias: ${line}`,
       );
     }
   });
@@ -108,15 +122,17 @@ describe('antigravity model choice', () => {
     assert.match(s, /[Nn]ever[^.\n]*'inherit'/);
   });
 
-  it('handoff names the model, not just the alias', () => {
+  it('handoff names the model and thinking level, not just an alias', () => {
     const s = modelChoiceSection();
     assert.match(s, /handoff packet/i);
     assert.match(s, /controller report/i);
   });
 
-  it('controller recommendation names Gemini 4 Argon', () => {
+  it('controller recommendation names Gemini 4 Neon at High thinking level', () => {
     const sec = antigravitySection();
-    assert.ok(sec.includes('Gemini 4 Argon (`gemini-4-argon-high`)'));
+    assert.ok(sec.includes('Gemini 4 Neon'));
+    assert.ok(sec.includes('Gemini Neon (High)'));
+    assert.ok(sec.includes('gemini-4-neon-high'));
     assert.doesNotMatch(sec, /Gemini 4 \(/);
   });
 

@@ -123,9 +123,9 @@ See the official [OpenCode agents documentation](https://opencode.ai/docs/agents
 
 ## Google Antigravity
 
-Start the Antigravity session from the repository root workspace. Antigravity ingests `AGENTS.md` natively as a project rule from the repository root at startup. Because Antigravity uses dynamic subagents defined at runtime via tool calls, no static adapter directory (such as `.claude/` or `.grok/`) is required.
+Start the Antigravity session from the repository root workspace. Antigravity ingests `AGENTS.md` natively as a project rule from the repository root at startup. Because Antigravity supports dynamic subagents defined at runtime via tool calls (in addition to optional workspace `.agents/agents/*.md` files), no static adapter directory (such as `.claude/` or `.grok/`) is required.
 
-Gemini 4 Argon (`gemini-4-argon-high`) is recommended for running the main session controller to manage multi-step reasoning, plan decomposition, handoff packet preparation, and verification review.
+Gemini 4 Neon at High thinking level (`Gemini Neon (High)` / CLI `gemini-4-neon-high`) is recommended for running the main session controller to manage multi-step reasoning, plan decomposition, handoff packet preparation, and verification review. You can also run the controller on `Orchestrator (Neon)` when you want automatic planner/executor handoffs inside the controller session, or escalate to `Gemini Neon (XHigh)` / `Gemini Carbon (High)` for the hardest architecture and concurrency work.
 
 Prompt the main session to act as controller:
 
@@ -138,25 +138,25 @@ protocol handoff packet. Report any missing capability as BLOCKED.
 
 The main session controller delegates dynamically using Antigravity's subagent tools:
 - Call `define_subagent` to configure role instructions pointing to the canonical files:
-  - Implementer instructions point to `docs/agents/implementer.md`, `docs/agents/protocol.md`, and `AGENTS.md`. Write tools remain enabled.
-  - Verifier instructions point to `docs/agents/verifier.md`, `docs/agents/protocol.md`, and `AGENTS.md`. Because Antigravity's `enable_write_tools` bundles both file editing tools (`write_to_file`, `replace_file_content`) and shell command execution (`run_command`), setting `enable_write_tools: false` strips `run_command`, preventing verifiers from running test suites and the quality gate. Therefore, verifier subagents must be configured with `enable_write_tools: true`.
-- Call `invoke_subagent` with the explicit handoff packet (`docs/agents/protocol.md`) and the candidate task contract. The controller awaits implementer completion before invoking a fresh verifier for the frozen candidate revision.
+  - Implementer instructions point to `docs/agents/implementer.md`, `docs/agents/protocol.md`, and `AGENTS.md`, with `EnableWriteTools: true`.
+  - Verifier instructions point to `docs/agents/verifier.md`, `docs/agents/protocol.md`, and `AGENTS.md`. Because Antigravity's `EnableWriteTools` bundles both file editing tools (`write_file`, `edit_file`) and shell command execution (`run_command`), setting `EnableWriteTools: false` strips `run_command`, preventing verifiers from running test suites and the quality gate. Therefore, verifier subagents must be configured with `EnableWriteTools: true`.
+- Call `invoke_subagent` with the explicit handoff packet (`docs/agents/protocol.md`), the candidate task contract, and an explicit `Model` value. Keep `Workspace: 'inherit'` and pass the explicit `git worktree` path from `docs/agents/controller.md` in the handoff packet so implementer and fresh verifier inspect the exact same candidate worktree cleanly. The controller awaits implementer completion before invoking a fresh verifier for the frozen candidate revision.
 - Use `send_message` to communicate between the parent controller and subagents.
 
 Record verification in the task's evidence file per the Evidence record rule in `docs/agents/protocol.md`.
 
 ### Model choice (Google Antigravity)
 
-For every implementer and verifier handoff, choose the model from task complexity and verification risk. There are two tiers: Gemini Flash (`gemini-3.8-flash`) and Gemini 4 Argon (`gemini-4-argon`).
+For every implementer and verifier handoff, choose both the **model** and its **thinking level** (`Low`, `Medium`, `High`, or `Extra` / `XHigh` where supported) from task complexity and verification risk:
 
-- Default to Gemini Flash for well-specified, routine, bounded tasks.
-- Escalate to Gemini 4 Argon for multi-step code reasoning, security-sensitive work, concurrency/race-condition logic, cross-cutting architectural changes, and correction rounds. Escalate the verifier to Gemini 4 Argon on its own risk assessment (complex verification logic, security invariants, subtle races).
-- `invoke_subagent`'s `Model` values are harness tier aliases, not model names: currently `'flash'` selects Gemini Flash and `'pro'` selects Gemini 4 Argon. There is no Gemini Pro model. If the installed tool exposes a different value for Argon, use that value.
-- Always pass `Model` explicitly. Never `'inherit'`.
-- In the handoff packet and controller report, name the model (e.g. "Gemini 4 Argon (`Model: 'pro'`)"), not just the alias.
-- If no exposed value maps to the intended model, use a supported one, report the actual model and the limitation, and do not claim the escalation happened.
+- **Default for routine, bounded tasks:** **Gemini Helium** (`'Gemini Helium (High)'` default; `'Gemini Helium (Medium)'` or `'Gemini Helium (Low)'` for small mechanical edits; `'Gemini Helium (XHigh)'` when extra execution depth helps; CLI `gemini-helium`). Available on all plans and built for fast, token-efficient coding and parallel subagents. Use **Gemini 4 Hydrogen** (`'Gemini Hydrogen (High)'`; CLI `gemini-4-hydrogen`) as a fallback when Gemini Helium is unavailable.
+- **Escalate for harder work:** Escalate to **Gemini 4 Neon** (`'Gemini Neon (High)'` or `'Gemini Neon (XHigh)'`; CLI `gemini-4-neon`) for multi-step code reasoning, security-sensitive work, concurrency/race-condition logic, cross-cutting architectural changes, and correction rounds. Escalate to **Gemini 4 Carbon** (`'Gemini Carbon (Medium)'` or `'Gemini Carbon (High)'`; CLI `gemini-4-carbon`) for the hardest long-horizon architecture, concurrency, or strict verification tasks. Assess verifier risk independently of implementation size and escalate the verifier to Gemini 4 Neon or Gemini 4 Carbon when needed.
+- **Orchestrator (`'Orchestrator (Neon)'`, `'Orchestrator (Carbon)'`):** Pairs a frontier planner (Neon or Carbon) with a fast executor (Helium, falling back to Hydrogen) inside a single turn. Useful for multi-step controller sessions or large self-contained tasks; prefer standalone models on subagent handoffs when you want deterministic full-turn depth (for example, an independent verifier running entirely on `'Gemini Neon (High)'` or `'Gemini Carbon (High)'`).
+- **Explicit `Model` values and legacy aliases:** Always pass `Model` explicitly on `invoke_subagent` — never `'inherit'`. Prefer the explicit model-and-thinking-level strings above. Older harness builds may expose only legacy tier aliases (`'flash_lite'`, `'flash'`, `'pro'`); treat those strictly as tier aliases, not model names — there is no Gemini Pro model.
+- **Reporting:** In the handoff packet and controller report, name the exact model and thinking level (for example, `Gemini Neon (High)` or `Gemini Helium (High)`), not just a bare tier alias.
+- **Plan/availability fallback:** If an intended model (such as Gemini 4 Neon or Gemini 4 Carbon on Free, Google AI Plus, or standard trial plans) is unavailable on the active account, use a supported model (such as `'Gemini Helium (High)'` or `'Gemini Helium (XHigh)'`), report the actual model and the limitation, and do not claim an escalation happened.
 
-Gemini 4 Argon (`gemini-4-argon-high`) is recommended for the controller.
+Gemini 4 Neon (`Gemini Neon (High)` / `gemini-4-neon-high`) is recommended for the controller.
 
 Source read-only discipline during verification is governed by the shared verifier workflow rule in `docs/agents/verifier.md` ("Verification requires shell execution, build artifacts, and disposable mutation space; source read-only is a workflow rule, not a claim that a read-only OS sandbox can run every gate"), matching the practice for Codex CLI. Candidate source must remain untouched during independent verification, and disposable copies or temporary worktrees must be used for mutation checks.
 
