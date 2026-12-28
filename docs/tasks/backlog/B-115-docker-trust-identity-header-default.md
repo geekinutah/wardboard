@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** docker  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-135 implementer and verifier notes  
 **Promoted to:** T-142
 

@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web photos  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-093 implementer and verifier  
 **Promoted to:** T-140
 

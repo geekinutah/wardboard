@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** tooling / test  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-122 independent verifier (round 1)  
 **Promoted to:** T-142
 

@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web import  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-29, T-097 implementer and verifier reports  
 **Promoted to:** T-140
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** docker / ci / docs  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, repo-wide review  
 **Promoted to:** T-122 (partial: CI), T-123 (partial: docker-smoke), T-142
 

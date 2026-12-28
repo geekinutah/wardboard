@@ -2,7 +2,7 @@
 
 **Priority:** P3
 **Area:** web phone shell
-**State:** accepted
+**State:** resolved
 **Found:** 2026-11-05, T-120 GUI verification
 **Promoted to:** T-139, T-141
 

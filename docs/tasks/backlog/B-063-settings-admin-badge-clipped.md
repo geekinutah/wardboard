@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web settings  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-29, T-097 verifier (GUI capture)  
 **Promoted to:** T-141
 

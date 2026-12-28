@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** web e2e  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-091 implementer, verifiers and integrated gate  
 **Promoted to:** T-142
 

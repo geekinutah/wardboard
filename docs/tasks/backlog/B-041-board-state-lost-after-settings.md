@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web shell  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-080 verifier  
 **Promoted to:** T-139
 

@@ -2,7 +2,7 @@
 
 **Priority:** P3
 **Area:** web e2e
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-31, T-101 verification
 **Promoted to:** T-142
 

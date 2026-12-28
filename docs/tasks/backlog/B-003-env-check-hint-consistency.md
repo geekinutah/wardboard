@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** tooling  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-25, T-001 verifier  
 **Promoted to:** T-142
 

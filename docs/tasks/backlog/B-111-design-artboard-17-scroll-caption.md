@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** design docs  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-126 implementer and verifier  
 **Promoted to:** T-140
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** server tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, Wave 1 & Wave 2 implementer/verifier reports (`T-133`, `T-134`, `T-135`, `T-136`, `T-137`, `T-138`)  
 **Promoted to:** T-142
 

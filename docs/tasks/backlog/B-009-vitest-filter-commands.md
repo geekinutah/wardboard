@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** task contracts  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-26, T-007 implementer and verifier  
 **Promoted to:** T-142
 

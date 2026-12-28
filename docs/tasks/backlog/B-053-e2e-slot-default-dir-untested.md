@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** tooling / quality gate  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-091 round-1 and round-2 verifiers  
 **Promoted to:** T-142
 

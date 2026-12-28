@@ -2,7 +2,7 @@
 
 **Priority:** P3  
 **Area:** web dugout  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-29, T-100 implementer (GUI capture); confirmed by the T-100 verifier in the dugout, organization and group-detail captures  
 **Promoted to:** T-140
 

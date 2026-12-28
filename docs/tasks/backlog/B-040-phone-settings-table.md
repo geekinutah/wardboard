@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** web settings / phone layout  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-28, T-080 implementer and verifier  
 **Promoted to:** T-141
 
