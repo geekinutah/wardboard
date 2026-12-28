@@ -10,7 +10,9 @@ Add defense-in-depth HTTP security headers, harden Docker (`Dockerfile`, `compos
 ## Scope
 May change:
 - `apps/server/src/server.ts`
+- `apps/server/src/index.ts`
 - `apps/server/src/identity/index.ts`
+- `apps/server/src/members/rules.ts`
 - `apps/server/src/store/**`
 - `apps/server/src/ws/**`
 - `apps/server/src/photos/http.ts`
@@ -18,6 +20,7 @@ May change:
 - `apps/server/src/db/**`
 - `apps/server/test/http.test.ts`
 - `apps/server/test/identity/**`
+- `apps/server/test/members/rules.test.ts`
 - `apps/server/test/store/**`
 - `apps/server/test/ws/**`
 - `apps/server/test/photos/**`
@@ -45,7 +48,7 @@ New dependencies allowed: none.
   - `store/index.ts` & `store/persist.ts`: move board meta/status/version reads inside `withImmediateTransaction()`, add `AND status = 'draft' AND kind = 'proposal'` to `replaceProposalBoard()`, throw/return typed `stale` on version race; move `createProposal` reads inside `withImmediateTransaction()`; unify `store/types.ts`/`persist.ts` `photoRef?: string | null`; use `BEGIN IMMEDIATE` in `db/migrate.ts`.
   - `photos/http.ts`: reject `readUpload()` on premature `'close'` (`!req.complete`); `photos/bundle.ts`: cap `manifest.missing` count (e.g. `MAX_MISSING = 2000`).
   - `ws/channel.ts`: add periodic ping/pong liveness reaper (unref'd timer, configurable interval for tests), drop slow clients exceeding `MAX_BUFFERED_BYTES` (e.g. 8 MiB), check `connection.open` in `broadcast()`, and call `broadcastBoards()` after `setNeedsApproval(true)`.
-- **B-007, B-008, B-023 (SQLite migration `005`):** Add an additive migration enforcing valid calendar `removed_date` (via SQLite `date(removed_date) = removed_date` trigger), `baseline_board_id` referencing `kind = 'baseline'` (trigger), and unique `oversight` per `(board_id, target_kind, target_id)` (unique index/trigger). Keep all existing migrations immutable and ensure backup/restore tests pass!
+- **B-007, B-008, B-023 (SQLite migration `004`):** Add an additive migration enforcing valid calendar `removed_date` (via SQLite `date(removed_date) = removed_date` trigger), `baseline_board_id` referencing `kind = 'baseline'` (trigger), and unique `oversight` per `(board_id, target_kind, target_id)` (unique index/trigger). Keep all existing migrations immutable and ensure backup/restore tests pass!
 - **B-016:** Keep `authenticatedIdentities` private inside `apps/server/src/identity/index.ts` (expose only read-only `getAuthenticatedIdentity(req)` accessor, not the raw mutable `WeakMap`).
 - **B-043:** Reject creating/renaming a proposal with a duplicate name (case-insensitive trimmed collision against existing proposals -> `conflict` / `invalid`).
 - **B-049:** Support atomic `addTagIds`/`removeTagIds` or expected member revision / tag-delta merge in `updateMember` so concurrent member tag edits don't silently clobber each other (keeping full backward compatibility with existing `tagIds` patches!).
@@ -61,7 +64,7 @@ New dependencies allowed: none.
 ## Unit tests to write
 - Security headers on HTML/JSON/upgrade-refusal responses; CSV formula prefix neutralization; `.dockerignore` excludes `docker/.env` and `**/.DS_Store`; `Dockerfile` dynamic `WARDBOARD_PORT` healthcheck & layer order; `compose.yaml` hardening flags.
 - `commitBoard` race returns `stale`; `photos/http.ts` premature `'close'` rejects cleanly; `bundle.ts` caps `manifest.missing`; WS `bufferedAmount` drop & `setNeedsApproval(true)` broadcasts `boards`.
-- Migration `005`: rejects `2026-02-31`, non-baseline `baseline_board_id`, and duplicate oversight target.
+- Migration `004`: rejects `2026-02-31`, non-baseline `baseline_board_id`, and duplicate oversight target.
 - `identity`: no exported mutable `WeakMap`; duplicate proposal name refused; concurrent member tag delta/merge preserves both edits; `backup/routes.test.ts` has zero `setTimeout`.
 
 ## Edge cases (each needs a test)
