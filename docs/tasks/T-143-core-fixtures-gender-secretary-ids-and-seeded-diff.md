@@ -14,6 +14,11 @@ May change:
 - `packages/core/test/ops/presidency.test.ts`
 - `packages/core/test/diff/diff.test.ts`
 - `packages/core/test/rules/gender.test.ts`
+- `packages/core/test/ops/move.test.ts`
+- `packages/core/test/rules/second-calling.test.ts`
+- `packages/core/test/rules/approval.test.ts`
+- `apps/server/test/store/members.test.ts`
+- `apps/web/src/preview/ward-fixture.ts`
 - `apps/server/dev/seed-fixture.ts`
 - `apps/server/test/dev/**`
 - `apps/web/e2e/board-shell.spec.ts`
@@ -24,7 +29,7 @@ May change:
 - `apps/web/e2e/gui/phone-app.capture.ts`
 
 Must not change:
-- `packages/core/src/{model,ops,rules,derive,diff,search,summary,tags,util}/**`, `apps/web/src/**`, `apps/web/e2e/gui/phone-editing.capture.ts`, `apps/web/e2e/gui/phone-profile.capture.ts`, `apps/server/src/**`, `tools/**`, `scripts/**`, anything else
+- `packages/core/src/{model,ops,rules,derive,diff,search,summary,tags,util}/**`, `apps/web/src/{App.tsx,main.tsx,design,features,shell,sync}/**`, `apps/web/e2e/gui/phone-editing.capture.ts`, `apps/web/e2e/gui/phone-profile.capture.ts`, `apps/server/src/**`, `tools/**`, `scripts/**`, anything else
 
 New dependencies allowed: none.
 
@@ -32,9 +37,10 @@ New dependencies allowed: none.
 - Read `B-019`, `B-021`, `B-058`, and `B-106` in full before implementing.
 - **B-019 (Sunday School Secretary leadership role):** Set `leadershipRole: 'secretary'` on the Sunday School Secretary assignment in `packages/core/src/fixtures/ward.ts` (keeping Ward Clerk and Executive Secretary `leadershipRole: null`). Add a test in `packages/core/test/ops/presidency.test.ts` proving that when the Sunday School Secretary seat is filled and the Sunday School President is released, the secretary cascades while Ward Clerk and Executive Secretary do not.
 - **B-021 (Distinct baseline vs proposal IDs helper):** Export a reusable `renameBoardIds(board, prefix)` helper (and optional `{ distinctIds?: boolean }` option on `buildFixtureProposal`) from `packages/core/src/fixtures/` that rewrites every `PositionId` and `AssignmentId` while keeping every `lineageId` intact (keeping `distinctIds` off by default so existing unit tests stay deterministic unless opted in, or verifying all tests pass). Use it in `packages/core/test/fixtures/` and `packages/core/test/diff/diff.test.ts` to verify cross-board diffing matches by lineage rather than ID.
-- **B-106 (Fixture member `gender` & calling `genderRule`):** Populate realistic fictional `gender: 'M' | 'F'` on every fixture member in `packages/core/src/fixtures/ward.ts` and Handbook `genderRule` (`'male_only'`, `'female_only'`, `'presidency_aligned'`, `'any'`) on fixture assignments matching `docs/handbook-calling-gender.md` / `classifyCallingGender`.
+- **B-106 (Fixture member `gender` & calling `genderRule`):** Populate realistic fictional `gender: 'M' | 'F'` on every fixture member in `packages/core/src/fixtures/ward.ts` and Handbook `genderRule` (`'M'`, `'F'`, `'presidency_aligned'`, `'any'` matching `CallingGenderRule`) on fixture assignments matching `docs/handbook-calling-gender.md` / `classifyCallingGender`.
   - Every seeded calling holder MUST satisfy their assignment's `genderRule` (zero invalid initial placements!).
-  - Check existing unit & e2e tests (`dnd.spec.ts`, `editing.spec.ts`, `phone-editing.spec.ts`, `board-views.spec.ts`, `core`, `server`, `web`) so fictional member genders are chosen consistently with existing gender-neutral test movements (do NOT weaken any existing test!).
+  - Keep `apps/web/src/preview/ward-fixture.ts` in exact lockstep with `packages/core/src/fixtures/ward.ts` (so `apps/web/src/preview/preview.test.tsx` passes).
+  - Choose consistent fictional genders (e.g., `Dee Pretend`, `Ivy Notreal`, `Cy Mockup`, `Kai Fictional`, `Bea Placeholder`, `Liv Example`, `Jay Storybook` as `'F'`) so `apps/web/src/**` and `apps/web/e2e/**` tests pass untouched, and in the in-scope pre-gender unit test files (`move.test.ts`, `second-calling.test.ts`, `approval.test.ts`, `diff.test.ts`, `presidency.test.ts`, `store/members.test.ts`), you are explicitly authorized to pick gender-consistent fictional members/target seats where the old genderless fixture previously moved one member into both `'M'` and `'F'` seats — preserving every single behavior assertion unweakened!
 - **B-058 (Non-zero seeded `Spring adjustments` proposal diff in `apps/server/dev/seed-fixture.ts`):**
   - Keep `buildFixtureProposal(current, ward)` itself returning a clean baseline copy by default (so unit tests expecting an empty diff continue passing untouched).
   - In `apps/server/dev/seed-fixture.ts`, apply 2 deterministic, gender-valid `@wardboard/core` operations on the seeded `Spring adjustments` proposal (choosing members/positions not mutated by existing e2e specs, e.g., filling a vacant adult calling from the dugout and moving/releasing another unused member so `diffBoards(proposal.baseline, proposal.board)` has both non-zero `suggestedCallings` and non-zero `suggestedReleases`), and verify `apps/server/test/dev/` tests assert the non-zero seeded diff AND every Playwright e2e spec & GUI capture stays green!
@@ -54,7 +60,7 @@ New dependencies allowed: none.
 
 ## Edge cases (each needs a test)
 - `renameBoardIds` rewrites `approvals` and `oversight` / `positions` / `assignments` consistently so `createBoard` accepts the renamed board without dangling IDs.
-- Gender-mismatch drop on the fixture ward (e.g., moving a female member into a `male_only` Bishopric/Elders Quorum seat) is rejected by core `move`.
+- Gender-mismatch drop on the fixture ward (e.g., moving a female member into an `'M'` Bishopric/Elders Quorum seat) is rejected by core `move`.
 
 ## Human checks
 none
