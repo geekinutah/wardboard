@@ -47,7 +47,7 @@ Parallelize by default. Run tasks concurrently whenever their file scopes don't 
 Keep `docs/tasks/STATUS.md` as a table: task id, title, milestone, state (todo / in progress / verifying / done / blocked), rounds, human checks pending.
 
 - **Pull before claiming:** Always pull latest (`git pull origin main`) before inspecting `STATUS.md` or selecting candidate work, preventing decisions against a stale ledger.
-- **Push immediately when claiming:** Whenever claiming a new task (`todo` → `in progress`), immediately commit `STATUS.md` (and any new contract file) and push to `origin/main` before starting implementation. This acts as a lock preventing parallel controllers from colliding.
+- **Check and push immediately when claiming:** Whenever claiming a new task (`todo` → `in progress`), run `node scripts/ledger-check.mjs` before pushing to catch ledger drift and cross-controller active-scope overlaps, then immediately commit `STATUS.md` (and any new contract file) and push to `origin/main` before starting implementation. If the push is rejected as non-fast-forward, run `git fetch && git rebase origin/main`, re-check `STATUS.md` and `node scripts/ledger-check.mjs` (resolving any overlapping claims), and retry the push. This acts as a lock preventing parallel controllers from colliding.
 - **Batching final states:** Terminal states (`done`, `blocked`) do not require immediate isolated pushes; they can be committed and pushed along with task merges or in batches after claimed tasks finish.
 
 ## Report
