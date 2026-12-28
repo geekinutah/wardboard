@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** web phone / settings tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-28, T-141 implementer and independent verifier notes  
 **Promoted to:** T-144
 

@@ -2,7 +2,7 @@
 
 **Priority:** P2  
 **Area:** core tests  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-10-27, T-016 independent verification (rounds 1 and 2)  
 **Promoted to:** T-143
 

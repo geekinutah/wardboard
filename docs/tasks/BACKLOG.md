@@ -48,9 +48,9 @@ observation / review finding
 | B-016 | P2 | server security | resolved | `authenticatedIdentities` WeakMap is exported mutable |
 | B-017 | P2 | agent docs (OpenCode) | resolved | OpenCode model test doesn't pin the "fresh session, not a different model" wording |
 | B-018 | P1 | agent process / CI | resolved | No controller watches CI; integrated gate skips the Docker smoke (CI red on main since T-006) |
-| B-019 | P2 | core fixtures | accepted | Sunday School secretary has no leadership role, so a filled seat would not cascade |
+| B-019 | P2 | core fixtures | resolved | Sunday School secretary has no leadership role, so a filled seat would not cascade |
 | B-020 | P2 | tooling / quality gate | resolved | Gate structural tests miss an early `exit 0` and `set +e` in the smoke |
-| B-021 | P2 | core tests | accepted | Fixture proposals share every position/assignment id with their baseline, so id-vs-lineage bugs go undetected |
+| B-021 | P2 | core tests | resolved | Fixture proposals share every position/assignment id with their baseline, so id-vs-lineage bugs go undetected |
 | B-022 | P2 | core diff | resolved | Diff list correspondence untested when a list's first position has a new lineage |
 | B-023 | P2 | server schema | resolved | SQLite oversight rows are not unique per target |
 | B-024 | P2 | web sync | resolved | `send` can hang if the subscription changes before its commit arrives |
@@ -87,7 +87,7 @@ observation / review finding
 | B-055 | P3 | import | resolved | A custom marker on a report row is stored as a standard assignment |
 | B-056 | P3 | import | resolved | Import preview JSON omits the current board version, so replace learns it from a stale refusal |
 | B-057 | P3 | web photos | resolved | Photo upload uses the browser's unstyled file input |
-| B-058 | P3 | core fixtures / e2e | accepted | The seeded fixture proposal has no edits, so browser tests never show a non-zero diff |
+| B-058 | P3 | core fixtures / e2e | resolved | The seeded fixture proposal has no edits, so browser tests never show a non-zero diff |
 | B-059 | P3 | web phone shell | resolved | Phone shell lacks the artboard's Live indicator, proposal options and switcher footnote |
 | B-060 | P2 | tools/collector | resolved | Collector follow-ups: .js not scanned by source rules, sign-out during fetches, stale-collection retention, CDN portrait host |
 | B-061 | P2 | import / server | resolved | The first import can't run when there is no Current board |
@@ -134,8 +134,8 @@ observation / review finding
 | B-102 | P2 | importer | resolved | Report parser edge cases: multi-page `out-of-unit`, `"No Callings"`, `without-callings` Stake/Count page, name punctuation/suffixes, page-size/dedup |
 | B-103 | P2 | web a11y | resolved | Desktop canvas lacks keyboard navigation; phone nests `<main>` and duplicate `<h1>`; modal focus-trap/Escape gaps |
 | B-104 | P2 | web sync / shell | resolved | Web sync and view correctness follow-ups (disconnect hangs, Safari CSV revoke, `SummaryMode` date, `AaronicView` removed state, `AcceptedMode` retry, search) |
-| B-105 | P2 | web build / architecture | accepted | Production bundle ships `/__gallery` and `/__preview/*` with no route code-splitting; `useSync`/`useMe` over-subscription and shell duplication |
-| B-106 | P2 | web e2e / fixtures | accepted | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
+| B-105 | P2 | web build / architecture | resolved | Production bundle ships `/__gallery` and `/__preview/*` with no route code-splitting; `useSync`/`useMe` over-subscription and shell duplication |
+| B-106 | P2 | web e2e / fixtures | resolved | E2E shared-server contention (`withBeaNoteLock`), `playwright.config.ts` runtime skipping, and missing gender data in core fixtures |
 | B-107 | P2 | docker / ci / docs | resolved | Dockerfile caching/bloat/healthcheck, CI concurrency/timeout/caching/redundant installs, and stale docs/script traps |
 | B-108 | P3 | web shell | resolved | Dismissing PersonPanel on org-tile click shifts canvas layout and can drop double-click |
 | B-109 | P3 | tooling / test | resolved | ensure-playwright lock test can hang without --test-timeout if a regression skips install() |
@@ -145,4 +145,4 @@ observation / review finding
 | B-113 | P3 | importer / privacy | resolved | organizations COUNT_MISMATCH error interpolates raw groupName text |
 | B-114 | P2 | server tests | resolved | `photo-collection/job.test.ts` fixed-count polling loops flake under parallel test load |
 | B-115 | P3 | docker | resolved | Move `WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1` out of `docker/Dockerfile` into `scripts/docker-smoke.sh` |
-| B-116 | P2 | web phone / settings tests | accepted | Phone capture `h2` updates (`phone-editing`, `phone-profile`), `PhoneEditing` `dugoutCount`, and `RestoreBackupControl` Escape test |
+| B-116 | P2 | web phone / settings tests | resolved | Phone capture `h2` updates (`phone-editing`, `phone-profile`), `PhoneEditing` `dugoutCount`, and `RestoreBackupControl` Escape test |

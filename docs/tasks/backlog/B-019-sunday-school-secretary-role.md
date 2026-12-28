@@ -2,7 +2,7 @@
 
 **Priority:** P2
 **Area:** core fixtures
-**State:** accepted
+**State:** resolved
 **Found:** 2026-10-26, T-013 independent verification
 **Promoted to:** T-143
 
