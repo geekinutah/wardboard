@@ -13,6 +13,9 @@ May change:
 - `apps/web/src/shell/BoardShell.test.tsx`
 - `apps/web/src/shell/PersonPanel.tsx`
 - `apps/web/src/shell/person-panel.test.tsx`
+- `apps/web/src/shell/TagsWiring.tsx`
+- `apps/web/e2e/phone-board.spec.ts`
+- `apps/web/e2e/gui/phone-board.capture.ts`
 - `apps/web/src/features/canvas/**`
 - `apps/web/src/features/ward-overview/**`
 - `apps/web/src/features/org-view/**`
@@ -43,7 +46,7 @@ New dependencies allowed: none.
   - Desktop canvas (`WardOverview.tsx`, `OrganizationView.tsx`, `Canvas.tsx`): add `tabIndex={0}` and `Enter`/`Space` keyboard activation to org tiles (`data-zoom-target="org:..."`), group rows (`data-zoom-target="group:..."`), and member cards (`data-member-id`) so keyboard-only users can select, drill Level 1 → 2 → 3, and open notes/inspector without a mouse.
   - Phone landmarks (`PhoneBoard.tsx`, `PhoneChanges.tsx`, `PhoneDugout.tsx`): eliminate nested `<main>` inside `PhoneShell`'s `<main>` (use `<section aria-label=...>` / `<div>`, updating `PhoneBoard.test.tsx`, `apps/web/e2e/phone-board.spec.ts`, and `apps/web/e2e/gui/phone-board.capture.ts` to assert the `<section>`/`region` landmark); add `aria-hidden="true"` on `PhoneDugout` avatar spans and make rows interactive when `!editable` so users can inspect profiles on Current/Accepted. (Keep child-tab `<h1>` headings unchanged in `T-137`; heading-level demotion across phone tabs & `phone-app.test.tsx` is deferred to Wave 3 Phone Polish to avoid scope overlap with `T-138`.)
   - Modal focus-trapping & Escape: add Escape handling + focus trap + focus restoration on close to `PhotoCompareDialog`, `NotesDialog`, `StartProposalDialog`, and `dnd/dialogs.tsx` (matching `TagLibrary.tsx:105-127`). Also in `StartProposalDialog.tsx` (`B-104`), guard `onCreate` promise rejection in `try/finally` so `pendingRef` never stays stuck.
-  - `B-047`: In `Canvas.tsx`, do not steal focus onto `.wb-canvas` on `pointerdown` when the pointer lands inside an interactive control, dialog, or transient picker inside the canvas.
+  - `B-047`: In `Canvas.tsx`, do not steal focus onto `.wb-canvas` on `pointerdown` when the pointer lands inside an interactive control, dialog, or transient picker inside the canvas, and remove the T-088 `onPointerDown` `stopPropagation` workaround in `TagsWiring.tsx`.
 - **B-032 & B-108 (DnD polish & PersonPanel):**
   - `B-032`: polish invalid/can't-drop hover indicator, touch-action on phones, null-label lockout, and human-friendly alert wording in `features/dnd/`.
   - `B-108`: prevent `PersonPanel.tsx` from causing a canvas grid layout shift when dismissed on org-tile click (e.g., render as overlay/fixed sidebar or avoid shifting canvas geometry, and replace inline `<style>` / `document.createElement` if clean within scope).
@@ -59,7 +62,7 @@ New dependencies allowed: none.
 
 ## Unit tests to write
 - Keyboard `Enter`/`Space` navigation from Level 1 org tile → Level 2 group row → Level 3 + member inspector.
-- Phone shell + child views render a single `<main>` and single `<h1>`; `PhoneDugout` rows are inspectable when `!editable`.
+- Phone shell + child views render a single `<main>` landmark (no nested `<main>`); `PhoneDugout` rows are inspectable when `!editable`.
 - `PhotoCompareDialog`, `NotesDialog`, `StartProposalDialog`, and `DropDialog` close on Escape and trap/restore focus.
 - `Canvas` `pointerdown` inside a transient picker/button does not steal focus (`B-047`).
 - `BoardShell` pan/zoom does not recompute memoized board derivations; `PhoneSearch` computes dugout once per render.
