@@ -1,11 +1,13 @@
-import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { importPhotoBundle, type PhotoBundleResponse } from '../photos/bundle.ts';
+import { MAX_BUNDLE_BYTES, MAX_PHOTO_BYTES } from '../photos/limit.ts';
 import type { PhotoStore } from '../photos/store.ts';
 import type { CollectResult, PhotoCollector } from './types.ts';
 
 const STAGING_NAME = 'collector-staging';
 const PORTRAIT_FILE = /^[0-9a-f]{64}\.(?:jpg|png)$/;
+const MAX_PORTRAITS = 500;
 
 type Phase = 'idle' | 'running' | 'needs-sign-in' | 'review' | 'failed';
 
@@ -60,6 +62,14 @@ async function removeStaging(staging: string): Promise<void> {
   }
 }
 
+async function removeStagingBestEffort(staging: string): Promise<void> {
+  try {
+    await removeStaging(staging);
+  } catch {
+    // Suppress cleanup filesystem errors (e.g. EACCES/EBUSY) so teardown never aborts.
+  }
+}
+
 /**
  * Creates `<dataDir>/collector-staging` at mode 0700.
  * `mkdir`'s mode is widened by the process umask, so chmod pins it.
@@ -103,33 +113,119 @@ function containedPortrait(bundleDir: string, fileName: string): string | null {
   return resolved;
 }
 
-async function bundleRequest(
-  stagingDir: string,
-): Promise<{ manifest: unknown; files: Record<string, string> } | null> {
-  const bundleDir = path.resolve(stagingDir, 'wardboard-collector', 'bundle');
-  let text: string;
+async function resolveContainedDir(parentReal: string, segment: string): Promise<string | null> {
+  const candidate = path.join(parentReal, segment);
+  let info;
   try {
-    text = await readFile(path.join(bundleDir, 'manifest.json'), 'utf8');
+    info = await lstat(candidate);
   } catch {
     return null;
   }
+  if (info.isSymbolicLink() || !info.isDirectory()) return null;
+  let resolved: string;
+  try {
+    resolved = await realpath(candidate);
+  } catch {
+    return null;
+  }
+  if (path.relative(parentReal, resolved) !== segment) return null;
+  return resolved;
+}
+
+async function resolveContainedFile(
+  bundleReal: string,
+  fileName: string,
+): Promise<{ path: string; size: number } | null> {
+  const candidate = path.join(bundleReal, fileName);
+  let info;
+  try {
+    info = await lstat(candidate);
+  } catch {
+    return null;
+  }
+  if (info.isSymbolicLink() || !info.isFile()) return null;
+  let resolved: string;
+  try {
+    resolved = await realpath(candidate);
+  } catch {
+    return null;
+  }
+  if (path.relative(bundleReal, resolved) !== fileName) return null;
+  return { path: resolved, size: info.size };
+}
+
+export async function bundleRequest(
+  stagingDir: string,
+): Promise<{ manifest: unknown; files: Record<string, string> } | null> {
+  let stagingInfo;
+  try {
+    stagingInfo = await lstat(stagingDir);
+  } catch {
+    return null;
+  }
+  if (stagingInfo.isSymbolicLink() || !stagingInfo.isDirectory()) return null;
+  let stagingReal: string;
+  try {
+    stagingReal = await realpath(stagingDir);
+  } catch {
+    return null;
+  }
+  const collectorReal = await resolveContainedDir(stagingReal, 'wardboard-collector');
+  if (collectorReal === null) return null;
+  const bundleReal = await resolveContainedDir(collectorReal, 'bundle');
+  if (bundleReal === null) return null;
+
+  const manifestEntry = await resolveContainedFile(bundleReal, 'manifest.json');
+  if (manifestEntry === null) return null;
+  if (manifestEntry.size <= 0 || manifestEntry.size > MAX_BUNDLE_BYTES) return null;
+
+  let manifestBytes: Buffer;
+  try {
+    manifestBytes = await readFile(manifestEntry.path);
+  } catch {
+    return null;
+  }
+  if (manifestBytes.byteLength === 0 || manifestBytes.byteLength > MAX_BUNDLE_BYTES) return null;
+
   let manifest: unknown;
   try {
-    manifest = JSON.parse(text) as unknown;
+    manifest = JSON.parse(manifestBytes.toString('utf8')) as unknown;
   } catch {
     return null;
   }
   if (!isRecord(manifest) || !Array.isArray(manifest.portraits)) return null;
-  const files: Record<string, string> = {};
+  if (manifest.portraits.length > MAX_PORTRAITS) return null;
+
+  let plannedBytes = manifestBytes.byteLength;
+  const entries: { file: string; path: string }[] = [];
+  const seen = new Set<string>();
   for (const portrait of manifest.portraits) {
     if (!isRecord(portrait) || typeof portrait.file !== 'string') return null;
-    const filePath = containedPortrait(bundleDir, portrait.file);
-    if (filePath === null) return null;
+    if (containedPortrait(bundleReal, portrait.file) === null) return null;
+    if (seen.has(portrait.file)) continue;
+
+    const fileEntry = await resolveContainedFile(bundleReal, portrait.file);
+    if (fileEntry === null) return null;
+    if (fileEntry.size <= 0 || fileEntry.size > MAX_PHOTO_BYTES) return null;
+    if (plannedBytes + fileEntry.size > MAX_BUNDLE_BYTES) return null;
+    plannedBytes += fileEntry.size;
+    seen.add(portrait.file);
+    entries.push({ file: portrait.file, path: fileEntry.path });
+  }
+
+  let actualBytes = manifestBytes.byteLength;
+  const files: Record<string, string> = {};
+  for (const entry of entries) {
+    let bytes: Buffer;
     try {
-      files[portrait.file] = (await readFile(filePath)).toString('base64');
+      bytes = await readFile(entry.path);
     } catch {
       return null;
     }
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_PHOTO_BYTES) return null;
+    actualBytes += bytes.byteLength;
+    if (actualBytes > MAX_BUNDLE_BYTES) return null;
+    files[entry.file] = bytes.toString('base64');
   }
   return { manifest, files };
 }
@@ -145,6 +241,17 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
   let controller: AbortController | undefined;
   let waiter: Waiter | undefined;
   let inflight: Promise<void> | undefined;
+  let closed = false;
+  let opQueue: Promise<void> = Promise.resolve();
+
+  function serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const next = opQueue.then(operation, operation);
+    opQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   function resetIdle(): void {
     phase = 'idle';
@@ -167,8 +274,8 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
     return JSON.stringify({ status: 'failed', progress: lastLog, message: failureMessage });
   }
 
-  function waitForSignIn(message: string, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return Promise.reject(new Error('aborted'));
+  function waitForSignIn(id: number, message: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || id !== runId) return Promise.reject(new Error('aborted'));
     waiter?.reject();
     phase = 'needs-sign-in';
     signInMessage = message;
@@ -209,14 +316,14 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
         signal: active.signal,
         now: options.clock,
         log: (line) => {
-          lastLog = line;
+          if (id === runId) lastLog = line;
           options.log?.(line);
         },
-        waitForSignIn: (message) => waitForSignIn(message, active.signal),
+        waitForSignIn: (message) => waitForSignIn(id, message, active.signal),
       });
       if (id !== runId) return;
       if (result.status !== 'done') {
-        await removeStaging(staging);
+        await removeStagingBestEffort(staging);
         if (id !== runId) return;
         phase = 'failed';
         failureMessage = result.message;
@@ -226,7 +333,7 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
       const request = await bundleRequest(staging);
       const imported = request === null ? null : await importPhotoBundle(options.photos, request);
       if (id !== runId) return;
-      await removeStaging(staging);
+      await removeStagingBestEffort(staging);
       if (id !== runId) return;
       if (imported === null) {
         phase = 'failed';
@@ -238,7 +345,7 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
       bundle = imported;
       failureMessage = '';
     } catch {
-      if (id === runId) await removeStaging(staging);
+      if (id === runId) await removeStagingBestEffort(staging);
       if (id !== runId) return;
       phase = 'failed';
       failureMessage = 'Collection failed.';
@@ -247,6 +354,7 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
       if (id === runId) {
         controller = undefined;
         waiter = undefined;
+        inflight = undefined;
       }
     }
   }
@@ -257,38 +365,76 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
     waiter = undefined;
     pendingWait?.reject();
     const pending = inflight;
-    if (pending !== undefined) await pending;
+    if (pending !== undefined) {
+      try {
+        await pending;
+      } catch {
+        // execute() handles its own errors; guard so stopInFlight never rejects.
+      }
+    }
+  }
+
+  function isClosed(): boolean {
+    return closed;
+  }
+
+  async function doStart(): Promise<{ status: number; body: string }> {
+    if (isClosed() || options.collector === undefined) {
+      return { status: 503, body: '{"error":"collector_unavailable"}' };
+    }
+    if (phase === 'running' || phase === 'needs-sign-in') {
+      return { status: 409, body: '{"error":"already_running"}' };
+    }
+    if ((await prepareStaging(staging)) !== 'ok') {
+      return { status: 500, body: '{"error":"staging_unavailable"}' };
+    }
+    if (isClosed()) {
+      await removeStagingBestEffort(staging);
+      return { status: 503, body: '{"error":"collector_unavailable"}' };
+    }
+    const collector = options.collector;
+    phase = 'running';
+    lastLog = '';
+    signInMessage = '';
+    bundle = undefined;
+    failureMessage = '';
+    const active = new AbortController();
+    controller = active;
+    const id = ++runId;
+    const pending = execute(id, active, collector);
+    inflight = pending;
+    void pending.then(
+      () => undefined,
+      () => {
+        if (id !== runId) return;
+        phase = 'failed';
+        failureMessage = 'Collection failed.';
+      },
+    );
+    return { status: 200, body: '{"status":"running"}' };
+  }
+
+  async function doCancel(): Promise<{ status: number; body: string }> {
+    if (phase === 'idle') return { status: 409, body: '{"error":"not_running"}' };
+    if (phase === 'running' || phase === 'needs-sign-in' || inflight !== undefined) {
+      await stopInFlight();
+    }
+    await removeStagingBestEffort(staging);
+    resetIdle();
+    return { status: 200, body: '{"status":"idle"}' };
+  }
+
+  async function doShutdown(): Promise<void> {
+    if (phase === 'running' || phase === 'needs-sign-in' || inflight !== undefined) {
+      await stopInFlight();
+    }
+    await removeStagingBestEffort(staging);
+    resetIdle();
   }
 
   return {
     view,
-    async start() {
-      if (options.collector === undefined) return { status: 503, body: '{"error":"collector_unavailable"}' };
-      if (phase === 'running' || phase === 'needs-sign-in') {
-        return { status: 409, body: '{"error":"already_running"}' };
-      }
-      if ((await prepareStaging(staging)) !== 'ok') return { status: 500, body: '{"error":"staging_unavailable"}' };
-      const collector = options.collector;
-      phase = 'running';
-      lastLog = '';
-      signInMessage = '';
-      bundle = undefined;
-      failureMessage = '';
-      const active = new AbortController();
-      controller = active;
-      const id = ++runId;
-      const pending = execute(id, active, collector);
-      inflight = pending;
-      void pending.then(
-        () => undefined,
-        () => {
-          if (id !== runId) return;
-          phase = 'failed';
-          failureMessage = 'Collection failed.';
-        },
-      );
-      return { status: 200, body: '{"status":"running"}' };
-    },
+    start: () => serialize(doStart),
     releaseWait() {
       if (phase !== 'needs-sign-in' || waiter === undefined) return { status: 409, body: '{"error":"not_waiting"}' };
       const pendingWait = waiter;
@@ -297,17 +443,10 @@ export function createPhotoCollection(options: PhotoCollectionOptions): PhotoCol
       pendingWait.resolve();
       return { status: 200, body: '{"status":"running"}' };
     },
-    async cancel() {
-      if (phase === 'idle') return { status: 409, body: '{"error":"not_running"}' };
-      if (phase === 'running' || phase === 'needs-sign-in') await stopInFlight();
-      await removeStaging(staging);
-      resetIdle();
-      return { status: 200, body: '{"status":"idle"}' };
-    },
-    async shutdown() {
-      if (phase === 'running' || phase === 'needs-sign-in') await stopInFlight();
-      await removeStaging(staging);
-      resetIdle();
+    cancel: () => serialize(doCancel),
+    shutdown: () => {
+      closed = true;
+      return serialize(doShutdown);
     },
   };
 }

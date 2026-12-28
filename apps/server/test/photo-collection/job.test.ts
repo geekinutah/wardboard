@@ -1,5 +1,17 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +27,10 @@ import {
   type Identity,
   type RunningServer,
 } from '../../src/index.ts';
-import { minimalJpeg } from '../photos/fixtures.ts';
+import { createPhotoCollection } from '../../src/photo-collection/index.ts';
+import { bundleRequest } from '../../src/photo-collection/job.ts';
+import { createPhotoStore, MAX_BUNDLE_BYTES, MAX_PHOTO_BYTES } from '../../src/photos/index.ts';
+import { jpegOfSize, minimalJpeg } from '../photos/fixtures.ts';
 
 const CLOCK_ISO = '2026-08-01T00:00:00.000Z';
 const BASE_ORIGIN = 'http://wardboard.example';
@@ -729,5 +744,418 @@ describe('admin photo collection', () => {
     expectJson(await post(started, CANCEL), 409, { error: 'not_running' });
     expectJson(await get(started), 200, { status: 'idle', progress: '' });
     expect(calls).toBe(0);
+  });
+
+  it('concurrent start() calls launch only one collector and return 409 to the second', async () => {
+    // 1. Direct job calls racing during prepareStaging async yields (with pre-existing staging files).
+    const dataDir = path.join(await makeTemp(), 'data');
+    await mkdir(dataDir, { recursive: true });
+    const staging = stagingPath(dataDir);
+    await mkdir(path.join(staging, 'stale'), { recursive: true });
+    await writeFile(path.join(staging, 'stale', 'old.txt'), 'old');
+
+    let directCalls = 0;
+    const directEntered = defer();
+    const job = createPhotoCollection({
+      dataDir,
+      photos: createPhotoStore(dataDir),
+      clock,
+      collector: collector(async (options) => {
+        directCalls += 1;
+        directEntered.resolve();
+        await options.waitForSignIn('Sign in.');
+        return cancelledResult();
+      }),
+    });
+
+    try {
+      const [first, second, third] = await Promise.all([job.start(), job.start(), job.start()]);
+      const results = [first, second, third];
+      const ok = results.filter((r) => r.status === 200);
+      const conflicts = results.filter((r) => r.status === 409);
+      expect(ok).toEqual([{ status: 200, body: '{"status":"running"}' }]);
+      expect(conflicts).toEqual([
+        { status: 409, body: '{"error":"already_running"}' },
+        { status: 409, body: '{"error":"already_running"}' },
+      ]);
+      await directEntered.promise;
+      expect(directCalls).toBe(1);
+    } finally {
+      await job.shutdown();
+    }
+
+    // 2. Concurrent HTTP POST /api/admin/photo-collection requests.
+    let httpCalls = 0;
+    const httpEntered = defer();
+    const started = await startAdmin(async (options) => {
+      httpCalls += 1;
+      httpEntered.resolve();
+      await options.waitForSignIn('Sign in.');
+      return cancelledResult();
+    });
+    const [resA, resB] = await Promise.all([post(started, COLLECTION), post(started, COLLECTION)]);
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+    const conflict = resA.status === 409 ? resA : resB;
+    expectJson(conflict, 409, { error: 'already_running' });
+    await httpEntered.promise;
+    expect(httpCalls).toBe(1);
+  });
+
+  it("cancel() overlapping start() never deletes the new run's staging dir or orphans its collector", async () => {
+    // 1. Overlapping cancel() + start() from 'review' while staging has files to remove.
+    const reviewDir = path.join(await makeTemp(), 'review-data');
+    await mkdir(reviewDir, { recursive: true });
+    let reviewRun = 0;
+    let secondSignal: AbortSignal | undefined;
+    const secondEntered = defer();
+    const reviewJob = createPhotoCollection({
+      dataDir: reviewDir,
+      photos: createPhotoStore(reviewDir),
+      clock,
+      collector: collector(async (options) => {
+        reviewRun += 1;
+        if (reviewRun === 1) {
+          await writeBundle(options.stagingDir, PORTRAIT_NAME, false, 0);
+          return doneResult();
+        }
+        secondSignal = options.signal;
+        secondEntered.resolve();
+        await options.waitForSignIn('Sign in.');
+        return cancelledResult();
+      }),
+    });
+
+    try {
+      expect(await reviewJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
+      // Wait for review phase.
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const parsed = JSON.parse(reviewJob.view()) as { status: string };
+        if (parsed.status === 'review') break;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect((JSON.parse(reviewJob.view()) as { status: string }).status).toBe('review');
+
+      // Put files in staging so cancel()'s removeStaging() performs real async rm work.
+      const reviewStaging = stagingPath(reviewDir);
+      await mkdir(path.join(reviewStaging, 'leftover'), { recursive: true });
+      await writeFile(path.join(reviewStaging, 'leftover', 'tmp.txt'), 'tmp');
+
+      const [cancelRes, startRes] = await Promise.all([reviewJob.cancel(), reviewJob.start()]);
+      expect(cancelRes).toEqual({ status: 200, body: '{"status":"idle"}' });
+      expect(startRes).toEqual({ status: 200, body: '{"status":"running"}' });
+      await secondEntered.promise;
+      expect(reviewRun).toBe(2);
+      // New run's staging dir must still exist and collector must not be orphaned.
+      const info = await lstat(reviewStaging);
+      expect(info.isDirectory()).toBe(true);
+      expect(secondSignal?.aborted).toBe(false);
+      const view = JSON.parse(reviewJob.view()) as { status: string };
+      expect(['running', 'needs-sign-in']).toContain(view.status);
+      // Subsequent cancel must cleanly abort the second collector.
+      expect(await reviewJob.cancel()).toEqual({ status: 200, body: '{"status":"idle"}' });
+      expect(secondSignal?.aborted).toBe(true);
+      await expectMissing(reviewStaging);
+    } finally {
+      await reviewJob.shutdown();
+    }
+
+    // 2. Overlapping start() + cancel() from 'failed' (start yields in prepareStaging while cancel arrives).
+    const failedDir = path.join(await makeTemp(), 'failed-data');
+    await mkdir(failedDir, { recursive: true });
+    let failedRun = 0;
+    let failedSecondSignal: AbortSignal | undefined;
+    const failedJob = createPhotoCollection({
+      dataDir: failedDir,
+      photos: createPhotoStore(failedDir),
+      clock,
+      collector: collector(async (options) => {
+        failedRun += 1;
+        if (failedRun === 1) {
+          return { status: 'refused', exitCode: 2, message: GIT_MESSAGE };
+        }
+        failedSecondSignal = options.signal;
+        await options.waitForSignIn('Sign in.');
+        return cancelledResult();
+      }),
+    });
+
+    try {
+      expect(await failedJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const parsed = JSON.parse(failedJob.view()) as { status: string };
+        if (parsed.status === 'failed') break;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect((JSON.parse(failedJob.view()) as { status: string }).status).toBe('failed');
+
+      const [startRes, cancelRes] = await Promise.all([failedJob.start(), failedJob.cancel()]);
+      expect(startRes).toEqual({ status: 200, body: '{"status":"running"}' });
+      expect(cancelRes).toEqual({ status: 200, body: '{"status":"idle"}' });
+      expect(failedRun).toBe(2);
+      expect(failedSecondSignal?.aborted).toBe(true);
+      expect(JSON.parse(failedJob.view())).toEqual({ status: 'idle', progress: '' });
+      await expectMissing(stagingPath(failedDir));
+    } finally {
+      await failedJob.shutdown();
+    }
+
+    // 3. Overlapping cancel() + start() from 'failed' (cancel arrives first while staging has files).
+    const failedCancelDir = path.join(await makeTemp(), 'failed-cancel-data');
+    await mkdir(failedCancelDir, { recursive: true });
+    let failedCancelRun = 0;
+    let failedCancelSecondSignal: AbortSignal | undefined;
+    const failedCancelSecondEntered = defer();
+    const failedCancelJob = createPhotoCollection({
+      dataDir: failedCancelDir,
+      photos: createPhotoStore(failedCancelDir),
+      clock,
+      collector: collector(async (options) => {
+        failedCancelRun += 1;
+        if (failedCancelRun === 1) {
+          return { status: 'refused', exitCode: 2, message: GIT_MESSAGE };
+        }
+        failedCancelSecondSignal = options.signal;
+        failedCancelSecondEntered.resolve();
+        await options.waitForSignIn('Sign in.');
+        return cancelledResult();
+      }),
+    });
+
+    try {
+      expect(await failedCancelJob.start()).toEqual({ status: 200, body: '{"status":"running"}' });
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const parsed = JSON.parse(failedCancelJob.view()) as { status: string };
+        if (parsed.status === 'failed') break;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect((JSON.parse(failedCancelJob.view()) as { status: string }).status).toBe('failed');
+
+      const failedCancelStaging = stagingPath(failedCancelDir);
+      await mkdir(path.join(failedCancelStaging, 'leftover'), { recursive: true });
+      await writeFile(path.join(failedCancelStaging, 'leftover', 'tmp.txt'), 'tmp');
+
+      const [cancelRes, startRes] = await Promise.all([failedCancelJob.cancel(), failedCancelJob.start()]);
+      expect(cancelRes).toEqual({ status: 200, body: '{"status":"idle"}' });
+      expect(startRes).toEqual({ status: 200, body: '{"status":"running"}' });
+      await failedCancelSecondEntered.promise;
+      expect(failedCancelRun).toBe(2);
+      expect((await lstat(failedCancelStaging)).isDirectory()).toBe(true);
+      expect(failedCancelSecondSignal?.aborted).toBe(false);
+      expect(await failedCancelJob.cancel()).toEqual({ status: 200, body: '{"status":"idle"}' });
+      expect(failedCancelSecondSignal?.aborted).toBe(true);
+      await expectMissing(failedCancelStaging);
+    } finally {
+      await failedCancelJob.shutdown();
+    }
+  });
+
+  it('shutdown() resolves cleanly even when staging removal fails', async () => {
+    let lockedDir: string | undefined;
+    let signal: AbortSignal | undefined;
+    const entered = defer();
+    const started = await startAdmin(async (options) => {
+      signal = options.signal;
+      lockedDir = path.join(options.stagingDir, 'locked');
+      await mkdir(lockedDir, { recursive: true });
+      await writeFile(path.join(lockedDir, 'held.txt'), 'cannot-unlink');
+      await chmod(lockedDir, 0o500);
+      const waiting = options.waitForSignIn('Sign in.');
+      entered.resolve();
+      try {
+        await waiting;
+      } catch (error: unknown) {
+        if (!(error instanceof Error)) throw error;
+      }
+      return cancelledResult();
+    });
+
+    try {
+      expectJson(await post(started, COLLECTION), 200, { status: 'running' });
+      await entered.promise;
+      expectJson(await get(started), 200, { status: 'needs-sign-in', progress: 'Sign in.' });
+
+      // server.close() must resolve cleanly even though rm(staging) hits EACCES,
+      // and must still tear down the HTTP listener.
+      await expect(started.server.close()).resolves.toBeUndefined();
+      expect(signal?.aborted).toBe(true);
+      await expect(call(started.server.port, 'GET', COLLECTION)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    } finally {
+      if (lockedDir !== undefined) await chmod(lockedDir, 0o700).catch(() => undefined);
+    }
+
+    // Also verify direct shutdown() while idle with an unremovable staging dir resolves cleanly.
+    const directDataDir = path.join(await makeTemp(), 'direct-shutdown');
+    const directLocked = path.join(stagingPath(directDataDir), 'locked');
+    await mkdir(directLocked, { recursive: true });
+    await writeFile(path.join(directLocked, 'held.txt'), 'cannot-unlink');
+    await chmod(directLocked, 0o500);
+    const directJob = createPhotoCollection({
+      dataDir: directDataDir,
+      photos: createPhotoStore(directDataDir),
+      clock,
+      collector: undefined,
+    });
+    try {
+      await expect(directJob.shutdown()).resolves.toBeUndefined();
+      expect(JSON.parse(directJob.view())).toEqual({ status: 'idle', progress: '' });
+    } finally {
+      await chmod(directLocked, 0o700).catch(() => undefined);
+    }
+  });
+
+  it('bundleRequest() rejects symlinks inside bundleDir and enforces size caps before loading', async () => {
+    // 1. Symlinked portrait pointing to a valid JPEG outside bundleDir must be rejected.
+    const outsideRoot = await makeTemp();
+    const outsideBytes = minimalJpeg();
+    const outsideFile = path.join(outsideRoot, 'outside.jpg');
+    await writeFile(outsideFile, outsideBytes);
+    const outsideLinkName = `${createHash('sha256').update(outsideBytes).digest('hex')}.jpg`;
+
+    const symlinkServer = await startAdmin(async (options) => {
+      const bundleDir = path.join(options.stagingDir, 'wardboard-collector', 'bundle');
+      await mkdir(bundleDir, { recursive: true });
+      await symlink(outsideFile, path.join(bundleDir, outsideLinkName));
+      await writeFile(
+        path.join(bundleDir, 'manifest.json'),
+        JSON.stringify({
+          format: 'wardboard-photo-bundle',
+          version: 1,
+          layoutVersion: 'directory-v2',
+          portraits: [{ name: 'Symlink Escape', file: outsideLinkName, duplicateName: false }],
+          missing: [],
+          skippedHousehold: 0,
+        }),
+      );
+      return doneResult();
+    });
+    expectJson(await post(symlinkServer, COLLECTION), 200, { status: 'running' });
+    const symlinkResult = await until(symlinkServer.server.port, (value) => isRecord(value) && value.status !== 'running');
+    expect(symlinkResult).toEqual({
+      status: 'failed',
+      progress: '',
+      message: 'The collected bundle could not be read.',
+    });
+    expect(await photoNames(symlinkServer.dataDir)).toEqual([]);
+
+    // 2. Direct bundleRequest(): symlinked portrait pointing to /etc/hosts or sibling file is rejected before reading.
+    const hostsStaging = path.join(await makeTemp(), 'hosts-staging');
+    const hostsBundle = path.join(hostsStaging, 'wardboard-collector', 'bundle');
+    await mkdir(hostsBundle, { recursive: true });
+    const hostsName = `${'aa'.repeat(32)}.jpg`;
+    await symlink('/etc/hosts', path.join(hostsBundle, hostsName));
+    await writeFile(
+      path.join(hostsBundle, 'manifest.json'),
+      JSON.stringify({
+        format: 'wardboard-photo-bundle',
+        version: 1,
+        layoutVersion: 'directory-v2',
+        portraits: [{ name: 'Hosts Escape', file: hostsName, duplicateName: false }],
+        missing: [],
+        skippedHousehold: 0,
+      }),
+    );
+    expect(await bundleRequest(hostsStaging)).toBeNull();
+
+    // 3. Direct bundleRequest(): symlinked manifest.json and symlinked bundle dir are rejected.
+    const manifestLinkStaging = path.join(await makeTemp(), 'manifest-link-staging');
+    const manifestLinkBundle = path.join(manifestLinkStaging, 'wardboard-collector', 'bundle');
+    await mkdir(manifestLinkBundle, { recursive: true });
+    const realManifest = path.join(outsideRoot, 'manifest.json');
+    await writeFile(
+      realManifest,
+      JSON.stringify({
+        format: 'wardboard-photo-bundle',
+        version: 1,
+        layoutVersion: 'directory-v2',
+        portraits: [],
+        missing: [],
+        skippedHousehold: 0,
+      }),
+    );
+    await symlink(realManifest, path.join(manifestLinkBundle, 'manifest.json'));
+    expect(await bundleRequest(manifestLinkStaging)).toBeNull();
+
+    const dirLinkStaging = path.join(await makeTemp(), 'dir-link-staging');
+    await mkdir(path.join(dirLinkStaging, 'wardboard-collector'), { recursive: true });
+    const externalBundleDir = path.join(outsideRoot, 'external-bundle');
+    await mkdir(externalBundleDir, { recursive: true });
+    await writeFile(path.join(externalBundleDir, 'manifest.json'), await readFile(realManifest));
+    await symlink(externalBundleDir, path.join(dirLinkStaging, 'wardboard-collector', 'bundle'));
+    expect(await bundleRequest(dirLinkStaging)).toBeNull();
+
+    // 4. Direct bundleRequest(): oversized single portrait (> MAX_PHOTO_BYTES) rejected before loading into RAM.
+    const oversizedStaging = path.join(await makeTemp(), 'oversized-photo-staging');
+    const oversizedBundle = path.join(oversizedStaging, 'wardboard-collector', 'bundle');
+    await mkdir(oversizedBundle, { recursive: true });
+    const oversizedName = `${'bb'.repeat(32)}.jpg`;
+    const oversizedPath = path.join(oversizedBundle, oversizedName);
+    await writeFile(oversizedPath, '');
+    await truncate(oversizedPath, MAX_PHOTO_BYTES + 1);
+    await writeFile(
+      path.join(oversizedBundle, 'manifest.json'),
+      JSON.stringify({
+        format: 'wardboard-photo-bundle',
+        version: 1,
+        layoutVersion: 'directory-v2',
+        portraits: [{ name: 'Oversized Photo', file: oversizedName, duplicateName: false }],
+        missing: [],
+        skippedHousehold: 0,
+      }),
+    );
+    expect(await bundleRequest(oversizedStaging)).toBeNull();
+
+    // 5. Direct bundleRequest(): oversized manifest.json (> MAX_BUNDLE_BYTES) rejected before reading.
+    const oversizedManifestStaging = path.join(await makeTemp(), 'oversized-manifest-staging');
+    const oversizedManifestBundle = path.join(oversizedManifestStaging, 'wardboard-collector', 'bundle');
+    await mkdir(oversizedManifestBundle, { recursive: true });
+    const oversizedManifestPath = path.join(oversizedManifestBundle, 'manifest.json');
+    await writeFile(oversizedManifestPath, '');
+    await truncate(oversizedManifestPath, MAX_BUNDLE_BYTES + 1);
+    expect(await bundleRequest(oversizedManifestStaging)).toBeNull();
+
+    // 6. Cumulative bundle exceeding MAX_BUNDLE_BYTES (each individual file <= MAX_PHOTO_BYTES) must be rejected.
+    const perPhotoSize = Math.floor(MAX_PHOTO_BYTES * 0.9); // ~4.5 MiB each; 6 files = ~27 MiB > 25 MiB MAX_BUNDLE_BYTES
+    expect(perPhotoSize).toBeLessThanOrEqual(MAX_PHOTO_BYTES);
+    expect(perPhotoSize * 6).toBeGreaterThan(MAX_BUNDLE_BYTES);
+
+    const preparedPhotos: { name: string; file: string; bytes: Uint8Array }[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const bytes = jpegOfSize(perPhotoSize);
+      bytes[4] = i + 1;
+      const file = `${createHash('sha256').update(bytes).digest('hex')}.jpg`;
+      preparedPhotos.push({ name: `Member ${String(i)}`, file, bytes });
+    }
+
+    const budgetWritten = defer();
+    const budgetServer = await startAdmin(async (options) => {
+      const bundleDir = path.join(options.stagingDir, 'wardboard-collector', 'bundle');
+      await mkdir(bundleDir, { recursive: true });
+      for (const entry of preparedPhotos) {
+        await writeFile(path.join(bundleDir, entry.file), entry.bytes);
+      }
+      await writeFile(
+        path.join(bundleDir, 'manifest.json'),
+        JSON.stringify({
+          format: 'wardboard-photo-bundle',
+          version: 1,
+          layoutVersion: 'directory-v2',
+          portraits: preparedPhotos.map(({ name, file }) => ({ name, file, duplicateName: false })),
+          missing: [],
+          skippedHousehold: 0,
+        }),
+      );
+      budgetWritten.resolve();
+      return doneResult();
+    });
+    expectJson(await post(budgetServer, COLLECTION), 200, { status: 'running' });
+    await budgetWritten.promise;
+    const budgetResult = await until(budgetServer.server.port, (value) => isRecord(value) && value.status !== 'running');
+    expect(budgetResult).toEqual({
+      status: 'failed',
+      progress: '',
+      message: 'The collected bundle could not be read.',
+    });
+    expect(await photoNames(budgetServer.dataDir)).toEqual([]);
   });
 });
