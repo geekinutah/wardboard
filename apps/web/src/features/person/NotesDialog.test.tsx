@@ -1,3 +1,4 @@
+import { useState, type ReactElement } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -161,5 +162,88 @@ describe('NotesDialog', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('traps Tab/Shift+Tab inside the dialog and restores focus on close', async () => {
+    const user = userEvent.setup();
+    const jay = jayStorybook();
+
+    function Harness(): ReactElement {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            Open notes trigger
+          </button>
+          {open ? (
+            <NotesDialog
+              member={jay}
+              onSave={vi.fn(() => Promise.resolve({ ok: true as const }))}
+              onClose={() => {
+                setOpen(false);
+              }}
+            />
+          ) : null}
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Open notes trigger' });
+    await user.click(trigger);
+
+    const field = screen.getByRole('textbox', { name: 'Note' });
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(field).toHaveFocus();
+
+    // Shift+Tab from first focusable wraps to last (Cancel)
+    await user.tab({ shift: true });
+    expect(cancel).toHaveFocus();
+
+    // Tab from last focusable wraps to first (Note textarea)
+    await user.tab();
+    expect(field).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('edge case: Cancel and Escape are disabled while save is in flight and unexpected rejections surface an error', async () => {
+    const user = userEvent.setup();
+    let rejectSave: (reason: Error) => void = () => {
+      throw new Error('save not started');
+    };
+    const onSave = vi.fn<NotesDialogProps['onSave']>(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const onClose = vi.fn();
+    renderDialog({ onSave, onClose });
+
+    const field = screen.getByRole('textbox', { name: 'Note' });
+    await user.type(field, ' updated');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    // While save is in flight: Cancel is disabled and Escape does not close
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelBtn).toBeDisabled();
+    await user.click(cancelBtn);
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Unexpected rejection surfaces an error instead of swallowing
+    rejectSave(new Error('network exploded'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the note: network exploded');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
 });

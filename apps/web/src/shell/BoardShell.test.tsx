@@ -1,3 +1,4 @@
+import * as core from '@wardboard/core';
 import {
   boardId,
   diffBoards,
@@ -10,7 +11,9 @@ import {
 import type { ProposalSummary } from '@wardboard/server';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@wardboard/core', { spy: true });
 import { buildPreviewData } from '../preview/data.ts';
 import { buildFixtureProposal } from '../preview/ward-fixture.ts';
 import type { HealthClient, HealthResponse } from '../health.ts';
@@ -660,5 +663,79 @@ describe('BoardShell', () => {
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent('Your change was not applied: Title is not allowed');
+  });
+
+  it('panning and zooming does not recompute memoized board derivations', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+    showBoards(socket, [springSummary]);
+    showSnapshot(socket, data.current, null);
+    await user.click(screen.getByRole('tab', { name: 'Spring adjustments' }));
+    openSpring(socket);
+    await act(async () => {
+      socket.receive({
+        type: 'board',
+        requestId: lastRequestId(harness.sockets, 'getBoard'),
+        board: data.proposal.baseline,
+      });
+      await Promise.resolve();
+    });
+
+    const vacanciesSpy = vi.mocked(core.vacancies);
+    const diffSpy = vi.mocked(core.diffBoards);
+    const overviewSpy = vi.mocked(core.wardOverview);
+    const dugoutSpy = vi.mocked(core.dugout);
+    vacanciesSpy.mockClear();
+    diffSpy.mockClear();
+    overviewSpy.mockClear();
+    dugoutSpy.mockClear();
+
+    const viewport = document.querySelector('.wb-canvas-viewport');
+    if (!(viewport instanceof HTMLElement)) throw new Error('missing viewport');
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: viewport, coords: { x: 10, y: 10 } },
+      { coords: { x: 40, y: 25 } },
+      { coords: { x: 75, y: 50 } },
+      { keys: '[/MouseLeft]' },
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+
+    expect(layerTransform()).toMatch(/scale\(1\.25\)/);
+    expect(vacanciesSpy).not.toHaveBeenCalled();
+    expect(diffSpy).not.toHaveBeenCalled();
+    expect(overviewSpy).not.toHaveBeenCalled();
+    expect(dugoutSpy).not.toHaveBeenCalled();
+  });
+
+  it('keyboard Enter and Space navigate Level 1 org tile -> Level 2 group row -> Level 3 and open member inspector', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+    showBoards(socket, [springSummary]);
+    showSnapshot(socket, data.current, null);
+
+    expect(levelText()).toBe('Ward');
+    const rsTile = screen.getByRole('article', { name: 'Relief Society' });
+    expect(rsTile).toHaveAttribute('tabindex', '0');
+    rsTile.focus();
+    await user.keyboard('{Enter}');
+    expect(levelText()).toBe('Organization');
+
+    const teachersRow = document.querySelector('[data-zoom-target^="group:"][aria-label="Relief Society Teachers"]');
+    if (!(teachersRow instanceof HTMLElement)) throw new Error('missing Relief Society Teachers group row');
+    expect(teachersRow).toHaveAttribute('tabindex', '0');
+    teachersRow.focus();
+    await user.keyboard(' ');
+    expect(levelText()).toBe('Group');
+
+    const memberCard = document.querySelector('.wb-group-card[data-member-id]');
+    if (!(memberCard instanceof HTMLElement)) throw new Error('missing Level 3 member card');
+    expect(memberCard).toHaveAttribute('tabindex', '0');
+    memberCard.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('complementary', { name: /^Person:/ })).toBeInTheDocument();
   });
 });

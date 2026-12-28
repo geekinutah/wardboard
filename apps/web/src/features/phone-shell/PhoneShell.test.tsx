@@ -1,6 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { buildPreviewData } from '../../preview/data.ts';
+import { PhoneBoard } from '../phone-board/PhoneBoard.tsx';
+import { PhoneChanges } from '../phone-changes/PhoneChanges.tsx';
+import { buildPhoneChangesModel } from '../phone-changes/model.ts';
+import { PhoneDugout } from '../phone-dugout/PhoneDugout.tsx';
 import { PhoneShell, type PhoneShellProps } from './PhoneShell.tsx';
 import type { BoardEntry } from './summary.ts';
 
@@ -360,5 +365,77 @@ describe('PhoneShell', () => {
     expect(link).toHaveAttribute('href', '/settings');
     await user.click(link);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a single main landmark with PhoneBoard, PhoneChanges, and PhoneDugout children', () => {
+    const data = buildPreviewData({ steps: [] });
+    const changesModel = buildPhoneChangesModel(data.proposal, data.current, data.ward);
+
+    const { rerender } = renderShell({
+      activeTab: 'board',
+      children: (
+        <PhoneBoard
+          board={data.proposal.board}
+          baseline={data.proposal.baseline}
+          ward={data.ward}
+          editable
+          onOpenPerson={vi.fn()}
+          onOpenVacancy={vi.fn()}
+        />
+      ),
+    });
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'Organizations' })).toBeInTheDocument();
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="changes"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneChanges model={changesModel} onAccept={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-current"
+        summary="20 vacant"
+        activeTab="changes"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneChanges model={null} onAccept={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="dugout"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal
+      >
+        <PhoneDugout board={data.proposal.board} ward={data.ward} editable onPlaceMember={vi.fn()} />
+      </PhoneShell>,
+    );
+    expect(screen.getAllByRole('main')).toHaveLength(1);
   });
 });

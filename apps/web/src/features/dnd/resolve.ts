@@ -13,12 +13,14 @@ import {
   type IdGenerator,
   type MemberId,
   type OperationContext,
+  type OperationError,
   type OperationResult,
   type OutsideAwareNotice,
   type PositionId,
   type Proposal,
   type Ward,
 } from '@wardboard/core';
+import { destinationLabel, memberName } from './labels.ts';
 import type { DragSource, DropOp, DropTarget } from './types.ts';
 
 export type DropPlan =
@@ -88,10 +90,40 @@ export function runDropOp(board: Board, ctx: OperationContext, op: PlacementOp):
   }
 }
 
+/** Maps core operation error codes into plain-language alert text without raw ids. */
+export function friendlyDropError(board: Board, ward: Ward, op: PlacementOp, error: OperationError): string {
+  const who = memberName(ward, op.request.memberId);
+  const destTitle = destinationLabel(board, op)?.title ?? 'That calling';
+  switch (error.code) {
+    case 'already_in_list':
+      return `${who} is already in ${destTitle}.`;
+    case 'already_in_dugout':
+      return `${who} is already in the dugout.`;
+    case 'assignment_disabled':
+      return `${destTitle} is turned off on this board.`;
+    case 'board_not_editable':
+      return "This board is read-only and can't be edited.";
+    case 'position_occupied':
+      return `${destTitle} is already filled.`;
+    case 'position_vacant':
+      return `${destTitle} is now vacant — try dropping again.`;
+    case 'not_placed':
+      return `${who} no longer holds that calling.`;
+    case 'not_found':
+      return 'That calling or member is no longer on this board.';
+    case 'wrong_assignment_type':
+      return "That calling can't accept this drop.";
+    case 'gender_mismatch':
+      return error.message;
+    default:
+      return "That move isn't allowed here.";
+  }
+}
+
 function checked(board: Board, ward: Ward, op: PlacementOp): DropPlan {
   const result = runDropOp(board, dropContext(board, ward), op);
   if (!result.ok) {
-    return { kind: 'blocked', message: result.error.message };
+    return { kind: 'blocked', message: friendlyDropError(board, ward, op, result.error) };
   }
   return { kind: 'apply', op };
 }
@@ -119,11 +151,11 @@ export function resolveDrop(board: Board, ward: Ward, source: DragSource, target
 
   const position = Object.hasOwn(board.positions, to) ? board.positions[to] : undefined;
   if (position === undefined) {
-    return { kind: 'blocked', message: `destination position ${to} does not exist` };
+    return { kind: 'blocked', message: 'That calling is no longer on this board.' };
   }
   const assignment = board.assignments[position.assignmentId];
   if (assignment === undefined) {
-    return { kind: 'blocked', message: `position ${to} references missing assignment ${position.assignmentId}` };
+    return { kind: 'blocked', message: 'That calling is no longer on this board.' };
   }
 
   if (assignment.type === 'list') {
@@ -136,10 +168,11 @@ export function resolveDrop(board: Board, ward: Ward, source: DragSource, target
 
   const choices = occupiedDropOptions(board, dropContext(board, ward), { memberId, from, to });
   if (choices.length === 0) {
-    // A read-only board refuses every option; say so instead of the generic text.
-    const refusal = releaseOccupant(board, dropContext(board, ward), { memberId, from, to });
+    // A read-only board or gender mismatch refuses every option; say so instead of the generic text.
+    const releaseOp: PlacementOp = { kind: 'releaseOccupant', request: { memberId, from, to } };
+    const refusal = releaseOccupant(board, dropContext(board, ward), releaseOp.request);
     if (!refusal.ok && (refusal.error.code === 'board_not_editable' || refusal.error.code === 'gender_mismatch')) {
-      return { kind: 'blocked', message: refusal.error.message };
+      return { kind: 'blocked', message: friendlyDropError(board, ward, releaseOp, refusal.error) };
     }
     return { kind: 'blocked', message: FILLED_NO_OPTIONS };
   }

@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import {
   organizationView,
   type Board,
@@ -62,7 +62,10 @@ export function OrganizationView({
   selectedId,
   removed,
 }: OrganizationViewProps): ReactElement {
-  const view = organizationView(board, boardGroupId, baseline);
+  const view = useMemo(
+    () => organizationView(board, boardGroupId, baseline),
+    [board, boardGroupId, baseline],
+  );
 
   const leadershipVacancies = view.leadership.filter((c) => c.memberId === null).length;
   const groupVacancies = view.groups.reduce((acc, g) => acc + g.vacantCount, 0);
@@ -102,7 +105,7 @@ export function OrganizationView({
                   key={card.positionId}
                   className="wb-org-card-wrapper"
                   data-position-id={card.positionId}
-                  {...(isOccupied ? { 'data-member-id': card.memberId } : {})}
+                  {...(isOccupied ? { 'data-member-id': card.memberId, tabIndex: 0 } : {})}
                 >
                   {isOccupied ? (
                     positionRemoved ? (
@@ -152,6 +155,7 @@ export function OrganizationView({
                   )}
                   data-zoom-target={`group:${row.callingGroupId}`}
                   aria-label={row.name}
+                  tabIndex={0}
                   {...(isSelected ? { 'aria-current': 'true' as const } : {})}
                 >
                   <div className="wb-org-group-info">

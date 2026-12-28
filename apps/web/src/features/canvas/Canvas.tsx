@@ -1,4 +1,14 @@
-import { useEffect, useReducer, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Button } from '../../design/Button.tsx';
 import {
   cameraReducer,
@@ -114,10 +124,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return isContentEditableElement(element);
 }
 
+const CONTROL_SELECTOR =
+  'button, a, input, textarea, select, [role="button"], [role="option"], [role="listbox"], [role="combobox"], [role="menu"], [role="menuitem"], [role="switch"], [role="dialog"], [role="alertdialog"]';
+
 function isControlTarget(target: EventTarget | null): boolean {
   const element = elementFromTarget(target);
   if (element === null) return false;
-  if (element.closest('button, a, input, textarea, select') !== null) return true;
+  if (element.closest(CONTROL_SELECTOR) !== null) return true;
   return isContentEditableElement(element);
 }
 
@@ -166,6 +179,7 @@ export function Canvas({
 }: CanvasProps): ReactElement {
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
   const pointersRef = useRef(new Map<number, TrackedPointer>());
   const gestureRef = useRef<Gesture>({ kind: 'idle' });
   const suppressClickRef = useRef(false);
@@ -317,12 +331,41 @@ export function Canvas({
     if (zoom !== null) onCameraChangeRef.current({ type: 'enter', target: zoom });
   }
 
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    if (layer === null) return;
+    const nodes = layer.querySelectorAll<HTMLElement>(
+      '[data-member-id]:not([tabindex]), [data-zoom-target]:not([tabindex])',
+    );
+    for (const node of nodes) {
+      if (node.matches('button, a[href], input, textarea, select')) continue;
+      node.setAttribute('tabindex', '0');
+    }
+  });
+
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== 'Escape') return;
     if (event.defaultPrevented) return;
     if (isEditableTarget(event.target)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onCameraChangeRef.current({ type: 'up' });
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (isControlTarget(event.target)) return;
+    const target = selectTargetFrom(event.target);
+    if (target === null) return;
     event.preventDefault();
-    onCameraChangeRef.current({ type: 'up' });
+    if (target.kind === 'member') {
+      if (event.key === 'Enter' && event.shiftKey) {
+        onOpenNotesRef.current(target.id);
+        return;
+      }
+      onSelectRef.current(target);
+      return;
+    }
+    onSelectRef.current(target);
+    onCameraChangeRef.current({ type: 'enter', target });
   }
 
   function emitZoomIn(): void {
@@ -367,6 +410,7 @@ export function Canvas({
         onDoubleClick={onDoubleClick}
       >
         <div
+          ref={layerRef}
           className="wb-canvas-layer"
           style={{
             transform: `translate(${String(camera.x)}px, ${String(camera.y)}px) scale(${String(camera.scale)})`,

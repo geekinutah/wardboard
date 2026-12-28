@@ -15,11 +15,11 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
         <header className="wb-phone-changes-header">
           <h1 className="wb-phone-changes-title">Changes</h1>
         </header>
-        <main className="wb-phone-changes-content">
+        <div className="wb-phone-changes-content">
           <p className="wb-phone-changes-current-note">
             Current is the baseline reference board and has no proposed changes.
           </p>
-        </main>
+        </div>
       </div>
     );
   }
@@ -31,7 +31,7 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
         <span className="wb-phone-changes-subtitle">{model.subtitle}</span>
       </header>
 
-      <main className="wb-phone-changes-content">
+      <div className="wb-phone-changes-content">
         {model.removedItems.length > 0 && (
           <section
             aria-labelledby="wb-phone-changes-removed-heading"
@@ -128,7 +128,7 @@ export function PhoneChanges({ model, onAccept, onReopen }: PhoneChangesProps): 
             )}
           </div>
         </details>
-      </main>
+      </div>
 
       <footer className="wb-phone-changes-footer">
         {model.status === 'draft' ? (

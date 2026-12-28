@@ -118,7 +118,7 @@ function OrganizationList({
     wardOverview(board, baseline).map((tile) => [tile.boardGroupId, tile.leaders]),
   );
   return (
-    <main className="wb-phone-board" aria-label="Organizations">
+    <section className="wb-phone-board" aria-label="Organizations">
       {rows.length === 0 ? (
         <p className="wb-phone-board-empty">No organizations.</p>
       ) : (
@@ -145,7 +145,7 @@ function OrganizationList({
           ))}
         </ul>
       )}
-    </main>
+    </section>
   );
 }
 

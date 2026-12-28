@@ -1,9 +1,49 @@
-import { useEffect, useId, useRef, useState, type ReactElement, type SubmitEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type SubmitEvent } from 'react';
 import { assertNever, type ProposalStatus } from '@wardboard/core';
 import { Button } from '../../design/Button.tsx';
 import { cx } from '../../design/cx.ts';
 import { formatImportDate } from './import-date.ts';
 import './proposals.css';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function focusableElements(container: HTMLElement): HTMLElement[] {
+  const all = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const checkedRadios = new Set<string>();
+  for (const el of all) {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '' && el.checked) {
+      checkedRadios.add(el.name);
+    }
+  }
+  return all.filter((el) => {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '') {
+      return !checkedRadios.has(el.name) || el.checked;
+    }
+    return true;
+  });
+}
+
+function trapDialogTab(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (event.key !== 'Tab' || container === null) return;
+  const focusable = focusableElements(container);
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (first === undefined || last === undefined) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 export type StartProposalSource =
   | { readonly kind: 'current' }
@@ -85,8 +125,10 @@ export function StartProposalDialog({
   const rationaleErrorId = `${idPrefix}-rationale-error`;
   const currentDetailId = `${idPrefix}-current-detail`;
   const radioName = `${idPrefix}-source`;
+  const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const pendingRef = useRef(false);
+  const mountedRef = useRef(true);
   const [name, setName] = useState('');
   const [rationale, setRationale] = useState('');
   const [source, setSource] = useState<StartProposalSource>(() => resolveSource(proposals, initialSource));
@@ -104,14 +146,31 @@ export function StartProposalDialog({
   const detail = currentDetail(importedAt);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     nameRef.current?.focus();
+    return () => {
+      if (previous !== null && previous.isConnected) {
+        previous.focus();
+      }
+    };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      trapDialogTab(event, dialogRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -120,14 +179,26 @@ export function StartProposalDialog({
   }, [onClose]);
 
   async function settle(request: CreateProposalRequest): Promise<void> {
-    const result = await onCreate(request);
-    if (result.ok) {
-      onClose();
-      return;
+    try {
+      const result = await onCreate(request);
+      if (result.ok) {
+        onClose();
+        return;
+      }
+      if (mountedRef.current) {
+        setAlert(`Could not create the proposal: ${result.message}`);
+      }
+    } catch (error: unknown) {
+      if (mountedRef.current) {
+        const message = error instanceof Error && error.message !== '' ? error.message : 'Something went wrong.';
+        setAlert(`Could not create the proposal: ${message}`);
+      }
+    } finally {
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setPending(false);
+      }
     }
-    setAlert(`Could not create the proposal: ${result.message}`);
-    pendingRef.current = false;
-    setPending(false);
   }
 
   function onSubmit(event: SubmitEvent<HTMLFormElement>): void {
@@ -155,7 +226,13 @@ export function StartProposalDialog({
 
   return (
     <div className="wb-start-proposal-backdrop">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="wb-start-proposal-dialog">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="wb-start-proposal-dialog"
+      >
         <h2 id={titleId} className="wb-start-proposal-title">
           Start a proposal
         </h2>

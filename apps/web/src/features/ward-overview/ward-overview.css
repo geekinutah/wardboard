@@ -55,6 +55,11 @@
   box-shadow: 0 0 0 2px var(--wb-accent-soft);
 }
 
+.wb-overview-tile:focus-visible {
+  outline: 2px solid var(--wb-accent-dark);
+  outline-offset: 2px;
+}
+
 .wb-overview-tile-header {
   display: flex;
   align-items: flex-start;

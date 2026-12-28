@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import {
   ONE_CALLING_GUIDANCE,
   type Board,
@@ -12,6 +12,46 @@ import { cx } from '../../design/cx.ts';
 import { joinLabel, lowerFirst, memberName, positionLabel, type CallingLabel } from './labels.ts';
 import type { DropOp } from './types.ts';
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function focusableElements(container: HTMLElement): HTMLElement[] {
+  const all = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const checkedRadios = new Set<string>();
+  for (const el of all) {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '' && el.checked) {
+      checkedRadios.add(el.name);
+    }
+  }
+  return all.filter((el) => {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '') {
+      return !checkedRadios.has(el.name) || el.checked;
+    }
+    return true;
+  });
+}
+
+function trapDialogTab(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (event.key !== 'Tab' || container === null) return;
+  const focusable = focusableElements(container);
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (first === undefined || last === undefined) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 interface ShellProps {
   readonly titleId: string;
   readonly onCancel: () => void;
@@ -20,17 +60,29 @@ interface ShellProps {
   readonly children: ReactNode;
 }
 
-/** Modal frame shared by the drop dialogs: backdrop, focus on open, Escape = Cancel. */
+/** Modal frame shared by the drop dialogs: backdrop, focus trap, focus restore, Escape = Cancel. */
 function DialogShell({ titleId, onCancel, initialFocus, className, children }: ShellProps): ReactElement {
-  useEffect(() => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     initialFocus.current?.focus();
+    return () => {
+      if (previous !== null && previous.isConnected) {
+        previous.focus();
+      }
+    };
   }, [initialFocus]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onCancel();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+        return;
+      }
+      trapDialogTab(event, dialogRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -40,7 +92,13 @@ function DialogShell({ titleId, onCancel, initialFocus, className, children }: S
 
   return (
     <div className="wb-dnd-backdrop">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx('wb-dnd-dialog', className)}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={cx('wb-dnd-dialog', className)}
+      >
         {children}
       </div>
     </div>

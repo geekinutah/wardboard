@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import * as core from '@wardboard/core';
 import {
   type AssignmentId,
   type Board,
@@ -13,6 +14,8 @@ import {
 } from '@wardboard/core';
 import { buildPreviewData } from '../../preview/data.ts';
 import { PhoneSearch, type PhoneSearchTarget } from './PhoneSearch.tsx';
+
+vi.mock('@wardboard/core', { spy: true });
 
 function testFixture() {
   const data = buildPreviewData({ steps: [] });
@@ -324,5 +327,27 @@ describe('PhoneSearch', () => {
     // Tai Demo is a youth member with no callings
     expect(screen.getByText('Tai Demo')).toBeInTheDocument();
     expect(screen.getByText('Youth · No calling')).toBeInTheDocument();
+  });
+
+  it('computes dugout at most once per render even when many people match', () => {
+    const { ward, activeBoard, allBoards } = testFixture();
+    const dugoutSpy = vi.mocked(core.dugout);
+    dugoutSpy.mockClear();
+
+    render(
+      <PhoneSearch
+        ward={ward}
+        activeBoard={activeBoard}
+        allBoards={allBoards}
+        editable={true}
+        initialQuery="a"
+        onSelectResult={vi.fn()}
+        onAddToDugout={vi.fn()}
+      />,
+    );
+
+    const rows = document.querySelectorAll('.wb-phone-search-row');
+    expect(rows.length).toBeGreaterThan(3);
+    expect(dugoutSpy.mock.calls.length).toBeLessThanOrEqual(1);
   });
 });

@@ -1,3 +1,4 @@
+import { useState, type ReactElement } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -295,5 +296,80 @@ describe('StartProposalDialog', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('traps Tab/Shift+Tab inside the dialog and restores focus on close', async () => {
+    const user = userEvent.setup();
+
+    function Harness(): ReactElement {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            Start proposal trigger
+          </button>
+          {open ? (
+            <StartProposalDialog
+              importedAt={IMPORTED_AT}
+              proposals={[spring, youth]}
+              onCreate={vi.fn(() => Promise.resolve({ ok: true as const }))}
+              onClose={() => {
+                setOpen(false);
+              }}
+            />
+          ) : null}
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Start proposal trigger' });
+    await user.click(trigger);
+
+    const currentRadio = screen.getByRole('radio', { name: 'Current' });
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+
+    // Create proposal is disabled while name is empty, so Cancel is the last focusable
+    cancelBtn.focus();
+    await user.tab();
+    expect(currentRadio).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(cancelBtn).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('unexpected onCreate rejection surfaces an alert and resets pending so user can retry', async () => {
+    const user = userEvent.setup();
+    const onCreate = vi
+      .fn<(request: CreateProposalRequest) => Promise<CreateProposalResult>>()
+      .mockRejectedValueOnce(new Error('connection dropped'))
+      .mockResolvedValueOnce({ ok: true });
+    const onClose = vi.fn();
+
+    renderDialog({ onCreate, onClose, proposals: [spring] });
+
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Retry plan');
+    await user.click(screen.getByRole('button', { name: 'Create proposal' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not create the proposal: connection dropped');
+    expect(onClose).not.toHaveBeenCalled();
+
+    const retryBtn = screen.getByRole('button', { name: 'Create proposal' });
+    expect(retryBtn).toBeEnabled();
+    await user.click(retryBtn);
+
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledTimes(2);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });

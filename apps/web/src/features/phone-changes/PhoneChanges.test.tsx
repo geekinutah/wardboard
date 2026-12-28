@@ -219,4 +219,27 @@ describe('PhoneChanges component', () => {
     expect(callingsDetails2).not.toHaveAttribute('open');
     expect(releasesDetails2).toHaveAttribute('open');
   });
+
+  it('does not render a nested main landmark for either proposal or current state', () => {
+    const { rerender } = render(<PhoneChanges model={null} onAccept={vi.fn()} />);
+    expect(screen.queryByRole('main')).not.toBeInTheDocument();
+
+    rerender(
+      <PhoneChanges
+        model={{
+          proposalName: 'Spring adjustments',
+          status: 'draft',
+          subtitle: 'Spring adjustments · net only',
+          removedItems: [],
+          callings: [],
+          releases: [],
+          positionChanges: [],
+          canAccept: true,
+          acceptBlockReason: null,
+        }}
+        onAccept={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('main')).not.toBeInTheDocument();
+  });
 });

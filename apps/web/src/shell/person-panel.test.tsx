@@ -437,4 +437,31 @@ describe('person-panel', () => {
       expect(screen.getByText('This person is not in the ward.')).toBeInTheDocument();
     });
   });
+
+  it('PersonPanel renders as an overlay without mutating the dugout column or injecting <style>, and double-clicking an org tile enters Level 2', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+
+    await openProposal(socket, user);
+
+    // Open inspector for Jay Storybook
+    await user.click(screen.getByText('Jay Storybook · Adult'));
+    const inspector = screen.getByRole('complementary', { name: 'Person: Jay Storybook' });
+    expect(inspector).toBeInTheDocument();
+
+    // Does not mutate #wb-editing-dugout or inject inline <style>
+    const dugoutEl = document.getElementById('wb-editing-dugout');
+    expect(dugoutEl?.querySelector('.shell-person-panel')).toBeNull();
+    const panel = document.querySelector('.shell-person-panel');
+    expect(panel).toBeInstanceOf(HTMLElement);
+    expect((panel as HTMLElement).style.position).toBe('fixed');
+    expect(panel?.querySelector('style')).toBeNull();
+
+    // Double-clicking an org tile while PersonPanel is open dismisses PersonPanel and enters Level 2
+    await user.dblClick(screen.getByRole('article', { name: 'Relief Society' }));
+    expect(screen.queryByRole('complementary', { name: /Person:/ })).not.toBeInTheDocument();
+    expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
+  });
 });

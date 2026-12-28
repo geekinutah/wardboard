@@ -13,7 +13,7 @@ import { Button } from '../../design/Button.tsx';
 import { avatarColor, initials } from '../../design/person.ts';
 import { ApprovalDialog, DropDialog, SecondCallingDialog, type ApprovalEntry, type DropChoice } from './dialogs.tsx';
 import { destinationLabel, memberName, positionLabel } from './labels.ts';
-import { dropContext, preflight, resolveDrop, runDropOp, type Preflight } from './resolve.ts';
+import { dropContext, friendlyDropError, preflight, resolveDrop, runDropOp, type Preflight } from './resolve.ts';
 import type { DragSource, DropOp, DropTarget } from './types.ts';
 import './dnd.css';
 
@@ -50,7 +50,12 @@ interface Press {
 interface Hover {
   readonly el: Element;
   readonly target: DropTarget;
-  readonly valid: boolean;
+  readonly state: 'valid' | 'invalid';
+}
+
+interface Highlight {
+  readonly box: Box;
+  readonly state: 'valid' | 'invalid';
 }
 
 interface Ghost {
@@ -156,7 +161,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
   const suppressClickRef = useRef(false);
   const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
-  const [highlight, setHighlight] = useState<Box | null>(null);
+  const [highlight, setHighlight] = useState<Highlight | null>(null);
   const [alert, setAlert] = useState<string | null>(null);
   const [flow, setFlow] = useState<Flow | null>(null);
 
@@ -202,6 +207,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
     detachRef.current = null;
     clearZoom();
     hoverRef.current?.el.removeAttribute('data-drop-active');
+    hoverRef.current?.el.removeAttribute('data-drop-invalid');
     hoverRef.current = null;
     pressRef.current?.sourceEl.removeAttribute('data-dragging');
     pressRef.current = null;
@@ -226,20 +232,25 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
     const previous = hoverRef.current;
     if (found?.el !== previous?.el) {
       previous?.el.removeAttribute('data-drop-active');
+      previous?.el.removeAttribute('data-drop-invalid');
       const press = pressRef.current;
       if (found === null || press === null) {
         hoverRef.current = null;
       } else {
         const plan = resolveDrop(latest.current.board, latest.current.ward, press.source, found.target);
-        const valid = plan.kind !== 'none';
-        if (valid) {
+        if (plan.kind === 'none') {
+          hoverRef.current = null;
+        } else if (plan.kind === 'blocked') {
+          found.el.setAttribute('data-drop-invalid', 'true');
+          hoverRef.current = { el: found.el, target: found.target, state: 'invalid' };
+        } else {
           found.el.setAttribute('data-drop-active', 'true');
+          hoverRef.current = { el: found.el, target: found.target, state: 'valid' };
         }
-        hoverRef.current = { el: found.el, target: found.target, valid };
       }
     }
     const hover = hoverRef.current;
-    setHighlight(hover !== null && hover.valid ? boxOf(hover.el) : null);
+    setHighlight(hover !== null ? { box: boxOf(hover.el), state: hover.state } : null);
 
     const value = zoomTargetAt(surface, under);
     if (value !== zoomRef.current.value) {
@@ -298,7 +309,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
       const trial = runDropOp(current.board, dropContext(current.board, current.ward), op);
       if (!trial.ok) {
         setFlow(null);
-        setAlert(trial.error.message);
+        setAlert(friendlyDropError(current.board, current.ward, op, trial.error));
         return;
       }
     }
@@ -438,8 +449,8 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
         break;
       case 'second': {
         const notice = flow.pre.secondCalling;
-        const destination = destinationLabel(board, flow.op);
-        if (notice !== null && destination !== null) {
+        const destination = destinationLabel(board, flow.op) ?? { group: '', title: 'this calling' };
+        if (notice !== null) {
           dialog = (
             <SecondCallingDialog
               key="second"
@@ -484,11 +495,22 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
       <div className="wb-dnd-layer">
         {highlight === null ? null : (
           <div
-            className="wb-dnd-highlight"
+            className={
+              highlight.state === 'invalid'
+                ? 'wb-dnd-highlight wb-dnd-highlight-invalid'
+                : 'wb-dnd-highlight'
+            }
             aria-hidden="true"
-            style={{ left: highlight.left, top: highlight.top, width: highlight.width, height: highlight.height }}
+            style={{
+              left: highlight.box.left,
+              top: highlight.box.top,
+              width: highlight.box.width,
+              height: highlight.box.height,
+            }}
           >
-            <span className="wb-dnd-highlight-label">Drop here</span>
+            <span className="wb-dnd-highlight-label">
+              {highlight.state === 'invalid' ? "Can't drop" : 'Drop here'}
+            </span>
           </div>
         )}
         {ghost === null ? null : (

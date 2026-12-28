@@ -11,9 +11,34 @@ export interface NotesDialogProps {
   readonly onClose: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function trapDialogTab(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (event.key !== 'Tab' || container === null) return;
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (first === undefined || last === undefined) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): ReactElement {
   const headingId = useId();
   const fieldId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingRef = useRef(false);
   const [value, setValue] = useState(member.note ?? '');
@@ -21,16 +46,27 @@ export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): Reac
   const [failure, setFailure] = useState<string | null>(null);
 
   useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     fieldRef.current?.focus();
+    return () => {
+      if (previous !== null && previous.isConnected) {
+        previous.focus();
+      }
+    };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (pendingRef.current) {
+          return;
+        }
+        onClose();
         return;
       }
-      event.preventDefault();
-      onClose();
+      trapDialogTab(event, dialogRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -63,7 +99,9 @@ export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): Reac
         pendingRef.current = false;
         setPending(false);
       },
-      () => {
+      (error: unknown) => {
+        const message = error instanceof Error && error.message !== '' ? error.message : 'Something went wrong.';
+        setFailure(message);
         pendingRef.current = false;
         setPending(false);
       },
@@ -72,7 +110,13 @@ export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): Reac
 
   return (
     <div className="wb-notes-backdrop">
-      <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="wb-notes-dialog">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        className="wb-notes-dialog"
+      >
         <h2 id={headingId} className="wb-notes-title">{`Notes · ${member.name}`}</h2>
         <p className="wb-notes-shared">
           Notes are shared across Current and every proposal. They never appear on the TV or in search.
@@ -86,7 +130,6 @@ export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): Reac
             ref={fieldRef}
             className="wb-notes-input"
             value={value}
-            autoFocus
             onChange={(event) => {
               setValue(event.target.value);
             }}
@@ -101,7 +144,7 @@ export function NotesDialog({ member, onSave, onClose }: NotesDialogProps): Reac
           <Button type="button" variant="primary" disabled={saveDisabled} onClick={submit}>
             {pending ? 'Saving…' : 'Save'}
           </Button>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
         </div>

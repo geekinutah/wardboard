@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import {
   dugout,
   search,
@@ -99,6 +99,11 @@ export function PhoneSearch({
       filters: activeFilters,
     },
     ward,
+  );
+
+  const activeDugoutIds = useMemo(
+    () => new Set(dugout(activeBoard, ward).map((entry) => entry.memberId)),
+    [activeBoard, ward],
   );
 
   const isQueryEmpty = query.trim() === '';
@@ -261,7 +266,7 @@ export function PhoneSearch({
 
                 const inActiveDugout =
                   person.dugout.some((d) => d.boardId === activeBoard.id) ||
-                  dugout(activeBoard, ward).some((d) => d.memberId === person.memberId);
+                  activeDugoutIds.has(person.memberId);
 
                 return (
                   <div key={person.memberId} className="wb-phone-search-row">

@@ -1,11 +1,9 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
-  useState,
+  type CSSProperties,
   type ReactElement,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { memberId, type Board, type MemberId, type Ward } from '@wardboard/core';
 import { Button } from '../design/Button.tsx';
 import { NotesDialog, type NoteSaveResult } from '../features/person/NotesDialog.tsx';
@@ -28,6 +26,34 @@ export interface PersonPanelProps {
   readonly onSelectMember: (memberId: string) => void;
 }
 
+const PANEL_STYLE: CSSProperties = {
+  position: 'fixed',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  zIndex: 25,
+  width: 'min(360px, 100vw)',
+  overflowY: 'auto',
+  boxSizing: 'border-box',
+  background: 'var(--wb-surface)',
+  borderLeft: '1px solid var(--wb-line)',
+  boxShadow: '-8px 0 24px rgb(24 33 43 / 12%)',
+};
+
+const PANEL_BAR_STYLE: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'flex-end',
+  padding: '12px 16px 0 16px',
+};
+
+const INSPECTOR_WRAP_STYLE: CSSProperties = {
+  marginLeft: '-1px',
+};
+
+const PHOTO_WRAP_STYLE: CSSProperties = {
+  padding: '12px 16px 16px 16px',
+};
+
 export function PersonPanel({
   board,
   ward,
@@ -41,25 +67,6 @@ export function PersonPanel({
 }: PersonPanelProps): ReactElement | null {
   const client = useSyncClient();
   const { send, me } = useSync();
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
-
-  useLayoutEffect(() => {
-    const dugout = document.getElementById('wb-editing-dugout');
-    if (dugout === null) return;
-
-    let panel = dugout.querySelector<HTMLDivElement>(':scope > .shell-person-panel');
-    if (panel === null) {
-      panel = document.createElement('div');
-      panel.className = 'shell-person-panel';
-      dugout.prepend(panel);
-    }
-    setContainer(panel);
-
-    return () => {
-      panel.remove();
-      setContainer(null);
-    };
-  }, []);
 
   useEffect(() => {
     function findMemberId(target: EventTarget | null): string | null {
@@ -136,72 +143,51 @@ export function PersonPanel({
     ? ward.members[memberId(selectedMemberId)]
     : undefined;
 
-  const inspectorContent = (
-    <div className="shell-person-panel-inner">
-      <style>{`
-        .shell-person-panel {
-          border-bottom: 1px solid var(--wb-line);
-          background: var(--wb-surface);
-        }
-        .shell-person-panel .wb-person-inspector {
-          border-left: 0;
-          width: 100%;
-          padding-top: 10px;
-        }
-        .shell-person-photo {
-          padding: 12px 16px 16px 16px;
-        }
-        .shell-person-panel-bar {
-          display: flex;
-          justify-content: flex-end;
-          padding: 12px 16px 0 16px;
-        }
-      `}</style>
-      <div className="shell-person-panel-bar">
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={onClearSelection}
-          style={{ minWidth: 44, minHeight: 44 }}
-        >
-          Close
-        </Button>
-      </div>
-      <PersonInspector
-        board={board}
-        ward={ward}
-        memberId={memberId(selectedMemberId)}
-        readOnly={readOnly}
-        onOpenNotes={(id) => {
-          onOpenNotes(id);
-        }}
-        onAddToDugout={(id: MemberId) => {
-          void send('addToDugout', { memberId: id });
-        }}
-      />
-      <MemberTagsSection ward={ward} memberId={selectedMemberId} />
-      {selectedMember === undefined || me === null ? null : (
-        <div className="shell-person-photo">
-          <PhotoUpload
-            key={selectedMember.id}
-            member={{ id: selectedMember.id, name: selectedMember.name, photoRef: selectedMember.photoRef }}
-            currentUrl={selectedMember.photoRef === null ? null : photoUrl(selectedMember.photoRef)}
-            upload={uploadPhoto}
-            assign={async (id, ref) => {
-              const result = await assignPhoto(client, id, ref);
-              if (!result.ok) throw new Error(result.message);
-            }}
-          />
-        </div>
-      )}
-    </div>
-  );
-
-  const dugout = typeof document !== 'undefined' ? document.getElementById('wb-editing-dugout') : null;
-
   return (
     <>
-      {container !== null ? createPortal(inspectorContent, container) : dugout === null ? inspectorContent : null}
+      <div className="shell-person-panel" style={PANEL_STYLE}>
+        <div className="shell-person-panel-inner">
+          <div className="shell-person-panel-bar" style={PANEL_BAR_STYLE}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={onClearSelection}
+              style={{ minWidth: 44, minHeight: 44 }}
+            >
+              Close
+            </Button>
+          </div>
+          <div style={INSPECTOR_WRAP_STYLE}>
+            <PersonInspector
+              board={board}
+              ward={ward}
+              memberId={memberId(selectedMemberId)}
+              readOnly={readOnly}
+              onOpenNotes={(id) => {
+                onOpenNotes(id);
+              }}
+              onAddToDugout={(id: MemberId) => {
+                void send('addToDugout', { memberId: id });
+              }}
+            />
+          </div>
+          <MemberTagsSection ward={ward} memberId={selectedMemberId} />
+          {selectedMember === undefined || me === null ? null : (
+            <div className="shell-person-photo" style={PHOTO_WRAP_STYLE}>
+              <PhotoUpload
+                key={selectedMember.id}
+                member={{ id: selectedMember.id, name: selectedMember.name, photoRef: selectedMember.photoRef }}
+                currentUrl={selectedMember.photoRef === null ? null : photoUrl(selectedMember.photoRef)}
+                upload={uploadPhoto}
+                assign={async (id, ref) => {
+                  const result = await assignPhoto(client, id, ref);
+                  if (!result.ok) throw new Error(result.message);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
       {notesDialogElement}
     </>
   );

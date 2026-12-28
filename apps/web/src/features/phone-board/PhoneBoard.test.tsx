@@ -128,7 +128,8 @@ describe('PhoneBoard', () => {
     });
     expect(screen.getByRole('heading', { level: 1, name: 'Primary' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Board' }));
-    expect(screen.getByRole('main', { name: 'Organizations' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Organizations' })).toBeInTheDocument();
+    expect(screen.queryByRole('main')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: 'Primary' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Primary,/ })).toBeInTheDocument();
   });

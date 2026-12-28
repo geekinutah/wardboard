@@ -7,6 +7,11 @@
   cursor: grab;
 }
 
+/* Disabled surfaces (Current, Accepted, phone layouts): always preserve native scrolling. */
+.wb-dnd-surface[data-dnd-enabled='false'] [data-member-id] {
+  touch-action: auto;
+}
+
 /* While dragging: no text selection anywhere, grabbing cursor. */
 .wb-dnd-dragging,
 .wb-dnd-dragging * {
@@ -26,6 +31,13 @@
   background-color: var(--wb-accent-soft);
 }
 
+.wb-dnd-surface [data-drop-invalid='true'] {
+  outline: 2px dashed var(--wb-vacancy-border);
+  outline-offset: 2px;
+  border-radius: 8px;
+  background-color: var(--wb-vacancy-fill);
+}
+
 .wb-dnd-highlight {
   position: fixed;
   z-index: 40;
@@ -35,11 +47,16 @@
   pointer-events: none;
 }
 
+.wb-dnd-highlight-invalid {
+  border-color: var(--wb-vacancy-border);
+}
+
+/* Sits on the bottom-right edge so it clears both top-left role labels and the drag ghost above the pointer. */
 .wb-dnd-highlight-label {
   position: absolute;
-  top: 0;
-  left: 8px;
-  transform: translateY(-50%);
+  bottom: 0;
+  right: 8px;
+  transform: translateY(50%);
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--wb-accent);
@@ -49,6 +66,11 @@
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
+}
+
+.wb-dnd-highlight-invalid .wb-dnd-highlight-label {
+  background: var(--wb-vacancy-text);
+  color: var(--wb-surface);
 }
 
 /* The ghost sits above and to the right of the pointer so it never covers the target under it. */

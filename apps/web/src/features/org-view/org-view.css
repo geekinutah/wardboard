@@ -104,6 +104,12 @@
   min-width: 0;
 }
 
+.wb-org-card-wrapper:focus-visible {
+  outline: 2px solid var(--wb-accent-dark, #123e47);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
 .wb-org-groups-list {
   display: flex;
   flex-direction: column;
@@ -124,6 +130,11 @@
   min-width: 0;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.wb-org-group-row:focus-visible {
+  outline: 2px solid var(--wb-accent-dark, #123e47);
+  outline-offset: 2px;
 }
 
 .wb-org-group-row:hover {

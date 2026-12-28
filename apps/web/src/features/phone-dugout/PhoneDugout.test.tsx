@@ -153,6 +153,15 @@ describe('PhoneDugout', () => {
 
     expect(screen.queryByRole('button', { name: `Place ${jay.name}` })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Place/ })).not.toBeInTheDocument();
+
+    // When read-only, rows stay interactive for profile inspection and avatars are aria-hidden
+    const inspectJayBtn = screen.getByRole('button', { name: jay.name });
+    expect(inspectJayBtn).toBeInTheDocument();
+    const avatar = inspectJayBtn.querySelector('.wb-phone-dugout-avatar');
+    expect(avatar).toHaveAttribute('aria-hidden', 'true');
+    await user.click(inspectJayBtn);
+    expect(onPlaceMember).toHaveBeenCalledTimes(2);
+    expect(onPlaceMember).toHaveBeenLastCalledWith(jay.id);
   });
 
   it('handles empty dugout and explicit member with no callings', () => {

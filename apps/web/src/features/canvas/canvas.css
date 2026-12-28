@@ -62,6 +62,13 @@
   transition: transform 150ms;
 }
 
+.wb-canvas-layer [data-member-id]:focus-visible,
+.wb-canvas-layer [data-zoom-target]:focus-visible {
+  outline: 2px solid var(--wb-accent-dark);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wb-canvas-layer {
     transition: none;

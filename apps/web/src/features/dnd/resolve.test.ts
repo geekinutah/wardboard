@@ -230,7 +230,7 @@ describe('resolveDrop', () => {
     const disabled = withAssignmentDisabled(f.board, f.ward, f.ssSecretary);
     expect(resolveDrop(disabled, f.ward, source, { kind: 'position', positionId: f.ssSecretaryVacancy })).toEqual({
       kind: 'blocked',
-      message: `assignment ${f.ssSecretary} is disabled`,
+      message: 'Secretary is turned off on this board.',
     });
   });
 
@@ -289,7 +289,7 @@ describe('resolveDrop', () => {
       positionId: f.ssSecretaryVacancy,
     });
     expect(plan.kind).toBe('blocked');
-    expect(plan).toEqual({ kind: 'blocked', message: `board ${current.id} is current and cannot be edited` });
+    expect(plan).toEqual({ kind: 'blocked', message: "This board is read-only and can't be edited." });
   });
 });
 

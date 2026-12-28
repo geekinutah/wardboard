@@ -1,3 +1,4 @@
+import { useState, type ReactElement } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -87,5 +88,65 @@ describe('PhotoCompareDialog', () => {
       }
       view.unmount();
     }
+  });
+
+  it('moves focus in on open, traps Tab/Shift+Tab, closes on Escape, and restores focus', async () => {
+    const user = userEvent.setup();
+    const onCancelImport = vi.fn();
+
+    function Harness(): ReactElement {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            Open compare
+          </button>
+          {open ? (
+            <PhotoCompareDialog
+              memberName="Ada Fictional"
+              currentUrl="data:image/svg+xml,current"
+              incomingUrl="data:image/svg+xml,incoming"
+              sourceLabel="Directory import"
+              index={1}
+              total={2}
+              skippedHousehold={0}
+              onKeepCurrent={vi.fn()}
+              onUseNew={vi.fn()}
+              onCancelImport={() => {
+                onCancelImport();
+                setOpen(false);
+              }}
+            />
+          ) : null}
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Open compare' });
+    await user.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: "Replace Ada Fictional's photo?" });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel import' });
+    const useNewBtn = screen.getByRole('button', { name: 'Use New Photo' });
+
+    useNewBtn.focus();
+    await user.tab();
+    expect(cancelBtn).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(useNewBtn).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(onCancelImport).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

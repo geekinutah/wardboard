@@ -187,9 +187,18 @@ export function PhoneDugout({
             }
 
             return (
-              <article key={entry.memberId} className="wb-phone-dugout-row">
+              <button
+                key={entry.memberId}
+                type="button"
+                className="wb-phone-dugout-row"
+                aria-label={name}
+                onClick={() => {
+                  onPlaceMember(entry.memberId);
+                }}
+              >
                 <span
                   className="wb-phone-dugout-avatar"
+                  aria-hidden="true"
                   style={{ backgroundColor: color }}
                 >
                   {initial}
@@ -200,7 +209,7 @@ export function PhoneDugout({
                   </span>
                   <span className="wb-phone-dugout-sub">{subtitle}</span>
                 </span>
-              </article>
+              </button>
             );
           })
         )}

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addToDugout,
@@ -17,6 +18,7 @@ import {
 import { buildFixtureProposal, buildFixtureWard } from '@wardboard/core/fixtures';
 import { DugoutPanel } from '../dugout/DugoutPanel.tsx';
 import { GroupDetail } from '../group-view/GroupDetail.tsx';
+import * as labels from './labels.ts';
 import { DndSurface } from './DndSurface.tsx';
 import type { DropOp } from './types.ts';
 
@@ -452,15 +454,27 @@ describe('DndSurface', () => {
     ]);
   });
 
-  it('blocked drop shows an alert and commits nothing', () => {
+  it('blocked drop shows a friendly alert and commits nothing', () => {
     const f = setup({ include: 'Jo Testwell' });
     const { onCommit } = renderSurface(f);
     const jo = memberId(f.ward, 'Jo Testwell');
     const rsTeacher = assignmentId(f.board, 'Relief Society Teachers', 'Relief Society Teacher');
+    const target = slot(vacancy(f.board, rsTeacher));
 
-    drag(dugoutRow(jo), slot(vacancy(f.board, rsTeacher)));
+    // Hovering a blocked target shows the can't-drop indicator instead of Drop here
+    press(dugoutRow(jo));
+    moveOver(target, 140, 160);
+    expect(target).toHaveAttribute('data-drop-invalid', 'true');
+    expect(target).not.toHaveAttribute('data-drop-active');
+    expect(screen.getByText("Can't drop")).toBeInTheDocument();
+    expect(screen.queryByText('Drop here')).toBeNull();
+    release(target, 140, 160);
+    expect(target).not.toHaveAttribute('data-drop-invalid');
+
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent(`Can't drop here: member ${jo} is already in list ${rsTeacher}`);
+    expect(alert).toHaveTextContent("Can't drop here: Jo Testwell is already in Relief Society Teacher.");
+    expect(alert.textContent).not.toContain(jo);
+    expect(alert.textContent).not.toContain(rsTeacher);
     expect(onCommit).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
 
@@ -656,6 +670,57 @@ describe('DndSurface', () => {
     expect(screen.getByRole('dialog', { name: 'Second Counselor is filled' })).toBeInTheDocument();
 
     rerenderSurface(f, { readOnly: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('DropDialog traps Tab/Shift+Tab and restores focus on close', async () => {
+    const user = userEvent.setup();
+    const f = setup();
+    renderSurface(f);
+    const gwen = memberId(f.ward, 'Gwen Imaginary');
+    const hana = memberId(f.ward, 'Hana Madeup');
+    const gwenPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'First Counselor'), gwen);
+    const hanaPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'Second Counselor'), hana);
+
+    const priorFocus = document.createElement('button');
+    priorFocus.textContent = 'Prior focus';
+    document.body.appendChild(priorFocus);
+    priorFocus.focus();
+    expect(priorFocus).toHaveFocus();
+
+    drag(slot(gwenPos), slot(hanaPos));
+    const dialog = screen.getByRole('dialog', { name: 'Second Counselor is filled' });
+    const swapRadio = within(dialog).getByRole('radio', { name: /^Swap/ });
+    const swapBtn = within(dialog).getByRole('button', { name: 'Swap' });
+
+    expect(swapRadio).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(swapBtn).toHaveFocus();
+
+    await user.tab();
+    expect(swapRadio).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(priorFocus).toHaveFocus();
+    priorFocus.remove();
+  });
+
+  it('null destinationLabel in second-calling step falls back cleanly instead of locking out drags', () => {
+    const f = setup();
+    const { onCommit } = renderSurface(f);
+    const kai = memberId(f.ward, 'Kai Fictional');
+    const rsTeacher = assignmentId(f.board, 'Relief Society Teachers', 'Relief Society Teacher');
+    const kaiCard = card(`[aria-label="Out-of-Unit"] [data-member-id="${kai}"]`);
+
+    const labelSpy = vi.spyOn(labels, 'destinationLabel').mockReturnValueOnce(null);
+    drag(kaiCard, slot(vacancy(f.board, rsTeacher)));
+    labelSpy.mockRestore();
+
+    const dialog = screen.getByRole('dialog', { name: 'Give Kai Fictional a second calling?' });
+    expect(within(dialog).getByText('Adding this calling')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onCommit).not.toHaveBeenCalled();
   });

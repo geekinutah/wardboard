@@ -37,7 +37,7 @@ test('phone board preview', async ({ page }, testInfo) => {
     await document.fonts.ready;
   });
 
-  const list = page.getByRole('main', { name: 'Organizations' });
+  const list = page.getByRole('region', { name: 'Organizations' });
   await expect(list).toBeVisible();
   const primary = list.getByRole('button', { name: /^Primary,/ });
   await expect(primary).toBeVisible();

@@ -90,15 +90,7 @@ export function CallingTagsPanel({
   const names = matching.map((id) => ward.members[id]?.name ?? id);
 
   return (
-    <section
-      className="shell-calling-tags"
-      aria-labelledby={headingId}
-      // The canvas takes focus on a press outside a control. That would blur the
-      // tag picker and close it before its option is chosen, so presses stay here.
-      onPointerDown={(event) => {
-        event.stopPropagation();
-      }}
-    >
+    <section className="shell-calling-tags" aria-labelledby={headingId}>
       <div className="shell-calling-tags-head">
         <h2 id={headingId} className="shell-calling-tags-title">
           Calling tags

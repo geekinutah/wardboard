@@ -519,4 +519,103 @@ describe('Canvas', () => {
       target: null,
     });
   });
+
+  it('pointerdown inside a transient picker option/listbox/combobox/switch/dialog does not steal focus', () => {
+    render(
+      <Canvas
+        camera={LEVEL_3}
+        onCameraChange={() => undefined}
+        onSelect={() => undefined}
+        onOpenNotes={() => undefined}
+        selection={null}
+        renderLevel={() => (
+          <div>
+            <input role="combobox" aria-label="Add a tag" aria-expanded="true" />
+            <ul role="listbox" aria-label="Tag suggestions">
+              <li role="option" aria-selected="false">
+                Weekday availability
+              </li>
+            </ul>
+            <div role="switch" aria-checked="false" tabIndex={0}>
+              Needs approval
+            </div>
+            <div role="dialog" aria-label="Inner dialog">
+              <p>Dialog body</p>
+            </div>
+          </div>
+        )}
+      />,
+    );
+
+    const combobox = screen.getByRole('combobox', { name: 'Add a tag' });
+    combobox.focus();
+    expect(combobox).toHaveFocus();
+
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'Weekday availability' }), {
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
+    expect(combobox).toHaveFocus();
+
+    fireEvent.pointerDown(screen.getByRole('switch', { name: 'Needs approval' }), {
+      button: 0,
+      pointerId: 2,
+      pointerType: 'mouse',
+    });
+    expect(combobox).toHaveFocus();
+
+    fireEvent.pointerDown(screen.getByText('Dialog body'), {
+      button: 0,
+      pointerId: 3,
+      pointerType: 'mouse',
+    });
+    expect(combobox).toHaveFocus();
+  });
+
+  it('Enter and Space activate focused zoom targets and member cards; level 3 cards get tabIndex 0', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn<(target: SelectTarget) => void>();
+    const onCameraChange = vi.fn<(action: CameraAction) => void>();
+
+    render(
+      <Canvas
+        camera={INITIAL_CAMERA}
+        onCameraChange={onCameraChange}
+        onSelect={onSelect}
+        onOpenNotes={() => undefined}
+        selection={null}
+        renderLevel={() => (
+          <div>
+            <article data-zoom-target="org:primary" tabIndex={0}>
+              Primary
+            </article>
+            <div data-member-id="ada-fictional">Ada Fictional</div>
+          </div>
+        )}
+      />,
+    );
+
+    const primaryTile = screen.getByText('Primary');
+    primaryTile.focus();
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'org', id: 'primary' });
+    expect(onCameraChange).toHaveBeenCalledWith({ type: 'enter', target: { kind: 'org', id: 'primary' } });
+
+    onSelect.mockClear();
+    onCameraChange.mockClear();
+    primaryTile.focus();
+    await user.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'org', id: 'primary' });
+    expect(onCameraChange).toHaveBeenCalledWith({ type: 'enter', target: { kind: 'org', id: 'primary' } });
+
+    onSelect.mockClear();
+    onCameraChange.mockClear();
+    const memberCard = screen.getByText('Ada Fictional');
+    expect(memberCard).toHaveAttribute('tabindex', '0');
+    memberCard.focus();
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'member', id: 'ada-fictional' });
+    expect(onCameraChange).not.toHaveBeenCalled();
+  });
 });

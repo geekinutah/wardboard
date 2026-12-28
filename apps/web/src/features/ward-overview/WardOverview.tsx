@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import { wardOverview, type Board, type BoardGroupId, type OverviewLeader, type Ward } from '@wardboard/core';
 import { Chip } from '../../design/Chip.tsx';
 import { avatarColor, displayName, initials } from '../../design/person.ts';
@@ -83,7 +83,7 @@ function LeaderSlot({ leader, ward }: { leader: OverviewLeader; ward: Ward }): R
 }
 
 export function WardOverview({ board, ward, baseline, selectedId }: WardOverviewProps): ReactElement {
-  const tiles = wardOverview(board, baseline);
+  const tiles = useMemo(() => wardOverview(board, baseline), [board, baseline]);
 
   if (tiles.length === 0) {
     return (
@@ -104,6 +104,7 @@ export function WardOverview({ board, ward, baseline, selectedId }: WardOverview
               className="wb-overview-tile"
               data-zoom-target={`org:${tile.boardGroupId}`}
               aria-label={tile.name}
+              tabIndex={0}
               {...(isSelected ? { 'aria-current': 'true' as const } : {})}
             >
               <div className="wb-overview-tile-header">

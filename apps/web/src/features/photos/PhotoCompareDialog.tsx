@@ -1,7 +1,31 @@
-import { useId, type ReactElement } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type ReactElement } from 'react';
 import { Button } from '../../design/Button.tsx';
 import { avatarColor, initials } from '../../design/person.ts';
 import './photos.css';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function trapDialogTab(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (event.key !== 'Tab' || container === null) return;
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (first === undefined || last === undefined) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 export type PhotoCompareDialogProps = {
   readonly memberName: string;
@@ -35,14 +59,48 @@ export function PhotoCompareDialog({
   onCancelImport,
 }: PhotoCompareDialogProps): ReactElement {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const keepCurrentRef = useRef<HTMLButtonElement>(null);
   const currentAlt = `Current portrait of ${memberName}`;
   const incomingAlt = `Incoming portrait of ${memberName}`;
   const skipped = householdSentence(skippedHousehold);
   const width = total <= 0 ? 0 : Math.round((Math.min(index, total) / total) * 100);
 
+  useLayoutEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    keepCurrentRef.current?.focus();
+    return () => {
+      if (previous !== null && previous.isConnected) {
+        previous.focus();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancelImport();
+        return;
+      }
+      trapDialogTab(event, dialogRef.current);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onCancelImport]);
+
   return (
     <div className="wb-photo-compare-backdrop">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="wb-photo-compare-dialog">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="wb-photo-compare-dialog"
+      >
         <div className="wb-photo-compare-heading">
           <h2 id={titleId} className="wb-photo-compare-title">{`Replace ${memberName}'s photo?`}</h2>
           <p className="wb-photo-compare-step">{`${sourceLabel} · ${String(index)} of ${String(total)}`}</p>
@@ -85,9 +143,14 @@ export function PhotoCompareDialog({
             Cancel import
           </Button>
           <div className="wb-photo-compare-actions-main">
-            <Button variant="secondary" onClick={onKeepCurrent}>
+            <button
+              ref={keepCurrentRef}
+              type="button"
+              className="wb-button wb-button-secondary"
+              onClick={onKeepCurrent}
+            >
               Keep Current
-            </Button>
+            </button>
             <Button variant="primary" onClick={onUseNew}>
               Use New Photo
             </Button>

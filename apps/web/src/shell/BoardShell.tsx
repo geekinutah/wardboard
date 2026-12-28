@@ -1,17 +1,42 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   diffBoards,
+  removedState,
   vacancies,
   type AddAssignmentRequest,
   type AddCallingGroupRequest,
   type Board,
+  type MemberId,
+  type Proposal,
+  type RemovedState,
+  type SetOversightRequest,
+  type Ward,
 } from '@wardboard/core';
 import type { ProposalSummary } from '@wardboard/server';
-import { Canvas, useCamera, type SelectTarget } from '../features/canvas/Canvas.tsx';
-import { cameraReducer, type Camera, type ZoomTarget } from '../features/canvas/camera.ts';
+import { Canvas, type SelectTarget } from '../features/canvas/Canvas.tsx';
+import {
+  cameraReducer,
+  INITIAL_CAMERA,
+  type Camera,
+  type CameraAction,
+  type ZoomTarget,
+} from '../features/canvas/camera.ts';
 import type { PresentationStatus } from '../features/presentation/Presentation.tsx';
 import { Button } from '../design/Button.tsx';
 import { RemovedSummary } from '../features/removed/RemovedSummary.tsx';
+import { removedRows, type RemovedRows } from '../features/removed/rows.ts';
 import { checkHealth, type HealthClient, type HealthState } from '../health.ts';
 import type { Me, ProposalView } from '../sync/protocol.ts';
 import { ConnectionIndicator, SyncBanner, useBaseline, useMe, useSync, useSyncClient } from '../sync/react.tsx';
@@ -19,7 +44,7 @@ import { EditingLayer, ShellSearch } from './EditingLayer.tsx';
 import { SummaryMode } from './SummaryMode.tsx';
 import { AcceptedMode } from './AcceptedMode.tsx';
 import { StartProposal, StartProposalTabButton } from './StartProposal.tsx';
-import { OUT_OF_UNIT_ID, renderBoardLevel, useCurrentBoard, useRemovedState } from './board-levels.tsx';
+import { OUT_OF_UNIT_ID, renderBoardLevel, useCurrentBoard } from './board-levels.tsx';
 import { PresentMode } from './PresentMode.tsx';
 import { SettingsLink } from './SettingsRoute.tsx';
 import { PersonPanel } from './PersonPanel.tsx';
@@ -99,15 +124,19 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
 
   const [health, setHealth] = useState<HealthState>('pending');
   const [presenting, setPresenting] = useState(false);
-  const [camera, dispatch] = useCamera();
-  const [selection, setSelection] = useState<ZoomTarget | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [notesMemberId, setNotesMemberId] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [acceptedOpen, setAcceptedOpen] = useState(false);
   const [startProposalOpen, setStartProposalOpen] = useState(false);
   const openedCurrent = useRef(false);
-  const fallbackKey = useRef<string | null>(null);
+  const savedCameraRef = useRef<Camera>(INITIAL_CAMERA);
+  const cameraDispatchRef = useRef<((action: CameraAction) => void) | null>(null);
+
+  const dispatchCamera = useCallback((action: CameraAction): void => {
+    savedCameraRef.current = cameraReducer(savedCameraRef.current, action);
+    cameraDispatchRef.current?.(action);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -134,56 +163,92 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
     void client.loadSettings();
   }, [client, presenting, status]);
 
-  const shown = board === null ? camera : safeCamera(board, camera);
+  const selectBoard = useCallback(
+    (nextBoardId: string): void => {
+      setAcceptedOpen(false);
+      if (nextBoardId === subscribedBoardId) return;
+      setSummaryOpen(false);
+      setSelectedMemberId(null);
+      setNotesMemberId(null);
+      dispatchCamera({ type: 'fit' });
+      open(nextBoardId);
+    },
+    [subscribedBoardId, dispatchCamera, open],
+  );
 
-  useLayoutEffect(() => {
-    if (board === null) return;
-    if (shown.level === camera.level) return;
-    // One step per commit. StrictMode runs this effect twice; clearing the
-    // key in cleanup would drop a second level.
-    const key = `${board.id}:${String(board.version)}:${String(camera.level)}:${camera.orgId ?? ''}:${camera.groupId ?? ''}`;
-    if (fallbackKey.current === key) return;
-    fallbackKey.current = key;
-    dispatch({ type: 'up' });
-  }, [board, camera, shown.level, dispatch]);
+  const onAddPosition = useCallback(
+    (request: AddAssignmentRequest): void => {
+      void send('addAssignment', request);
+    },
+    [send],
+  );
 
-  function selectBoard(nextBoardId: string): void {
-    setAcceptedOpen(false);
-    if (nextBoardId === subscribedBoardId) return;
-    setSummaryOpen(false);
-    setSelection(null);
-    setSelectedMemberId(null);
-    setNotesMemberId(null);
-    dispatch({ type: 'fit' });
-    open(nextBoardId);
-  }
+  const onAddGroup = useCallback(
+    (request: AddCallingGroupRequest): void => {
+      void send('addCallingGroup', request);
+    },
+    [send],
+  );
 
-  function onSelect(target: SelectTarget): void {
-    if (target.kind === 'member') {
-      setSelectedMemberId(target.id);
-      return;
-    }
-    setSelectedMemberId(null);
-    setSelection(target);
-  }
+  const onSetOversight = useCallback(
+    (request: SetOversightRequest): void => {
+      void send('setOversight', request);
+    },
+    [send],
+  );
 
-  function onAddPosition(request: AddAssignmentRequest): void {
-    void send('addAssignment', request);
-  }
+  const onAddToDugout = useCallback(
+    (id: MemberId): void => {
+      void send('addToDugout', { memberId: id });
+    },
+    [send],
+  );
 
-  function onAddGroup(request: AddCallingGroupRequest): void {
-    void send('addCallingGroup', request);
-  }
-
-  const proposals = boards === null ? [] : [...boards.proposals].sort(byTabOrder);
+  const proposals = useMemo(
+    () => (boards === null ? [] : [...boards.proposals].sort(byTabOrder)),
+    [boards],
+  );
   const readOnly = proposal === null || proposal.status === 'accepted';
-  const tabBoardIds = boards === null ? [] : [boards.current?.boardId ?? '', ...proposals.map((item) => item.boardId)];
+  const tabBoardIds = useMemo(
+    () => (boards === null ? [] : [boards.current?.boardId ?? '', ...proposals.map((item) => item.boardId)]),
+    [boards, proposals],
+  );
   const ready = board !== null && ward !== null;
   const presentTitle = proposal === null ? 'Current' : proposal.name;
   const presentStatus: PresentationStatus =
     proposal === null ? 'current' : proposal.status === 'accepted' ? 'accepted' : 'draft';
 
-  const { removed, summaryRows } = useRemovedState(proposal, baseline, board, ward, currentBoard);
+  const { removed, summaryRows } = useMemo<{
+    removed: RemovedState | undefined;
+    summaryRows: RemovedRows | null;
+  }>(() => {
+    if (
+      proposal === null ||
+      baseline === null ||
+      board === null ||
+      ward === null ||
+      currentBoard === null ||
+      currentBoard.kind !== 'current'
+    ) {
+      return { removed: undefined, summaryRows: null };
+    }
+    const fullProposal: Proposal = {
+      id: proposal.id,
+      name: proposal.name,
+      status: proposal.status,
+      rationale: proposal.rationale,
+      accepted: null,
+      tabOrder: 0,
+      createdAt: '',
+      updatedAt: '',
+      baseline,
+      board,
+    };
+    return {
+      removed: removedState(fullProposal, currentBoard, ward),
+      summaryRows: removedRows(fullProposal, currentBoard, ward),
+    };
+  }, [proposal, baseline, board, ward, currentBoard]);
 
   if (presenting && ready) {
     return (
@@ -255,7 +320,7 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
           tabBoardIds={tabBoardIds}
           readOnly={readOnly}
           onSelectBoard={selectBoard}
-          onCameraChange={dispatch}
+          onCameraChange={dispatchCamera}
         />
         {me === null ? null : (
           <p className="shell-account">
@@ -371,7 +436,7 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
                     baseline={baseline}
                     me={me}
                     readOnly={readOnly}
-                    onCameraChange={dispatch}
+                    onCameraChange={dispatchCamera}
                   >
                     <div
                       className="shell-canvas"
@@ -384,29 +449,20 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
                         setSelectedMemberId(null);
                       }}
                     >
-                      <Canvas
-                        camera={shown}
-                        onCameraChange={dispatch}
-                        onSelect={onSelect}
-                        onOpenNotes={(id) => {
-                          setNotesMemberId(id);
-                        }}
-                        selection={selection}
-                        renderLevel={(levelCamera) =>
-                          renderBoardLevel(levelCamera, {
-                            board,
-                            ward,
-                            baseline,
-                            selection,
-                            readOnly,
-                            removed,
-                            onAddPosition,
-                            onAddGroup,
-                            onSetOversight: (r) => void send('setOversight', r),
-                            onAddToDugout: (memberId) => void send('addToDugout', { memberId }),
-                            onCameraChange: dispatch,
-                          })
-                        }
+                      <BoardCanvas
+                        board={board}
+                        ward={ward}
+                        baseline={baseline}
+                        readOnly={readOnly}
+                        removed={removed}
+                        savedCameraRef={savedCameraRef}
+                        cameraDispatchRef={cameraDispatchRef}
+                        onSelectMember={setSelectedMemberId}
+                        onOpenNotes={setNotesMemberId}
+                        onAddPosition={onAddPosition}
+                        onAddGroup={onAddGroup}
+                        onSetOversight={onSetOversight}
+                        onAddToDugout={onAddToDugout}
                       />
                     </div>
                   </EditingLayer>
@@ -463,7 +519,139 @@ function StatusBadge({ proposal }: { proposal: ProposalView | null }): ReactElem
   return <span className="shell-badge shell-badge-proposed">PROPOSED</span>;
 }
 
-function Counts({
+function BoardCanvas({
+  board,
+  ward,
+  baseline,
+  readOnly,
+  removed,
+  savedCameraRef,
+  cameraDispatchRef,
+  onSelectMember,
+  onOpenNotes,
+  onAddPosition,
+  onAddGroup,
+  onSetOversight,
+  onAddToDugout,
+}: {
+  board: Board;
+  ward: Ward;
+  baseline: Board | null;
+  readOnly: boolean;
+  removed: RemovedState | undefined;
+  savedCameraRef: RefObject<Camera>;
+  cameraDispatchRef: RefObject<((action: CameraAction) => void) | null>;
+  onSelectMember: (id: string | null) => void;
+  onOpenNotes: (id: string) => void;
+  onAddPosition: (request: AddAssignmentRequest) => void;
+  onAddGroup: (request: AddCallingGroupRequest) => void;
+  onSetOversight: (request: SetOversightRequest) => void;
+  onAddToDugout: (memberId: MemberId) => void;
+}): ReactElement {
+  const [camera, dispatch] = useReducer(cameraReducer, undefined, () => savedCameraRef.current);
+  const [selection, setSelection] = useState<ZoomTarget | null>(null);
+  const fallbackKey = useRef<string | null>(null);
+  const prevBoardIdRef = useRef(board.id);
+
+  const handleCameraChange = useCallback(
+    (action: CameraAction): void => {
+      savedCameraRef.current = cameraReducer(savedCameraRef.current, action);
+      dispatch(action);
+    },
+    [savedCameraRef],
+  );
+
+  useLayoutEffect(() => {
+    cameraDispatchRef.current = dispatch;
+    return () => {
+      cameraDispatchRef.current = null;
+    };
+  }, [cameraDispatchRef, dispatch]);
+
+  useEffect(() => {
+    if (prevBoardIdRef.current !== board.id) {
+      prevBoardIdRef.current = board.id;
+      setSelection(null);
+    }
+  }, [board.id]);
+
+  const shown = safeCamera(board, camera);
+
+  useLayoutEffect(() => {
+    if (shown.level === camera.level) return;
+    // One step per commit. StrictMode runs this effect twice; clearing the
+    // key in cleanup would drop a second level.
+    const key = `${board.id}:${String(board.version)}:${String(camera.level)}:${camera.orgId ?? ''}:${camera.groupId ?? ''}`;
+    if (fallbackKey.current === key) return;
+    fallbackKey.current = key;
+    handleCameraChange({ type: 'up' });
+  }, [board, camera, shown.level, handleCameraChange]);
+
+  const onSelect = useCallback(
+    (target: SelectTarget): void => {
+      if (target.kind === 'member') {
+        onSelectMember(target.id);
+        return;
+      }
+      onSelectMember(null);
+      setSelection(target);
+    },
+    [onSelectMember],
+  );
+
+  // Key level rendering on structural level/org/group only so pan/zoom x/y/scale
+  // ticks do not recompute WardOverview/OrganizationView/GroupDetail.
+  const renderedLevel = useMemo(
+    () =>
+      renderBoardLevel(
+        { level: shown.level, orgId: shown.orgId, groupId: shown.groupId, scale: 1, x: 0, y: 0 },
+        {
+          board,
+          ward,
+          baseline,
+          selection,
+          readOnly,
+          removed,
+          onAddPosition,
+          onAddGroup,
+          onSetOversight,
+          onAddToDugout,
+          onCameraChange: handleCameraChange,
+        },
+      ),
+    [
+      shown.level,
+      shown.orgId,
+      shown.groupId,
+      board,
+      ward,
+      baseline,
+      selection,
+      readOnly,
+      removed,
+      onAddPosition,
+      onAddGroup,
+      onSetOversight,
+      onAddToDugout,
+      handleCameraChange,
+    ],
+  );
+
+  const renderLevel = useCallback(() => renderedLevel, [renderedLevel]);
+
+  return (
+    <Canvas
+      camera={shown}
+      onCameraChange={handleCameraChange}
+      onSelect={onSelect}
+      onOpenNotes={onOpenNotes}
+      selection={selection}
+      renderLevel={renderLevel}
+    />
+  );
+}
+
+const Counts = memo(function Counts({
   board,
   proposal,
   baseline,
@@ -472,8 +660,11 @@ function Counts({
   proposal: ProposalView | null;
   baseline: Board | null;
 }): ReactElement {
-  const vacant = vacancies(board).length;
-  const diff = proposal !== null && baseline !== null ? diffBoards(baseline, board) : null;
+  const vacant = useMemo(() => vacancies(board).length, [board]);
+  const diff = useMemo(
+    () => (proposal !== null && baseline !== null ? diffBoards(baseline, board) : null),
+    [proposal, baseline, board],
+  );
   return (
     <div className="shell-counts">
       {diff === null ? null : (
@@ -485,4 +676,4 @@ function Counts({
       <span className="shell-count shell-count-vacant">{`${String(vacant)} vacant positions`}</span>
     </div>
   );
-}
+});

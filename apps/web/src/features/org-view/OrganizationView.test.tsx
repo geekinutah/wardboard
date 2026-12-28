@@ -263,4 +263,30 @@ describe('<OrganizationView />', () => {
 
     expect(screen.queryByText('+ Proposed')).toBeNull();
   });
+
+  it('group rows and occupied leadership cards are keyboard-focusable with tabIndex 0', () => {
+    const data = buildPreviewData();
+    const rsId = findBoardGroupByKey(data.proposal.board, 'relief_society');
+
+    render(
+      <OrganizationView
+        board={data.proposal.board}
+        ward={data.ward}
+        baseline={data.proposal.baseline}
+        boardGroupId={rsId}
+      />,
+    );
+
+    const groupRows = document.querySelectorAll('[data-zoom-target^="group:"]');
+    expect(groupRows.length).toBeGreaterThan(0);
+    for (const row of groupRows) {
+      expect(row).toHaveAttribute('tabindex', '0');
+    }
+
+    const memberCards = document.querySelectorAll('.wb-org-card-wrapper[data-member-id]');
+    expect(memberCards.length).toBeGreaterThan(0);
+    for (const card of memberCards) {
+      expect(card).toHaveAttribute('tabindex', '0');
+    }
+  });
 });

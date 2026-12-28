@@ -225,4 +225,15 @@ describe('WardOverview', () => {
     expect(screen.queryByText(/\d+\s+proposed/)).toBeNull();
     expect(screen.queryByText('+ Proposed')).toBeNull();
   });
+
+  it('organization tiles are keyboard-focusable with tabIndex 0', () => {
+    const data = buildPreviewData();
+    render(<WardOverview board={data.proposal.board} ward={data.ward} baseline={data.proposal.baseline} />);
+
+    const tiles = document.querySelectorAll('[data-zoom-target^="org:"]');
+    expect(tiles.length).toBeGreaterThan(0);
+    for (const tile of tiles) {
+      expect(tile).toHaveAttribute('tabindex', '0');
+    }
+  });
 });
