@@ -4,6 +4,7 @@ import {
   addToList,
   boardId as brandBoard,
   callingsOf,
+  dugout,
   moveToDugout,
   placeInPosition,
   proposalId,
@@ -14,6 +15,7 @@ import {
   type MemberId,
   type OperationResult,
   type PositionId,
+  type Ward,
 } from '@wardboard/core';
 import type { ProposalSummary } from '@wardboard/server';
 import { act, render, screen, within } from '@testing-library/react';
@@ -937,5 +939,93 @@ describe('phone board editing', () => {
       </SyncProvider>,
     );
     expect(screen.getByRole('button', { name: /^Primary,/ })).toBeInTheDocument();
+  });
+
+  it('B-116: fill sheet on a list vacancy says everyone in the dugout is already in this list', async () => {
+    const user = userEvent.setup();
+    const primary = Object.values(draft.boardGroups).find((group) => group.name === 'Primary');
+    if (primary === undefined) throw new Error('missing Primary');
+
+    // Place every active dugout member into Nursery Leader so automatic dugout is empty,
+    // then add a fresh Nursery vacancy and explicitly include one Nursery Leader in the dugout.
+    let board: Board = draft;
+    const opCtx = ctx();
+    const initialDugout = dugout(board, ward);
+    expect(initialDugout.length).toBeGreaterThan(0);
+    for (const entry of initialDugout) {
+      board = expectOk(addToList(board, opCtx, { memberId: entry.memberId, from: null, assignmentId: NURSERY }));
+    }
+    board = expectOk(addListPosition(board, opCtx, { assignmentId: NURSERY }));
+    const firstInNursery = initialDugout[0]?.memberId;
+    if (firstInNursery === undefined) throw new Error('expected at least one dugout member');
+    board = expectOk(addToDugout(board, opCtx, { memberId: firstInNursery }));
+    expect(dugout(board, ward)).toHaveLength(1);
+
+    render(
+      <SyncProvider client={mount().client}>
+        <PhoneBoardEditing
+          board={board}
+          baseline={data.proposal.baseline}
+          ward={ward}
+          proposal={view('draft')}
+          me={{ login: 'ada@example.test', displayName: 'Ada Example', role: 'editor' }}
+          boardName={data.proposal.name}
+          initialScreen={{ kind: 'organization', boardGroupId: primary.id }}
+        />
+      </SyncProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Vacant, Nursery Leader' }));
+    const fill = screen.getByRole('dialog', { name: 'Fill Nursery Leader' });
+    expect(within(fill).getByText('Everyone in the dugout is already in this list.')).toBeInTheDocument();
+    expect(within(fill).queryByText('No one in the dugout.')).not.toBeInTheDocument();
+  });
+
+  it('B-116: fill sheet excludes removed members from dugoutCount and says no one in the dugout', async () => {
+    const user = userEvent.setup();
+    const primary = Object.values(draft.boardGroups).find((group) => group.name === 'Primary');
+    if (primary === undefined) throw new Error('missing Primary');
+
+    // Move every active dugout member into Nursery Leader, add a vacancy, and mark one
+    // explicitly included dugout member as removed so active non-removed dugout count is 0.
+    let board: Board = draft;
+    const opCtx = ctx();
+    const initialDugout = dugout(board, ward);
+    for (const entry of initialDugout) {
+      board = expectOk(addToList(board, opCtx, { memberId: entry.memberId, from: null, assignmentId: NURSERY }));
+    }
+    board = expectOk(addListPosition(board, opCtx, { assignmentId: NURSERY }));
+    const removedMemberId = initialDugout[0]?.memberId;
+    if (removedMemberId === undefined) throw new Error('expected at least one dugout member');
+    board = expectOk(addToDugout(board, opCtx, { memberId: removedMemberId }));
+    const removedMember = ward.members[removedMemberId];
+    if (removedMember === undefined) throw new Error('missing member');
+    const wardWithRemoved: Ward = {
+      ...ward,
+      members: {
+        ...ward.members,
+        [removedMemberId]: { ...removedMember, removedDate: '2026-07-02' },
+      },
+    };
+    expect(dugout(board, wardWithRemoved)).toHaveLength(1);
+
+    render(
+      <SyncProvider client={mount().client}>
+        <PhoneBoardEditing
+          board={board}
+          baseline={data.proposal.baseline}
+          ward={wardWithRemoved}
+          proposal={view('draft')}
+          me={{ login: 'ada@example.test', displayName: 'Ada Example', role: 'editor' }}
+          boardName={data.proposal.name}
+          initialScreen={{ kind: 'organization', boardGroupId: primary.id }}
+        />
+      </SyncProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Vacant, Nursery Leader' }));
+    const fill = screen.getByRole('dialog', { name: 'Fill Nursery Leader' });
+    expect(within(fill).getByText('No one in the dugout.')).toBeInTheDocument();
+    expect(within(fill).queryByText('Everyone in the dugout is already in this list.')).not.toBeInTheDocument();
   });
 });

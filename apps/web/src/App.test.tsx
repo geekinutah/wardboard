@@ -19,18 +19,18 @@ function clientReturning(response: HealthResponse): HealthClient {
 }
 
 describe('App shell', () => {
-  it('shows the brand in a header landmark', () => {
+  it('shows the brand in a header landmark', async () => {
     render(<App healthClient={() => new Promise<HealthResponse>(() => undefined)} />);
 
-    const banner = screen.getByRole('banner');
+    const banner = await screen.findByRole('banner');
     expect(within(banner).getByText('WardBoard')).toBeInTheDocument();
     expect(screen.getByRole('main')).toBeInTheDocument();
   });
 
-  it('shows Checking server while health is pending', () => {
+  it('shows Checking server while health is pending', async () => {
     render(<App healthClient={() => new Promise<HealthResponse>(() => undefined)} />);
 
-    const main = screen.getByRole('main');
+    const main = await screen.findByRole('main');
     expect(within(main).getByText('Checking server…')).toBeInTheDocument();
     expect(screen.queryByText('Server: ok')).not.toBeInTheDocument();
     expect(screen.queryByText('Server unreachable')).not.toBeInTheDocument();
@@ -315,10 +315,14 @@ describe('preview gating and Settings navigation state (B-105, B-041)', () => {
     const fixture = buildFixtureWard();
 
     render(<App healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+    expect(await screen.findByRole('banner')).toBeInTheDocument();
     const socket = InteractiveSocket.instances[0];
     if (socket === undefined) throw new Error('expected socket');
     act(() => {
       socket.open();
+    });
+    await waitFor(() => {
+      expect(lastReqId(socket, 'whoami')).toBeTruthy();
     });
     act(() => {
       socket.receive({
@@ -392,5 +396,178 @@ describe('preview gating and Settings navigation state (B-105, B-041)', () => {
     await user.click(screen.getByRole('button', { name: '← Back to board' }));
     expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
     expect(screen.getByRole('complementary', { name: inspectorLabel ?? /^Person:/ })).toBeInTheDocument();
+  });
+
+  it('phone layout lazily loads PhoneApp and SettingsRoute while preserving active phone tab across Settings (B-105, B-041)', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    const user = userEvent.setup();
+    const fixture = buildFixtureWard();
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/?layout=phone');
+
+    try {
+      render(<App healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+      expect(await screen.findByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
+      expect(screen.queryByRole('tablist', { name: 'Boards' })).not.toBeInTheDocument();
+
+      const socket = InteractiveSocket.instances[0];
+      if (socket === undefined) throw new Error('expected socket');
+      act(() => {
+        socket.open();
+      });
+      await waitFor(() => {
+        expect(lastReqId(socket, 'whoami')).toBeTruthy();
+      });
+      act(() => {
+        socket.receive({
+          type: 'me',
+          requestId: lastReqId(socket, 'whoami'),
+          user: { login: 'ada@example.test', displayName: 'Ada Admin', role: 'admin' },
+        });
+        socket.receive({
+          type: 'boards',
+          current: {
+            boardId: fixture.current.id,
+            version: fixture.current.version,
+            importVersion: 'fixture',
+            importedAt: '2026-07-01T00:00:00.000Z',
+          },
+          proposals: [],
+        });
+      });
+      act(() => {
+        socket.receive({
+          type: 'snapshot',
+          boardId: fixture.current.id,
+          version: fixture.current.version,
+          board: fixture.current,
+          ward: fixture.ward,
+          proposal: null,
+        });
+      });
+
+      // Switch to Dugout tab, open Settings, then click Back to board.
+      await user.click(screen.getByRole('button', { name: /^Dugout · / }));
+      expect(screen.getByText('No calling in this proposal, or placed here on purpose. Not a measure of availability.')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('link', { name: 'Settings' }));
+      expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: '← Back to board' }));
+      expect(screen.queryByRole('heading', { name: 'Settings', level: 1 })).not.toBeInTheDocument();
+      expect(screen.getByText('No calling in this proposal, or placed here on purpose. Not a measure of availability.')).toBeInTheDocument();
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('desktop route lazily loads only BoardShell until /settings is opened, and never loads PhoneApp (B-105)', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+
+    const loaded = { boardShell: 0, phoneApp: 0, settingsRoute: 0 };
+    vi.resetModules();
+    vi.doMock('./shell/BoardShell.tsx', () => {
+      loaded.boardShell += 1;
+      return {
+        BoardShell: ({ hidden = false }: { hidden?: boolean }) => (
+          <div data-testid="lazy-board" data-hidden={String(hidden)}>
+            Lazy BoardShell
+          </div>
+        ),
+      };
+    });
+    vi.doMock('./shell/PhoneApp.tsx', () => {
+      loaded.phoneApp += 1;
+      return {
+        PhoneApp: () => <div data-testid="lazy-phone">Lazy PhoneApp</div>,
+      };
+    });
+    vi.doMock('./shell/SettingsRoute.tsx', () => {
+      loaded.settingsRoute += 1;
+      return {
+        SettingsRoute: () => <div data-testid="lazy-settings">Lazy SettingsRoute</div>,
+      };
+    });
+
+    try {
+      const { App: FreshApp } = await import('./App.tsx');
+      const view = render(<FreshApp healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+
+      expect(await screen.findByTestId('lazy-board')).toBeInTheDocument();
+      expect(loaded.boardShell).toBe(1);
+      expect(loaded.phoneApp).toBe(0);
+      expect(loaded.settingsRoute).toBe(0);
+
+      // Navigate to /settings: SettingsRoute loads lazily while BoardShell remains mounted & hidden.
+      act(() => {
+        window.history.pushState({}, '', '/settings');
+        window.dispatchEvent(new Event('wardboard:navigate'));
+      });
+      expect(await screen.findByTestId('lazy-settings')).toBeInTheDocument();
+      expect(loaded.settingsRoute).toBe(1);
+      expect(loaded.phoneApp).toBe(0);
+      expect(screen.getByTestId('lazy-board')).toHaveAttribute('data-hidden', 'true');
+      view.unmount();
+    } finally {
+      vi.doUnmock('./shell/BoardShell.tsx');
+      vi.doUnmock('./shell/PhoneApp.tsx');
+      vi.doUnmock('./shell/SettingsRoute.tsx');
+      vi.resetModules();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('phone route lazily loads only PhoneApp until /settings is opened, and never loads BoardShell (B-105)', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/?layout=phone');
+
+    const loaded = { boardShell: 0, phoneApp: 0, settingsRoute: 0 };
+    vi.resetModules();
+    vi.doMock('./shell/BoardShell.tsx', () => {
+      loaded.boardShell += 1;
+      return {
+        BoardShell: () => <div data-testid="lazy-board">Lazy BoardShell</div>,
+      };
+    });
+    vi.doMock('./shell/PhoneApp.tsx', () => {
+      loaded.phoneApp += 1;
+      return {
+        PhoneApp: () => <div data-testid="lazy-phone">Lazy PhoneApp</div>,
+      };
+    });
+    vi.doMock('./shell/SettingsRoute.tsx', () => {
+      loaded.settingsRoute += 1;
+      return {
+        SettingsRoute: () => <div data-testid="lazy-settings">Lazy SettingsRoute</div>,
+      };
+    });
+
+    try {
+      const { App: FreshApp } = await import('./App.tsx');
+      const view = render(<FreshApp healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+
+      expect(await screen.findByTestId('lazy-phone')).toBeInTheDocument();
+      expect(loaded.phoneApp).toBe(1);
+      expect(loaded.boardShell).toBe(0);
+      expect(loaded.settingsRoute).toBe(0);
+
+      act(() => {
+        window.history.pushState({}, '', '/settings');
+        window.dispatchEvent(new Event('wardboard:navigate'));
+      });
+      expect(await screen.findByTestId('lazy-settings')).toBeInTheDocument();
+      expect(loaded.settingsRoute).toBe(1);
+      expect(loaded.boardShell).toBe(0);
+      view.unmount();
+    } finally {
+      vi.doUnmock('./shell/BoardShell.tsx');
+      vi.doUnmock('./shell/PhoneApp.tsx');
+      vi.doUnmock('./shell/SettingsRoute.tsx');
+      vi.resetModules();
+      window.sessionStorage.clear();
+    }
   });
 });

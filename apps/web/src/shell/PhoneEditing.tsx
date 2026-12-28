@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type React
 import {
   callingGroupId,
   callingsOf,
+  dugout,
   groupDetail,
   memberId as brandMemberId,
   vacancies,
@@ -448,11 +449,16 @@ export function PhoneBoardEditing({
     );
   } else if (sheet.kind === 'fill' && editable && fillTarget !== null) {
     const positionId = sheet.positionId as PositionId;
+    const activeDugoutCount = dugout(board, ward).filter((entry) => {
+      const member = ward.members[entry.memberId];
+      return member !== undefined && member.removedDate === null;
+    }).length;
     overlay = (
       <PhoneFillSheet
         title={fillTarget.title}
         orgLabel={fillTarget.orgLabel}
         candidates={buildFillCandidates(board, ward, positionId, query)}
+        dugoutCount={activeDugoutCount}
         query={query}
         onQueryChange={setQuery}
         onSelect={(chosen) => {

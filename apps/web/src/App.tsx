@@ -1,16 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { defaultHealthClient, type HealthClient } from './health.ts';
 import { FirstImportGate } from './shell/FirstImport.tsx';
-import { BoardShell } from './shell/BoardShell.tsx';
-import { PhoneApp } from './shell/PhoneApp.tsx';
+import { SETTINGS_PATH, usePathname } from './shell/navigation.ts';
 import { useLayout } from './shell/useLayout.ts';
-import { SETTINGS_PATH, SettingsRoute, usePathname } from './shell/SettingsRoute.tsx';
 import { SyncProvider } from './sync/react.tsx';
 
 const Gallery =
   import.meta.env.VITE_DISABLE_PREVIEWS === '1'
     ? null
     : lazy(() => import('./design/Gallery.tsx').then((m) => ({ default: m.Gallery })));
+const BoardShell = lazy(() => import('./shell/BoardShell.tsx').then((m) => ({ default: m.BoardShell })));
+const PhoneApp = lazy(() => import('./shell/PhoneApp.tsx').then((m) => ({ default: m.PhoneApp })));
+const SettingsRoute = lazy(() => import('./shell/SettingsRoute.tsx').then((m) => ({ default: m.SettingsRoute })));
 
 export type AppProps = {
   healthClient?: HealthClient;
@@ -46,11 +47,17 @@ function AppShell({ healthClient }: { healthClient: HealthClient }) {
   // preserves the open tab, zoom level, camera, and health state (B-041).
   return (
     <SyncProvider>
-      {isSettings ? <SettingsRoute /> : null}
+      {isSettings ? (
+        <Suspense fallback={null}>
+          <SettingsRoute />
+        </Suspense>
+      ) : null}
       {!isSettings || visitedBoard ? (
         <div hidden={isSettings}>
           <FirstImportGate>
-            {layout === 'phone' ? <PhoneApp /> : <BoardShell healthClient={healthClient} hidden={isSettings} />}
+            <Suspense fallback={null}>
+              {layout === 'phone' ? <PhoneApp /> : <BoardShell healthClient={healthClient} hidden={isSettings} />}
+            </Suspense>
           </FirstImportGate>
         </div>
       ) : null}

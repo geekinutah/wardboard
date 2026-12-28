@@ -1,56 +1,19 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, type ReactElement } from 'react';
 import { SettingsPage } from '../features/settings/SettingsPage.tsx';
 import type { AccessErrorCode, ActionResult, SettingsActions } from '../features/settings/types.ts';
 import type { SyncClient } from '../sync/client.ts';
 import type { RequestResult } from '../sync/protocol.ts';
 import { useAccess, useMe, useSettings, useSync, useSyncClient } from '../sync/react.tsx';
 import { ImportSection } from './ImportSection.tsx';
+import { navigate, SETTINGS_PATH, usePathname } from './navigation.ts';
 import { PhotoBundleSection } from './PhotoBundleSection.tsx';
 import { postRestore } from './restore-client.ts';
 import { TagLibrarySection } from './TagLibrarySection.tsx';
 import './settings-route.css';
 
-export const SETTINGS_PATH = '/settings';
+export { navigate, SETTINGS_PATH, usePathname };
+
 const BACKUP_URL = '/api/admin/backup';
-const NAVIGATE_EVENT = 'wardboard:navigate';
-
-/** Client-side navigation: no reload, so the sync connection survives. */
-export function navigate(path: string): void {
-  if (window.location.pathname === path) return;
-  window.history.pushState({}, '', path);
-  window.dispatchEvent(new Event(NAVIGATE_EVENT));
-}
-
-/** The current pathname, kept in step with `navigate` and browser back/forward. */
-export function usePathname(): string {
-  const [pathname, setPathname] = useState(() => window.location.pathname);
-  useEffect(() => {
-    const update = (): void => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener('popstate', update);
-    window.addEventListener(NAVIGATE_EVENT, update);
-    return () => {
-      window.removeEventListener('popstate', update);
-      window.removeEventListener(NAVIGATE_EVENT, update);
-    };
-  }, []);
-  return pathname;
-}
-
-export function SettingsLink(): ReactElement {
-  function onClick(event: MouseEvent<HTMLAnchorElement>): void {
-    // Let modified clicks open a new tab or window as usual.
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate(SETTINGS_PATH);
-  }
-  return (
-    <a href={SETTINGS_PATH} className="shell-settings-link" onClick={onClick}>
-      Settings
-    </a>
-  );
-}
 
 const ACCESS_CODES: ReadonlySet<string> = new Set<AccessErrorCode>([
   'forbidden',

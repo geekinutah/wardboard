@@ -7,6 +7,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -46,8 +47,9 @@ import { AcceptedMode } from './AcceptedMode.tsx';
 import { StartProposal, StartProposalTabButton } from './StartProposal.tsx';
 import { OUT_OF_UNIT_ID, renderBoardLevel, useCurrentBoard } from './board-levels.tsx';
 import { PresentMode } from './PresentMode.tsx';
-import { SettingsLink } from './SettingsRoute.tsx';
+import { navigate, SETTINGS_PATH } from './navigation.ts';
 import { PersonPanel } from './PersonPanel.tsx';
+import './settings-route.css';
 
 const STATUS_TEXT: Readonly<Record<HealthState, string>> = {
   pending: 'Checking server…',
@@ -112,6 +114,20 @@ function BrandMark(): ReactElement {
       <rect x="2" y="16" width="10" height="10" rx="2" fill="none" stroke="currentColor" strokeWidth="2" />
       <rect x="16" y="16" width="10" height="10" rx="2" fill="currentColor" opacity="0.45" />
     </svg>
+  );
+}
+
+function SettingsLink(): ReactElement {
+  function onClick(event: MouseEvent<HTMLAnchorElement>): void {
+    // Let modified clicks open a new tab or window as usual.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(SETTINGS_PATH);
+  }
+  return (
+    <a href={SETTINGS_PATH} className="shell-settings-link" onClick={onClick}>
+      Settings
+    </a>
   );
 }
 

@@ -12,7 +12,7 @@ import { changeCount, headerSummary, type BoardEntry } from '../features/phone-s
 import type { CurrentInfo, ProposalView } from '../sync/protocol.ts';
 import { SyncBanner, useBaseline, useMe, useSync, useSyncClient } from '../sync/react.tsx';
 import { PhoneBoardEditing } from './PhoneEditing.tsx';
-import { SETTINGS_PATH, navigate } from './SettingsRoute.tsx';
+import { SETTINGS_PATH, navigate } from './navigation.ts';
 import { StartProposal } from './StartProposal.tsx';
 import { useCurrentBoard, useRemovedState } from './board-levels.tsx';
 import './phone-app.css';

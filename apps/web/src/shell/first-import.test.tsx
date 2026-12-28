@@ -67,12 +67,15 @@ function liveSocket(): FakeWebSocket {
   return socket;
 }
 
-function connect(me: Me | null): FakeWebSocket {
+async function connect(me: Me | null): Promise<FakeWebSocket> {
   const socket = liveSocket();
   act(() => {
     socket.open();
   });
   if (me !== null) {
+    await waitFor(() => {
+      expect(frames(socket, 'whoami').length).toBeGreaterThan(0);
+    });
     const requestId = frames(socket, 'whoami').at(-1)?.requestId;
     act(() => {
       socket.receive({ type: 'me', requestId, user: me });
@@ -116,26 +119,29 @@ afterEach(() => {
 });
 
 describe('first import', () => {
-  it.each(['phone', 'desktop'] as const)('no Current opens the import workflow for an Admin (%s layout)', (layout) => {
-    layoutMock.value = layout;
-    render(<App healthClient={pendingHealth} />);
-    showBoards(connect(ADMIN), false);
+  it.each(['phone', 'desktop'] as const)(
+    'no Current opens the import workflow for an Admin (%s layout)',
+    async (layout) => {
+      layoutMock.value = layout;
+      render(<App healthClient={pendingHealth} />);
+      showBoards(await connect(ADMIN), false);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Set up WardBoard' })).toBeInTheDocument();
-    expect(
-      screen.getByText("There's no Current board yet. Import the ward's four LCR reports, or restore a backup."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'Restore a backup' })).toBeInTheDocument();
-    const main = screen.getByRole('main');
-    for (const label of LABELS) expect(within(main).getByLabelText(label)).toBeInTheDocument();
-  });
+      expect(await screen.findByRole('heading', { level: 1, name: 'Set up WardBoard' })).toBeInTheDocument();
+      expect(
+        screen.getByText("There's no Current board yet. Import the ward's four LCR reports, or restore a backup."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 2, name: 'Restore a backup' })).toBeInTheDocument();
+      const main = screen.getByRole('main');
+      for (const label of LABELS) expect(within(main).getByLabelText(label)).toBeInTheDocument();
+    },
+  );
 
-  it('an Editor sees the explanation and no import', () => {
+  it('an Editor sees the explanation and no import', async () => {
     layoutMock.value = 'desktop';
     render(<App healthClient={pendingHealth} />);
-    showBoards(connect(EDITOR), false);
+    showBoards(await connect(EDITOR), false);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Set up WardBoard' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Set up WardBoard' })).toBeInTheDocument();
     expect(
       screen.getByText("WardBoard has no Current board yet. Ask an Admin to import the ward's reports or restore a backup."),
     ).toBeInTheDocument();
@@ -145,40 +151,49 @@ describe('first import', () => {
     expect(fetchCalls.filter((url) => url.includes('/api/import/'))).toEqual([]);
   });
 
-  it('shows Loading until me arrives', () => {
+  it('shows Loading until me arrives', async () => {
     layoutMock.value = 'desktop';
     render(<App healthClient={pendingHealth} />);
-    showBoards(connect(null), false);
+    const socket = await connect(null);
+    showBoards(socket, false);
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading…');
     for (const label of LABELS) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(frames(socket, 'whoami').length).toBeGreaterThan(0);
+    });
     act(() => {
       liveSocket().receive({ type: 'me', requestId: frames(liveSocket(), 'whoami').at(-1)?.requestId, user: ADMIN });
     });
-    expect(screen.getByLabelText(LABELS[0])).toBeInTheDocument();
+    expect(await screen.findByLabelText(LABELS[0])).toBeInTheDocument();
   });
 
-  it.each(['phone', 'desktop'] as const)('the board appears when Current arrives (%s layout)', (layout) => {
-    layoutMock.value = layout;
-    render(<App healthClient={pendingHealth} />);
-    const socket = connect(ADMIN);
-    showBoards(socket, false);
-    expect(screen.getByRole('heading', { name: 'Set up WardBoard' })).toBeInTheDocument();
+  it.each(['phone', 'desktop'] as const)(
+    'the board appears when Current arrives (%s layout)',
+    async (layout) => {
+      layoutMock.value = layout;
+      render(<App healthClient={pendingHealth} />);
+      const socket = await connect(ADMIN);
+      showBoards(socket, false);
+      expect(await screen.findByRole('heading', { name: 'Set up WardBoard' })).toBeInTheDocument();
 
-    showBoards(socket, true);
-    expect(screen.queryByRole('heading', { name: 'Set up WardBoard' })).not.toBeInTheDocument();
-    if (layout === 'phone') expect(screen.getByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
-    else expect(screen.getByRole('tablist', { name: 'Boards' })).toBeInTheDocument();
-    expect(frames(socket, 'subscribe').map((frame) => frame.boardId)).toContain('b-current');
-  });
+      showBoards(socket, true);
+      expect(screen.queryByRole('heading', { name: 'Set up WardBoard' })).not.toBeInTheDocument();
+      if (layout === 'phone') expect(await screen.findByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
+      else expect(await screen.findByRole('tablist', { name: 'Boards' })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(frames(socket, 'subscribe').map((frame) => frame.boardId)).toContain('b-current');
+      });
+    },
+  );
 
-  it('a loaded Current never shows the setup page', () => {
+  it('a loaded Current never shows the setup page', async () => {
     layoutMock.value = 'phone';
     render(<App healthClient={pendingHealth} />);
-    showBoards(connect(ADMIN), true);
+    showBoards(await connect(ADMIN), true);
 
+    expect(await screen.findByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Set up WardBoard' })).not.toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
   });
 
   it('an Admin can restore a backup when there is no Current', async () => {
@@ -202,9 +217,9 @@ describe('first import', () => {
     vi.stubGlobal('fetch', fetchStub);
     layoutMock.value = 'desktop';
     render(<App healthClient={pendingHealth} />);
-    showBoards(connect(ADMIN), false);
+    showBoards(await connect(ADMIN), false);
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Restore a backup' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Restore a backup' })).toBeInTheDocument();
     const file = new File(['fictional backup'], 'ward.backup', { type: 'application/octet-stream' });
     fireEvent.change(screen.getByLabelText('Backup file'), { target: { files: [file] } });
 
@@ -226,13 +241,13 @@ describe('first import', () => {
     expect(apply?.credentials).toBe('same-origin');
   });
 
-  it('Settings stays reachable without a Current', () => {
+  it('Settings stays reachable without a Current', async () => {
     layoutMock.value = 'desktop';
     window.history.replaceState(null, '', '/settings');
     render(<App healthClient={pendingHealth} />);
-    showBoards(connect(ADMIN), false);
+    showBoards(await connect(ADMIN), false);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Set up WardBoard' })).not.toBeInTheDocument();
   });
 });

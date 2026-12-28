@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RestoreSection } from './RestoreSection.tsx';
 
@@ -106,5 +107,82 @@ describe('RestoreSection', () => {
     await vi.waitFor(() => {
       expect(onRestored).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('B-116: pressing Escape dismisses the restore confirmation dialog when idle and is blocked while apply is in flight', async () => {
+    const user = userEvent.setup();
+    const validSummary = {
+      createdAt: '2026-10-24T18:00:00Z',
+      schemaVersion: 1,
+      members: 41,
+      proposals: 2,
+      users: 3,
+      photos: 12,
+      hasCurrent: true,
+    };
+    const applyDeferred = Promise.withResolvers<Response>();
+    const fetchStub = vi
+      .fn<typeof fetch>()
+      // 1st dry-run: open dialog to test Escape dismissal while idle
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ summary: validSummary }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      // 2nd dry-run: reopen dialog to test Escape blocked during apply
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ summary: validSummary }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      // apply: held pending until we assert Escape is blocked
+      .mockImplementationOnce(() => applyDeferred.promise);
+    vi.stubGlobal('fetch', fetchStub);
+
+    const onRestored = vi.fn();
+    render(<RestoreSection onRestored={onRestored} />);
+
+    const fileInput = screen.getByLabelText('Backup file');
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['good-1'], 'ward-1.backup', { type: 'application/octet-stream' })] },
+    });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    // Idle dialog dismisses on Escape.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(onRestored).not.toHaveBeenCalled();
+
+    // Reopen dialog and start restore apply (kept in flight).
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['good-2'], 'ward-2.backup', { type: 'application/octet-stream' })] },
+    });
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Replace all data' }));
+
+    expect(within(dialog).getByRole('button', { name: 'Restoring…' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+
+    // Pressing Escape while apply is in flight MUST NOT close the dialog.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(onRestored).not.toHaveBeenCalled();
+
+    // Complete the apply request; dialog closes and onRestored fires.
+    applyDeferred.resolve(
+      new Response(JSON.stringify({ restored: true, summary: validSummary }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(onRestored).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

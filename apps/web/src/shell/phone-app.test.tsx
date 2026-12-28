@@ -755,15 +755,15 @@ describe('PhoneApp', () => {
     expect(screen.queryByText('Loading board…')).not.toBeInTheDocument();
   });
 
-  it('app chooses PhoneApp or BoardShell', () => {
+  it('app chooses PhoneApp or BoardShell', async () => {
     layoutMock.value = 'phone';
     const phone = render(<App healthClient={pendingHealth} />);
-    expect(screen.getByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Board sections' })).toBeInTheDocument();
     expect(screen.queryByRole('tablist', { name: 'Boards' })).not.toBeInTheDocument();
     phone.unmount();
     layoutMock.value = 'desktop';
     render(<App healthClient={pendingHealth} />);
-    expect(screen.getByRole('tablist', { name: 'Boards' })).toBeInTheDocument();
+    expect(await screen.findByRole('tablist', { name: 'Boards' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Board sections' })).not.toBeInTheDocument();
   });
 

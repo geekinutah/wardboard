@@ -21,7 +21,7 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 
 async function openOrg(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: new RegExp(`^${name},`) }).click();
-  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
 }
 
 test('phone profile and add position', async ({ page }, testInfo) => {
