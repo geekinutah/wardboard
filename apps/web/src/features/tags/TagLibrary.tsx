@@ -10,6 +10,8 @@ export interface TagLibraryProps {
   usageOf: (tagId: TagId) => TagUsage | null;
   /** Called once each time a delete dialog opens, so the caller can fetch the counts. */
   onDeleteRequested?: (tagId: TagId) => void;
+  /** Called when the delete dialog closes (Cancel, Escape, delete completion, or tag removal). */
+  onDialogClosed?: () => void;
   /** A message when counting the tag's usage failed; shown in the dialog, and Delete stays disabled. */
   usageErrorOf?: (tagId: TagId) => string | null;
   onCreateTag: (name: string) => Promise<RequestResult<{ tagId: TagId }>>;
@@ -182,18 +184,30 @@ export function TagLibrary({
   onCreateTag,
   onDeleteTag,
   onDeleteRequested,
+  onDialogClosed,
   usageErrorOf,
 }: TagLibraryProps): ReactElement {
   const headingId = useId();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<TagId | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const onDialogClosedRef = useRef(onDialogClosed);
+  onDialogClosedRef.current = onDialogClosed;
   const counts = memberCountByTag(ward);
   const tags = Object.values(ward.tags).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
   const target = deleting === null ? undefined : ward.tags[deleting];
 
+  useEffect(() => {
+    if (deleting !== null && target === undefined) {
+      setDeleting(null);
+      onDialogClosedRef.current?.();
+      opener.current = null;
+    }
+  }, [deleting, target]);
+
   const closeDialog = (): void => {
     setDeleting(null);
+    onDialogClosedRef.current?.();
     opener.current?.focus();
     opener.current = null;
   };

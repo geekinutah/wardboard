@@ -75,16 +75,26 @@
   overflow-wrap: anywhere;
 }
 
+.editing-no-drag-hint {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  background: var(--wb-surface);
+  color: var(--wb-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 /*
  * Header search. The field keeps its place in the header; the filters and
  * results drop down over the board instead of growing the header.
  */
 .editing-search {
   position: relative;
-  flex: 1 1 280px;
-  width: min(640px, 100%);
-  max-width: 640px;
-  min-width: 0;
+  flex: 0 1 300px;
+  width: min(300px, 100%);
+  min-width: 200px;
   height: 48px;
 }
 
@@ -95,6 +105,18 @@
   left: 0;
   z-index: 40;
   gap: 8px;
+}
+
+@media (min-width: 1024px) {
+  .editing-search .wb-search {
+    align-items: flex-end;
+  }
+
+  .editing-search .wb-search-filters,
+  .editing-search .wb-search-panel {
+    width: min(560px, calc(100vw - 48px));
+    max-width: none;
+  }
 }
 
 .editing-search .wb-search-filters {

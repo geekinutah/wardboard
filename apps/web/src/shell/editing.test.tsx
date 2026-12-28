@@ -499,7 +499,7 @@ describe('desktop editing layer', () => {
     expect(screen.queryByText(/Couldn't apply the change/)).toBeNull();
   });
 
-  it('a refused op stops the sequence and shows the alert', async () => {
+  it('a refused or stale op stops the sequence and shows only the sync banner alert without duplicate editing alert (B-037)', async () => {
     const { harness, socket } = await dropIvyOnSecretary();
     const first = opFrames(harness);
     expect(first).toHaveLength(1);
@@ -510,8 +510,29 @@ describe('desktop editing layer', () => {
     await settle();
 
     expect(opFrames(harness)).toHaveLength(1);
-    const alert = screen.getAllByRole('alert').find((node) => node.textContent.includes("Couldn't apply the change"));
-    expect(alert).toHaveTextContent("Couldn't apply the change: Fictional refusal");
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('Your change was not applied: Fictional refusal');
+    expect(screen.queryByText(/Couldn't apply the change/)).toBeNull();
+  });
+
+  it('a stale op shows only the sync banner stale alert and no duplicate editing alert (B-037)', async () => {
+    const { harness, socket } = await dropIvyOnSecretary();
+    const first = opFrames(harness);
+    expect(first).toHaveLength(1);
+
+    act(() => {
+      socket.receive({ type: 'rejected', requestId: first[0]?.requestId, code: 'stale', message: 'board version mismatch' });
+    });
+    await settle();
+
+    expect(opFrames(harness)).toHaveLength(1);
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(
+      'Someone else changed this board first. Your change was not applied; the board has been refreshed.',
+    );
+    expect(screen.queryByText(/Couldn't apply the change/)).toBeNull();
   });
 
   it('an offline failure stops the sequence and leaves the message to the sync banner', async () => {
@@ -662,6 +683,27 @@ describe('desktop editing layer', () => {
     expect(surface()).toHaveAttribute('data-dnd-enabled', 'true');
     media.change({ width: 390, touch: true });
     expect(surface()).toHaveAttribute('data-dnd-enabled', 'false');
+  });
+
+  it('narrow-desktop window shows a visible drag-disabled hint on a Draft and hides it on wide desktop or read-only boards (B-037)', async () => {
+    const media = stubMedia({ width: 900, touch: false });
+    const proposal = buildFixtureProposal(current, fixture.ward);
+    const { user, socket } = await openProposal(proposal, fixture.ward);
+
+    expect(screen.getByText(/Widen the window to drag cards/i)).toBeInTheDocument();
+
+    // Widening to desktop hides the hint.
+    media.change({ width: 1200, touch: false });
+    expect(screen.queryByText(/Widen the window to drag cards/i)).not.toBeInTheDocument();
+
+    // Narrowing again brings the hint back on the Draft.
+    media.change({ width: 900, touch: false });
+    expect(screen.getByText(/Widen the window to drag cards/i)).toBeInTheDocument();
+
+    // Switching to Current (read-only) hides the hint even in a narrow window.
+    await user.click(screen.getByRole('tab', { name: /Current/ }));
+    showSnapshot(socket, current, fixture.ward, null);
+    expect(screen.queryByText(/Widen the window to drag cards/i)).not.toBeInTheDocument();
   });
 
   it('drag works at desktop widths with a mouse', async () => {

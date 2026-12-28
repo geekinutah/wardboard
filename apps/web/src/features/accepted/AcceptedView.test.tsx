@@ -24,7 +24,7 @@ const GROUPS: SummaryGroup[] = [
   },
 ];
 
-const OK = { ok: true } as RequestResult;
+const OK: RequestResult = { ok: true };
 
 const HISTORY = [
   { id: 'old', name: 'Elders Quorum reorganization', acceptedAt: '2026-04-03T18:00:00Z' },

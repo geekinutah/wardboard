@@ -54,20 +54,28 @@ body {
 .shell-tabs {
   display: flex;
   flex: 1 1 220px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.shell-tabs > * {
+  flex: none;
+  white-space: nowrap;
 }
 
 .shell-tab {
   position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   min-width: 44px;
   min-height: 44px;
-  max-width: 100%;
   padding: 0 14px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -77,6 +85,7 @@ body {
   font-size: 14px;
   font-weight: 400;
   line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -154,7 +163,7 @@ body {
 .shell-account {
   display: flex;
   flex-direction: column;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   justify-content: center;
   min-width: 0;
   min-height: 44px;
@@ -169,18 +178,22 @@ body {
 }
 
 .shell-account-role {
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--wb-muted, #55606b);
   font-size: 12px;
 }
 
 .shell-connection {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   min-width: 0;
   margin: 0;
   font-size: 0.95rem;
   line-height: 1.3;
+  white-space: nowrap;
 }
 
 .shell-connection-dot {
@@ -346,6 +359,19 @@ body {
 
   .shell-body {
     padding: 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .shell-header {
+    flex-wrap: nowrap;
+  }
+
+  .shell-brand,
+  .shell-header > .wb-button,
+  .shell-settings-link {
+    flex: none;
+    white-space: nowrap;
   }
 }
 

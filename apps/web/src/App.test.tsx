@@ -1,6 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildFixtureProposal, buildFixtureWard } from '@wardboard/core/fixtures';
 import { App } from './App.tsx';
+import { Root } from './main.tsx';
 import type { HealthClient, HealthResponse } from './health.ts';
 
 function jsonResponse(status: number, body: unknown): HealthResponse {
@@ -127,7 +130,7 @@ describe('App sync wiring', () => {
     expect(SocketSpy.urls).toEqual([`ws://${window.location.host}/api/ws`]);
   });
 
-  it('gallery route does not open a socket', () => {
+  it('gallery route does not open a socket', async () => {
     SocketSpy.urls = [];
     vi.stubGlobal('WebSocket', SocketSpy);
     const previous = `${window.location.pathname}${window.location.search}`;
@@ -135,9 +138,240 @@ describe('App sync wiring', () => {
     try {
       render(<App />);
       expect(SocketSpy.urls).toEqual([]);
-      expect(screen.getByRole('heading', { name: 'Components' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Components' })).toBeInTheDocument();
     } finally {
       window.history.pushState({}, '', previous);
     }
+  });
+});
+
+describe('preview gating and Settings navigation state (B-105, B-041)', () => {
+  class InteractiveSocket {
+    static instances: InteractiveSocket[] = [];
+    readyState = 0;
+    sent: string[] = [];
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+    onclose: ((event: { readonly code?: number }) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+
+    constructor() {
+      InteractiveSocket.instances.push(this);
+    }
+
+    send(frame: string): void {
+      this.sent.push(frame);
+    }
+
+    close(): void {
+      this.readyState = 3;
+    }
+
+    open(): void {
+      this.readyState = 1;
+      this.onopen?.({});
+    }
+
+    receive(message: unknown): void {
+      this.onmessage?.({ data: JSON.stringify(message) });
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+    InteractiveSocket.instances = [];
+  });
+
+  function lastReqId(socket: InteractiveSocket, type: string): string {
+    for (let i = socket.sent.length - 1; i >= 0; i -= 1) {
+      const parsed = JSON.parse(socket.sent[i] ?? '{}') as Record<string, unknown>;
+      if (parsed.type === type && typeof parsed.requestId === 'string') return parsed.requestId;
+    }
+    throw new Error(`no ${type} frame sent`);
+  }
+
+  it('VITE_DISABLE_PREVIEWS=1 gates /__gallery and /__preview/* to the normal app', async () => {
+    vi.stubEnv('VITE_DISABLE_PREVIEWS', '1');
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+
+    window.history.replaceState({}, '', '/__gallery');
+    const galleryView = render(<App healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+    expect(await screen.findByRole('banner')).toHaveTextContent('WardBoard');
+    expect(screen.queryByRole('heading', { name: 'Components' })).not.toBeInTheDocument();
+    galleryView.unmount();
+
+    const previewView = render(<Root pathname="/__preview/tags" />);
+    expect(await screen.findByRole('banner')).toHaveTextContent('WardBoard');
+    expect(screen.queryByRole('heading', { name: 'Previews' })).not.toBeInTheDocument();
+    previewView.unmount();
+  });
+
+  it('returning from Settings preserves active board tab, zoom/camera, and health without remounting (B-041)', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    const user = userEvent.setup();
+    const healthClient = vi.fn<HealthClient>(() => Promise.resolve(jsonResponse(200, { status: 'ok' })));
+    const fixture = buildFixtureWard();
+    const proposal = buildFixtureProposal(fixture.current, fixture.ward);
+
+    render(<App healthClient={healthClient} />);
+    expect(await screen.findByText('Server: ok')).toBeInTheDocument();
+    expect(healthClient).toHaveBeenCalledTimes(1);
+
+    const socket = InteractiveSocket.instances[0];
+    if (socket === undefined) throw new Error('expected socket');
+    act(() => {
+      socket.open();
+    });
+    act(() => {
+      socket.receive({
+        type: 'me',
+        requestId: lastReqId(socket, 'whoami'),
+        user: { login: 'ada@example.test', displayName: 'Ada Admin', role: 'admin' },
+      });
+      socket.receive({
+        type: 'boards',
+        current: {
+          boardId: fixture.current.id,
+          version: fixture.current.version,
+          importVersion: 'fixture',
+          importedAt: '2026-07-01T00:00:00.000Z',
+        },
+        proposals: [
+          {
+            id: proposal.id,
+            name: proposal.name,
+            status: proposal.status,
+            tabOrder: proposal.tabOrder,
+            boardId: proposal.board.id,
+            version: proposal.board.version,
+            updatedAt: proposal.updatedAt,
+          },
+        ],
+      });
+    });
+    act(() => {
+      socket.receive({
+        type: 'snapshot',
+        boardId: fixture.current.id,
+        version: fixture.current.version,
+        board: fixture.current,
+        ward: fixture.ward,
+        proposal: null,
+      });
+    });
+
+    // Switch to the proposal tab and zoom into Relief Society (Level 2).
+    await user.click(screen.getByRole('tab', { name: proposal.name }));
+    act(() => {
+      socket.receive({
+        type: 'snapshot',
+        boardId: proposal.board.id,
+        version: proposal.board.version,
+        board: proposal.board,
+        ward: fixture.ward,
+        proposal: {
+          id: proposal.id,
+          name: proposal.name,
+          status: proposal.status,
+          rationale: proposal.rationale,
+          baselineBoardId: proposal.baseline.id,
+        },
+      });
+    });
+    await user.dblClick(screen.getByRole('article', { name: 'Relief Society' }));
+    expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
+
+    // Open Settings, then click Back to board.
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '← Back to board' }));
+    expect(screen.queryByRole('heading', { name: 'Settings', level: 1 })).not.toBeInTheDocument();
+
+    // BoardShell stayed mounted: exact tab, zoom level, and health without re-checking.
+    expect(screen.getByRole('tab', { name: proposal.name })).toHaveAttribute('aria-selected', 'true');
+    expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
+    expect(screen.getByText('Server: ok')).toBeInTheDocument();
+    expect(screen.queryByText('Checking server…')).not.toBeInTheDocument();
+    expect(healthClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('hidden BoardShell while Settings is open does not swallow Escape meant for Settings dialogs', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ status: 'idle', progress: '' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    const fixture = buildFixtureWard();
+
+    render(<App healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))} />);
+    const socket = InteractiveSocket.instances[0];
+    if (socket === undefined) throw new Error('expected socket');
+    act(() => {
+      socket.open();
+    });
+    act(() => {
+      socket.receive({
+        type: 'me',
+        requestId: lastReqId(socket, 'whoami'),
+        user: { login: 'ada@example.test', displayName: 'Ada Admin', role: 'admin' },
+      });
+      socket.receive({
+        type: 'boards',
+        current: {
+          boardId: fixture.current.id,
+          version: fixture.current.version,
+          importVersion: 'fixture',
+          importedAt: '2026-07-01T00:00:00.000Z',
+        },
+        proposals: [],
+      });
+    });
+    act(() => {
+      socket.receive({
+        type: 'snapshot',
+        boardId: fixture.current.id,
+        version: fixture.current.version,
+        board: fixture.current,
+        ward: fixture.ward,
+        proposal: null,
+      });
+    });
+
+    // Zoom into Relief Society and open a member inspector so PersonPanel has active selection.
+    await user.dblClick(screen.getByRole('article', { name: 'Relief Society' }));
+    expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
+    const card = document.querySelector<HTMLElement>('[data-member-id]');
+    if (card === null) throw new Error('expected a member card on Level 2');
+    await user.click(card);
+    expect(screen.getByRole('complementary', { name: /^Person:/ })).toBeInTheDocument();
+
+    // Navigate to Settings, open a tag delete dialog, and press Escape.
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
+    const firstDelete = screen.getAllByRole('button', { name: /^Delete / })[0];
+    if (firstDelete === undefined) throw new Error('expected a tag Delete button');
+    await user.click(firstDelete);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Return to board: Escape while in Settings must NOT have zoomed the hidden canvas out or cleared PersonPanel selection.
+    await user.click(screen.getByRole('button', { name: '← Back to board' }));
+    expect(document.querySelector('.wb-canvas-level')).toHaveTextContent('Organization');
+    expect(screen.getByRole('complementary', { name: /^Person:/ })).toBeInTheDocument();
   });
 });

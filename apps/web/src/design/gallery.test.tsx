@@ -8,11 +8,11 @@ describe('gallery route', () => {
     window.history.pushState({}, '', '/');
   });
 
-  it('renders the component gallery at /__gallery', () => {
+  it('renders the component gallery at /__gallery', async () => {
     window.history.pushState({}, '', '/__gallery');
     render(<App healthClient={() => new Promise(() => undefined)} />);
 
-    expect(screen.getByRole('article', { name: 'Ada Fictional' })).toBeInTheDocument();
+    expect(await screen.findByRole('article', { name: 'Ada Fictional' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.queryByText('Checking server…')).not.toBeInTheDocument();
   });

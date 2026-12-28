@@ -8,7 +8,8 @@ import '@fontsource/ibm-plex-mono/latin-500.css';
 import './app.css';
 import './design/tokens.css';
 
-const PreviewApp = lazy(() => import('./preview/PreviewApp.tsx'));
+const PreviewApp =
+  import.meta.env.VITE_DISABLE_PREVIEWS === '1' ? null : lazy(() => import('./preview/PreviewApp.tsx'));
 const App = lazy(() => import('./App.tsx').then((m) => ({ default: m.App })));
 
 export function isPreviewPath(pathname: string): boolean {
@@ -16,7 +17,7 @@ export function isPreviewPath(pathname: string): boolean {
 }
 
 export function Root({ pathname = typeof window !== 'undefined' ? window.location.pathname : '/' }: { pathname?: string } = {}) {
-  if (isPreviewPath(pathname)) {
+  if (import.meta.env.VITE_DISABLE_PREVIEWS !== '1' && PreviewApp !== null && isPreviewPath(pathname)) {
     return (
       <Suspense fallback={null}>
         <PreviewApp pathname={pathname} />

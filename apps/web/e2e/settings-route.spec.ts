@@ -63,3 +63,26 @@ test('browser back from /settings shows the board', async ({ page }) => {
   await expect(page.getByRole('banner')).toContainText('WardBoard');
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toHaveCount(0);
 });
+
+test('returning from Settings preserves active board tab and zoom level (B-041)', async ({ page }) => {
+  await page.goto('/?layout=desktop');
+  await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
+  await expect(page.getByText('Server: ok')).toBeVisible();
+
+  // Switch to the proposal tab and zoom into Relief Society (Organization level).
+  const proposalTab = page.getByRole('tab', { name: 'Spring adjustments' });
+  await proposalTab.click();
+  await expect(proposalTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('article', { name: 'Relief Society' }).dblclick();
+  await expect(page.locator('.wb-canvas-level')).toHaveText('Organization');
+
+  await page.getByRole('banner').getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+
+  await page.getByRole('button', { name: '← Back to board' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(proposalTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.wb-canvas-level')).toHaveText('Organization');
+  await expect(page.getByText('Server: ok')).toBeVisible();
+});

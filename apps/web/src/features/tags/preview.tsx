@@ -35,7 +35,7 @@ interface PreviewState {
 }
 
 /** The success value of a result with no payload. */
-const OK = { ok: true } as RequestResult;
+const OK: RequestResult = { ok: true };
 
 type Refusal = { readonly code: string; readonly message: string };
 

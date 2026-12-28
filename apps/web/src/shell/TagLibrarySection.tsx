@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactElement } fr
 import { tagId as toTagId, type TagId, type TagUsage, type Ward } from '@wardboard/core';
 import type { RequestResult } from '../sync/protocol.ts';
 import { TagLibrary } from '../features/tags/TagLibrary.tsx';
-import { useSync, useSyncClient } from '../sync/react.tsx';
+import { useSyncClient, useSyncSelector } from '../sync/react.tsx';
 import './tag-library-section.css';
 
 type UsageEntry = { readonly usage: TagUsage } | { readonly error: string };
@@ -16,7 +16,10 @@ interface UsageCache {
 /** The Settings "Tags" section: the T-039 library wired to the sync client (SPEC §6). */
 export function TagLibrarySection(): ReactElement {
   const client = useSyncClient();
-  const { ward, boards, subscribedBoardId, open } = useSync();
+  const ward = useSyncSelector((state) => state.ward);
+  const boards = useSyncSelector((state) => state.boards);
+  const subscribedBoardId = useSyncSelector((state) => state.subscribedBoardId);
+  const open = client.open;
   const headingId = useId();
   const [cache, setCache] = useState<UsageCache>({ ward: null, entries: {} });
   // Tags with a getTagUsage request outstanding: at most one per tag.
@@ -67,6 +70,11 @@ export function TagLibrarySection(): ReactElement {
     [fetchUsage],
   );
 
+  const onDialogClosed = useCallback((): void => {
+    activeTag.current = null;
+    setHeld(null);
+  }, []);
+
   // A ward push drops cached usage; refetch the last-opened tag so an open dialog never stays counting.
   // If its request is still out, that reply is kept instead (one request per tag at a time).
   useEffect(() => {
@@ -114,6 +122,7 @@ export function TagLibrarySection(): ReactElement {
           onCreateTag={onCreateTag}
           onDeleteTag={client.deleteTag}
           onDeleteRequested={onDeleteRequested}
+          onDialogClosed={onDialogClosed}
         />
       )}
     </section>

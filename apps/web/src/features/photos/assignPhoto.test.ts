@@ -5,7 +5,7 @@ import { assignPhoto } from './assignPhoto.ts';
 describe('assignPhoto', () => {
   it('assignPhoto sends only photoRef', async () => {
     const ref = `${'ab'.repeat(32)}.jpg`;
-    const ok = { ok: true } as RequestResult;
+    const ok: RequestResult = { ok: true };
     const updateMember = vi.fn<(memberId: string, patch: { photoRef: string }) => Promise<RequestResult>>(() =>
       Promise.resolve(ok),
     );

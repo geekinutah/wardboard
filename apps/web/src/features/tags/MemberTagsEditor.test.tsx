@@ -195,7 +195,7 @@ describe('MemberTagsEditor', () => {
     });
     await user.click(screen.getByRole('switch', { name: 'Needs approval' }));
     expect(screen.getByRole('switch', { name: 'Needs approval' })).toBeDisabled();
-    resolve({ ok: true } as RequestResult);
+    resolve({ ok: true });
     await vi.waitFor(() => {
       expect(screen.getByRole('switch', { name: 'Needs approval' })).toBeEnabled();
     });

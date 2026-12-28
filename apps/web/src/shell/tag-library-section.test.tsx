@@ -401,4 +401,34 @@ describe('Settings Tags section', () => {
     await user.click(screen.getByRole('button', { name: 'Delete Weekday' }));
     expect(parseFrames(socket.sent, 'getTagUsage')).toHaveLength(1);
   });
+
+  it('closing or cancelling delete dialog stops subsequent getTagUsage refetches on ward pushes (B-050)', async () => {
+    const s = tagsScenario();
+    const user = userEvent.setup();
+    const { socket } = await renderRoute(ADMIN, s.ward);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Weekday' }));
+    expect(parseFrames(socket.sent, 'getTagUsage')).toHaveLength(1);
+    act(() => {
+      socket.receive({
+        type: 'tagUsage',
+        requestId: lastRequestId(socket.sent, 'getTagUsage'),
+        members: 2,
+        callingPreferences: 1,
+        callingTags: 0,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toHaveTextContent('Removes it from 2 people');
+    });
+
+    // Cancel the dialog.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Subsequent ward pushes must NOT refetch getTagUsage for the cancelled tag.
+    pushWard(socket, { ...s.ward });
+    pushWard(socket, { ...s.ward });
+    expect(parseFrames(socket.sent, 'getTagUsage')).toHaveLength(1);
+  });
 });

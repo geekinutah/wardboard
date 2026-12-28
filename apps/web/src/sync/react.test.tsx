@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { SyncClient, type SyncDeps, type WebSocketLike } from './client.ts';
 import type { ProposalView } from './protocol.ts';
-import { ConnectionIndicator, SyncBanner, SyncProvider, useSync } from './react.tsx';
+import { ConnectionIndicator, SyncBanner, SyncProvider, useMe, useSync, useSyncSelector } from './react.tsx';
 
 const WARD = { id: 'ward-1' } as unknown as Ward;
 
@@ -323,5 +323,125 @@ describe('sync react binding', () => {
     expect(client.getState().boards).toEqual({ current: null, proposals: [] });
     expect(screen.getByRole('status')).toHaveTextContent('Live');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('useSyncSelector skips re-renders on unrelated SyncState patches', () => {
+    const { client, socket } = goLive();
+    let statusRenders = 0;
+    let boardRenders = 0;
+
+    function StatusSlice(): ReactElement {
+      statusRenders += 1;
+      const status = useSyncSelector((state) => state.status);
+      return <p data-testid="status-slice">{status}</p>;
+    }
+
+    function BoardSlice(): ReactElement {
+      boardRenders += 1;
+      const currentBoard = useSyncSelector((state) => state.board);
+      return <p data-testid="board-slice">{currentBoard?.version ?? 'none'}</p>;
+    }
+
+    render(
+      <SyncProvider client={client}>
+        <StatusSlice />
+        <BoardSlice />
+      </SyncProvider>,
+    );
+    expect(statusRenders).toBe(1);
+    expect(boardRenders).toBe(1);
+
+    // Patching board should re-render BoardSlice, NOT StatusSlice.
+    act(() => {
+      socket.receive({
+        type: 'committed',
+        boardId: 'board-1',
+        version: 2,
+        board: board(2, { 'p-2': 'm-2' }),
+        requestId: 'other',
+        by: 'ada@example.test',
+      });
+    });
+    expect(screen.getByTestId('board-slice')).toHaveTextContent('2');
+    expect(boardRenders).toBe(2);
+    expect(statusRenders).toBe(1);
+
+    // Patching access should re-render neither StatusSlice nor BoardSlice.
+    act(() => {
+      socket.receive({ type: 'access', requestId: '', users: [], invitations: [] });
+    });
+    expect(boardRenders).toBe(2);
+    expect(statusRenders).toBe(1);
+  });
+
+  it('multiple useMe() consumers fire only one whoami per live connect and re-fetch after reconnect', async () => {
+    const { client, sockets, advance } = mount();
+    function MeLabel({ label }: { label: string }): ReactElement {
+      const me = useMe();
+      return <p data-testid={label}>{me === null ? 'none' : `${me.login}:${me.role}`}</p>;
+    }
+
+    const whoamiFrames = (): Record<string, unknown>[] =>
+      sockets
+        .flatMap((s) => s.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>))
+        .filter((frame) => frame.type === 'whoami');
+
+    const { rerender } = render(
+      <SyncProvider client={client}>
+        <MeLabel label="first" />
+        <MeLabel label="second" />
+      </SyncProvider>,
+    );
+
+    act(() => {
+      client.start();
+      requireSocket(sockets).open();
+    });
+    expect(whoamiFrames()).toHaveLength(1);
+    const firstReq = whoamiFrames()[0]?.requestId;
+    const firstReqId = typeof firstReq === 'string' ? firstReq : '';
+
+    await act(async () => {
+      requireSocket(sockets).receive({
+        type: 'me',
+        requestId: firstReqId,
+        user: { login: 'ada@example.test', displayName: 'Ada Admin', role: 'admin' },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('first')).toHaveTextContent('ada@example.test:admin');
+    expect(screen.getByTestId('second')).toHaveTextContent('ada@example.test:admin');
+
+    // Mounting a third consumer while still on the same live connection does not fire another whoami.
+    rerender(
+      <SyncProvider client={client}>
+        <MeLabel label="first" />
+        <MeLabel label="second" />
+        <MeLabel label="third" />
+      </SyncProvider>,
+    );
+    expect(screen.getByTestId('third')).toHaveTextContent('ada@example.test:admin');
+    expect(whoamiFrames()).toHaveLength(1);
+
+    // Reconnecting fires exactly one fresh whoami and updates identity.
+    act(() => {
+      requireSocket(sockets).close(1006);
+      advance(1000);
+      requireSocket(sockets).open();
+    });
+    expect(whoamiFrames()).toHaveLength(2);
+    const secondReq = whoamiFrames()[1]?.requestId;
+    const secondReqId = typeof secondReq === 'string' ? secondReq : '';
+
+    await act(async () => {
+      requireSocket(sockets).receive({
+        type: 'me',
+        requestId: secondReqId,
+        user: { login: 'ada@example.test', displayName: 'Ada Editor', role: 'editor' },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('first')).toHaveTextContent('ada@example.test:editor');
+    expect(screen.getByTestId('third')).toHaveTextContent('ada@example.test:editor');
   });
 });

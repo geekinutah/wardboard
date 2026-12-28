@@ -5,7 +5,7 @@ import type { RequestResult } from '../../sync/protocol.ts';
 import { tagSuggestions } from './tag-model.ts';
 import './tags.css';
 
-export type Outcome = RequestResult<object>;
+export type Outcome = RequestResult;
 
 /**
  * Runs one callback at a time. While it is pending `pending` is true so the

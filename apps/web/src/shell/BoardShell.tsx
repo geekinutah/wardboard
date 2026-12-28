@@ -115,13 +115,20 @@ function BrandMark(): ReactElement {
   );
 }
 
-export function BoardShell({ healthClient }: { healthClient: HealthClient }): ReactElement {
+export function BoardShell({
+  healthClient,
+  hidden = false,
+}: {
+  healthClient: HealthClient;
+  hidden?: boolean;
+}): ReactElement {
   const currentBoard = useCurrentBoard();
   const me = useMe();
   const baseline = useBaseline();
   const client = useSyncClient();
   const { boards, board, ward, proposal, subscribedBoardId, open, send, settings, status } = useSync();
 
+  const shellRef = useRef<HTMLDivElement>(null);
   const [health, setHealth] = useState<HealthState>('pending');
   const [presenting, setPresenting] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -132,6 +139,14 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
   const openedCurrent = useRef(false);
   const savedCameraRef = useRef<Camera>(INITIAL_CAMERA);
   const cameraDispatchRef = useRef<((action: CameraAction) => void) | null>(null);
+
+  useEffect(() => {
+    if (!hidden) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && shellRef.current?.contains(active) === true) {
+      active.blur();
+    }
+  }, [hidden]);
 
   const dispatchCamera = useCallback((action: CameraAction): void => {
     savedCameraRef.current = cameraReducer(savedCameraRef.current, action);
@@ -250,9 +265,9 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
     };
   }, [proposal, baseline, board, ward, currentBoard]);
 
-  if (presenting && ready) {
+  if (presenting && ready && !hidden) {
     return (
-      <div className="shell">
+      <div className="shell" ref={shellRef}>
         <PresentMode
           board={board}
           ward={ward}
@@ -270,7 +285,7 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
   }
 
   return (
-    <div className="shell">
+    <div className="shell" ref={shellRef}>
       <header className="shell-header">
         <div className="shell-brand">
           <BrandMark />
@@ -357,7 +372,7 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
         ) : summaryOpen && proposal !== null ? (
           <>
             <StartProposal
-              isOpen={startProposalOpen}
+              isOpen={!hidden && startProposalOpen}
               onOpen={() => {
                 setStartProposalOpen(true);
               }}
@@ -413,7 +428,7 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
               </section>
             ) : null}
             <StartProposal
-              isOpen={startProposalOpen}
+              isOpen={!hidden && startProposalOpen}
               onOpen={() => {
                 setStartProposalOpen(true);
               }}
@@ -466,25 +481,27 @@ export function BoardShell({ healthClient }: { healthClient: HealthClient }): Re
                       />
                     </div>
                   </EditingLayer>
-                  <PersonPanel
-                    board={board}
-                    ward={ward}
-                    readOnly={readOnly}
-                    selectedMemberId={selectedMemberId}
-                    onClearSelection={() => {
-                      setSelectedMemberId(null);
-                    }}
-                    notesMemberId={notesMemberId}
-                    onOpenNotes={(id) => {
-                      setNotesMemberId(id);
-                    }}
-                    onCloseNotes={() => {
-                      setNotesMemberId(null);
-                    }}
-                    onSelectMember={(id) => {
-                      setSelectedMemberId(id);
-                    }}
-                  />
+                  {hidden ? null : (
+                    <PersonPanel
+                      board={board}
+                      ward={ward}
+                      readOnly={readOnly}
+                      selectedMemberId={selectedMemberId}
+                      onClearSelection={() => {
+                        setSelectedMemberId(null);
+                      }}
+                      notesMemberId={notesMemberId}
+                      onOpenNotes={(id) => {
+                        setNotesMemberId(id);
+                      }}
+                      onCloseNotes={() => {
+                        setNotesMemberId(null);
+                      }}
+                      onSelectMember={(id) => {
+                        setSelectedMemberId(id);
+                      }}
+                    />
+                  )}
                 </>
               ) : (
                 <p className="shell-loading">Loading board…</p>
@@ -506,8 +523,14 @@ function TabButton({
   onSelect: () => void;
   children: ReactNode;
 }): ReactElement {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected && typeof ref.current?.scrollIntoView === 'function') {
+      ref.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selected]);
   return (
-    <button type="button" role="tab" className="shell-tab" aria-selected={selected} onClick={onSelect}>
+    <button ref={ref} type="button" role="tab" className="shell-tab" aria-selected={selected} onClick={onSelect}>
       {children}
     </button>
   );

@@ -501,7 +501,7 @@ export function SearchBox({
     const name = member?.name ?? person.memberId;
     const category = member === undefined ? null : categoryLabel(member.category);
     const dugout = inActiveDugout(person, active.id);
-    const canAdd = !readOnly && !active.dugoutInclusions.includes(person.memberId);
+    const canAdd = !readOnly && !dugout && !active.dugoutInclusions.includes(person.memberId);
     return (
       <>
         <span className="wb-search-avatar" style={{ background: avatarColor(name) }} aria-hidden="true">

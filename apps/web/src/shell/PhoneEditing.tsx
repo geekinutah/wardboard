@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   callingGroupId,
   callingsOf,
@@ -8,10 +8,8 @@ import {
   type AddAssignmentRequest,
   type AssignmentId,
   type Board,
-  type BoardId,
   type MemberId,
   type PositionId,
-  type Proposal,
   type ReleaseCallingRequest,
   type Ward,
 } from '@wardboard/core';
@@ -33,10 +31,9 @@ import { PhonePersonSheet } from '../features/phone-person/PhonePersonSheet.tsx'
 import { PhoneProfileSheet } from '../features/phone-person/PhoneProfileSheet.tsx';
 import { assignPhoto } from '../features/photos/assignPhoto.ts';
 import { photoUrl, uploadPhoto } from '../features/photos/upload.ts';
-import type { OpOutcome } from '../sync/client.ts';
 import type { Me, ProposalView } from '../sync/protocol.ts';
-import { useSync, useSyncClient } from '../sync/react.tsx';
-import { committedListPosition } from './EditingLayer.tsx';
+import { useSyncClient } from '../sync/react.tsx';
+import { coreProposal, sendOpsWithApproval, useCommittedBoard } from './shared-edit.ts';
 import '../features/dnd/dnd.css';
 import './phone-editing.css';
 
@@ -64,31 +61,7 @@ type Confirmation =
   | { readonly stage: 'second'; readonly op: PlacementOp; readonly pre: Preflight }
   | { readonly stage: 'approval'; readonly op: PlacementOp; readonly entries: readonly ApprovalEntry[] };
 
-type BoardWaiter = {
-  readonly boardId: BoardId;
-  readonly version: number;
-  readonly resolve: (board: Board | null) => void;
-};
-
 const NONE: Sheet = { kind: 'none' };
-
-/** The core proposal `preflight` needs, or null on Current or before the baseline loads. */
-function coreProposal(view: ProposalView | null, baseline: Board | null, board: Board): Proposal | null {
-  if (view === null || baseline === null || board.kind !== 'proposal') return null;
-  return {
-    id: view.id,
-    name: view.name,
-    rationale: view.rationale,
-    status: view.status,
-    // Only Draft proposals are edited here; acceptance details never matter to a placement.
-    accepted: null,
-    baseline,
-    board,
-    tabOrder: 0,
-    createdAt: '',
-    updatedAt: '',
-  };
-}
 
 function orgLabelOf(board: Board, boardGroupId: string, callingGroupId: string): string {
   const bg = board.boardGroups[boardGroupId as keyof Board['boardGroups']]?.name ?? boardGroupId;
@@ -151,7 +124,6 @@ export function PhoneBoardEditing({
   initialScreen,
   onSheetClose,
 }: PhoneBoardEditingProps): ReactElement {
-  const { send } = useSync();
   const client = useSyncClient();
   const editable = proposal !== null && proposal.status === 'draft' && me !== null && baseline !== null;
 
@@ -168,9 +140,7 @@ export function PhoneBoardEditing({
   const [failure, setFailure] = useState<string | null>(null);
 
   const sendingRef = useRef(false);
-  const boardRef = useRef(board);
-  const waitersRef = useRef<BoardWaiter[]>([]);
-  const mountedRef = useRef(true);
+  const { boardRef, mountedRef, committedBoard } = useCommittedBoard(board);
   const onSheetCloseRef = useRef(onSheetClose);
   onSheetCloseRef.current = onSheetClose;
   const sheetOnlyRef = useRef(sheetOnly);
@@ -182,33 +152,6 @@ export function PhoneBoardEditing({
     didAnnounceCloseRef.current = true;
     onSheetCloseRef.current?.();
   };
-
-  useLayoutEffect(() => {
-    boardRef.current = board;
-    const waiting = waitersRef.current;
-    if (waiting.length === 0) return;
-    waitersRef.current = waiting.filter((waiter) => {
-      if (waiter.boardId !== board.id) {
-        waiter.resolve(null);
-        return false;
-      }
-      if (board.version >= waiter.version) {
-        waiter.resolve(board);
-        return false;
-      }
-      return true;
-    });
-  }, [board]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      const waiting = waitersRef.current;
-      waitersRef.current = [];
-      for (const waiter of waiting) waiter.resolve(null);
-    };
-  }, []);
 
   // A sheet whose subject is gone (or a board that stops being editable) closes.
   const personModel = sheet.kind === 'person' ? buildPersonSheetModel(board, ward, sheet.memberId) : null;
@@ -241,45 +184,18 @@ export function PhoneBoardEditing({
     if (sheet.kind === 'person' && personModel === null) announceSheetCloseRef.current();
   }, [sheetOnly, sending, sheet, personModel]);
 
-  /** Resolves with the synced board once it reaches `version`, or null if another board opens. */
-  function committedBoard(boardId: BoardId, version: number): Promise<Board | null> {
-    const shown = boardRef.current;
-    if (shown.id !== boardId) return Promise.resolve(null);
-    if (shown.version >= version) return Promise.resolve(shown);
-    return new Promise((resolve) => {
-      waitersRef.current = [...waitersRef.current, { boardId, version, resolve }];
-    });
-  }
-
   /** Sends `ops` one at a time. True when every one was applied. */
   async function sendAll(ops: readonly PhoneOp[]): Promise<boolean> {
-    const before = boardRef.current;
-    const placement = ops[0];
-    let placed: Extract<OpOutcome, { ok: true }> | null = null;
-    for (const op of ops) {
-      let next: PhoneOp = op;
-      if (op.kind === 'approvePlacement' && placement?.kind === 'addToList' && placed !== null) {
-        // B-031: a full list gets a position the server names. Approve that one.
-        const committed = await committedBoard(before.id, placed.version);
-        const positionId =
-          committed === null
-            ? null
-            : committedListPosition(before, committed, placement.request.assignmentId, op.request.memberId);
-        if (positionId === null) {
-          if (mountedRef.current) setFailure("the new position for this approval wasn't found on the saved board");
-          return false;
-        }
-        next = { kind: 'approvePlacement', request: { memberId: op.request.memberId, positionId } };
-      }
-      const outcome = await send(next.kind, next.request);
-      if (!outcome.ok) {
-        // The sync banner already says the connection is offline.
-        if (outcome.code !== 'offline' && mountedRef.current) setFailure(outcome.message);
-        return false;
-      }
-      if (op === placement) placed = outcome;
-    }
-    return true;
+    const result = await sendOpsWithApproval({
+      ops,
+      before: boardRef.current,
+      send: client.send,
+      committedBoard,
+    });
+    if (result.ok) return true;
+    // The sync banner already says the connection is offline.
+    if (result.code !== 'offline' && mountedRef.current) setFailure(result.message);
+    return false;
   }
 
   /** Sends `ops`; on success shows `done` and (unless `keepOpen`) closes the sheet. */

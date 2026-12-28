@@ -3,7 +3,7 @@ import type { Board, Proposal, Ward } from '@wardboard/core';
 import { AcceptedView } from '../features/accepted/AcceptedView.tsx';
 import { acceptBlockReasons, sortHistory } from '../features/accepted/acceptance.ts';
 import type { ProposalDetailView, ProposalView, RequestResult } from '../sync/protocol.ts';
-import { useSync, useSyncClient } from '../sync/react.tsx';
+import { useSyncClient, useSyncSelector } from '../sync/react.tsx';
 
 export interface AcceptedModeProps {
   /** The open proposal's id, or null when opened from Current (newest accepted is selected). */
@@ -32,7 +32,8 @@ export function AcceptedMode({
   onExit,
 }: AcceptedModeProps): ReactElement {
   const client = useSyncClient();
-  const { boards, status } = useSync();
+  const boards = useSyncSelector((state) => state.boards);
+  const status = useSyncSelector((state) => state.status);
 
   const history = useMemo(
     () =>
@@ -76,7 +77,7 @@ export function AcceptedMode({
       if (selectedId === null) return { ok: false, code: 'no_selection', message: 'No proposal selected' };
       const result = await client.setProposalStatus(selectedId, status);
       if (!result.ok) return result;
-      return { ok: true } as RequestResult;
+      return { ok: true };
     },
     [client, selectedId],
   );

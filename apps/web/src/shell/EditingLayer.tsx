@@ -10,13 +10,8 @@ import {
 import {
   callingGroupId,
   callingsOf,
-  type AssignmentId,
   type Board,
-  type BoardId,
   type CallingGroupId,
-  type MemberId,
-  type PositionId,
-  type Proposal,
   type Ward,
 } from '@wardboard/core';
 import type { CameraAction, ZoomTarget } from '../features/canvas/camera.ts';
@@ -25,10 +20,13 @@ import type { DropOp } from '../features/dnd/types.ts';
 import { DugoutPanel } from '../features/dugout/DugoutPanel.tsx';
 import { SearchBox, type SearchHighlight, type SearchTarget } from '../features/search/SearchBox.tsx';
 import { Button } from '../design/Button.tsx';
-import type { OpOutcome, SyncClient } from '../sync/client.ts';
+import type { SyncClient } from '../sync/client.ts';
 import type { Me, ProposalView } from '../sync/protocol.ts';
-import { useSync, useSyncClient } from '../sync/react.tsx';
+import { useSyncClient, useSyncSelector } from '../sync/react.tsx';
+import { committedListPosition, coreProposal, sendOpsWithApproval, useCommittedBoard } from './shared-edit.ts';
 import './editing.css';
+
+export { committedListPosition };
 
 const EMPTY_HIGHLIGHT: SearchHighlight = { memberIds: [], positionIds: [] };
 
@@ -116,55 +114,6 @@ function parseZoomTarget(value: string): ZoomTarget | null {
   return null;
 }
 
-/** The core proposal DndSurface needs, or null on Current or before the baseline loads. */
-function coreProposal(view: ProposalView | null, baseline: Board | null, board: Board): Proposal | null {
-  if (view === null || baseline === null || board.kind !== 'proposal') return null;
-  return {
-    id: view.id,
-    name: view.name,
-    rationale: view.rationale,
-    status: view.status,
-    // Only Draft proposals are edited here; acceptance details never matter to a drop.
-    accepted: null,
-    baseline,
-    board,
-    tabOrder: 0,
-    createdAt: '',
-    updatedAt: '',
-  };
-}
-
-/**
- * B-031. The position the server gave `member` in `assignment`: one the member
- * holds on the committed board, did not hold before the drop, and has no approval.
- */
-export function committedListPosition(
-  before: Board,
-  committed: Board,
-  assignment: AssignmentId,
-  member: MemberId,
-): PositionId | null {
-  const approved = new Set(
-    committed.approvals.filter((approval) => approval.memberId === member).map((approval) => approval.positionId),
-  );
-  const candidates = Object.values(committed.positions)
-    .filter(
-      (position) =>
-        position.assignmentId === assignment &&
-        committed.placements[position.id] === member &&
-        before.placements[position.id] !== member &&
-        !approved.has(position.id),
-    )
-    .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, 'en'));
-  return candidates[0]?.id ?? null;
-}
-
-type BoardWaiter = {
-  readonly boardId: BoardId;
-  readonly version: number;
-  readonly resolve: (board: Board | null) => void;
-};
-
 export interface EditingLayerProps {
   readonly board: Board;
   readonly ward: Ward;
@@ -193,14 +142,11 @@ export function EditingLayer({
   children,
 }: EditingLayerProps): ReactElement {
   const client = useSyncClient();
-  const { send } = useSync();
   const highlight = useSearchHighlight(client);
   const layerRef = useRef<HTMLDivElement>(null);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const boardRef = useRef(board);
-  const waitersRef = useRef<BoardWaiter[]>([]);
-  const mountedRef = useRef(true);
+  const { boardRef, mountedRef, committedBoard } = useCommittedBoard(board);
 
   const highlightActive = highlight.memberIds.length > 0 || highlight.positionIds.length > 0;
 
@@ -225,74 +171,27 @@ export function EditingLayer({
     }
   }, [highlight, board, children]);
 
-  useLayoutEffect(() => {
-    boardRef.current = board;
-    const waiting = waitersRef.current;
-    if (waiting.length === 0) return;
-    waitersRef.current = waiting.filter((waiter) => {
-      if (waiter.boardId !== board.id) {
-        waiter.resolve(null);
-        return false;
-      }
-      if (board.version >= waiter.version) {
-        waiter.resolve(board);
-        return false;
-      }
-      return true;
-    });
-  }, [board]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      const waiting = waitersRef.current;
-      waitersRef.current = [];
-      for (const waiter of waiting) waiter.resolve(null);
-    };
-  }, []);
-
-  /** Resolves with the synced board once it reaches `version`, or null if another board opens. */
-  function committedBoard(boardId: BoardId, version: number): Promise<Board | null> {
-    const shown = boardRef.current;
-    if (shown.id !== boardId) return Promise.resolve(null);
-    if (shown.version >= version) return Promise.resolve(shown);
-    return new Promise((resolve) => {
-      waitersRef.current = [...waitersRef.current, { boardId, version, resolve }];
-    });
-  }
-
   function fail(message: string): void {
     if (mountedRef.current) setFailure(message);
   }
 
   async function sendAll(ops: readonly DropOp[]): Promise<void> {
-    const before = boardRef.current;
-    const placement = ops[0];
-    let placed: Extract<OpOutcome, { ok: true }> | null = null;
-    for (const op of ops) {
-      let next: DropOp = op;
-      if (op.kind === 'approvePlacement' && placement?.kind === 'addToList' && placed !== null) {
-        // B-031: a full list gets a position the server names. Approve that one.
-        const committed = await committedBoard(before.id, placed.version);
-        const positionId =
-          committed === null
-            ? null
-            : committedListPosition(before, committed, placement.request.assignmentId, op.request.memberId);
-        if (positionId === null) {
-          fail("the new position for this approval wasn't found on the saved board");
-          return;
-        }
-        next = { kind: 'approvePlacement', request: { memberId: op.request.memberId, positionId } };
-      }
-      const outcome = await send(next.kind, next.request);
-      if (!outcome.ok) {
-        // The sync banner already says the connection is offline.
-        if (outcome.code !== 'offline') fail(outcome.message);
-        return;
-      }
-      if (op === placement) placed = outcome;
+    const result = await sendOpsWithApproval({
+      ops,
+      before: boardRef.current,
+      send: client.send,
+      committedBoard,
+    });
+    if (result.ok) return;
+    if (result.approvalPositionMissing) {
+      fail(result.message);
+      return;
     }
+    // Offline, stale, and rejected ops are already surfaced by SyncBanner (B-037).
+    if (result.code === 'offline' || result.code === 'cancelled') return;
+    const notice = client.getState().notice;
+    if (notice !== null && (notice.kind === 'stale' || notice.kind === 'rejected')) return;
+    fail(result.message);
   }
 
   function onCommit(ops: readonly DropOp[]): void {
@@ -332,6 +231,11 @@ export function EditingLayer({
           </Button>
         </div>
       )}
+      {!readOnly && noDrag ? (
+        <p className="editing-no-drag-hint">
+          Drag and drop is off in narrow or touch windows. Widen the window to drag cards.
+        </p>
+      ) : null}
       <DndSurface
         board={board}
         ward={ward}
@@ -405,7 +309,8 @@ export function ShellSearch({
   onCameraChange,
 }: ShellSearchProps): ReactElement {
   const client = useSyncClient();
-  const { send, fetchBoard, status } = useSync();
+  const status = useSyncSelector((state) => state.status);
+  const { send, fetchBoard } = client;
   const rootRef = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState<ReadonlyMap<string, Board>>(() => new Map());
   const seenRef = useRef(seen);

@@ -318,6 +318,22 @@ describe('SearchBox', () => {
     expect(screen.queryByRole('button', { name: 'Add to dugout' })).not.toBeInTheDocument();
   });
 
+  it('Add to dugout is hidden when the member is already implicitly in the dugout (B-037)', async () => {
+    const user = userEvent.setup();
+    const { ward, current } = buildFixtureWard();
+    const proposal = buildFixtureProposal(current, ward);
+    const jay = memberNamed(ward, 'Jay Storybook');
+    // Jay Storybook has no calling and is NOT explicitly listed in dugoutInclusions.
+    expect(proposal.board.dugoutInclusions).not.toContain(jay);
+
+    renderSearch({ ward, active: proposal.board, boards: [proposal.board, current], readOnly: false });
+    await user.type(searchbox(), 'Jay Storybook');
+
+    const option = screen.getByRole('option', { name: /Jay Storybook/ });
+    expect(option).toHaveTextContent('In dugout');
+    expect(within(option).queryByRole('button', { name: 'Add to dugout' })).not.toBeInTheDocument();
+  });
+
   it('arrow keys move the selected option and Enter navigates', async () => {
     const user = userEvent.setup();
     const { ward, onNavigate } = renderSearch();

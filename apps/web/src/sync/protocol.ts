@@ -30,7 +30,7 @@ export type Settings = {
 };
 
 /** Success value or a refusal. These requests never reject and never resolve `null`. */
-export type RequestResult<T = Record<string, never>> =
+export type RequestResult<T = object> =
   | ({ ok: true } & T)
   | { ok: false; code: string; message: string };
 

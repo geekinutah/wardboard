@@ -1,6 +1,14 @@
 import type { Board } from '@wardboard/core';
 import type { OpKind } from '@wardboard/server';
-import { useCallback, useContext, useEffect, useState, useSyncExternalStore, createContext } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import {
   SyncClient,
@@ -13,6 +21,78 @@ import {
 import type { Me, Settings } from './protocol.ts';
 
 const SyncContext = createContext<SyncClient | null>(null);
+
+type LiveTracker = {
+  lastStatus: ConnectionStatus;
+  liveEpoch: number;
+  meRequestedEpoch: number;
+  settingsRequestedEpoch: number;
+  listeners: Set<() => void>;
+  unsubscribeClient: (() => void) | null;
+};
+
+const liveTrackers = new WeakMap<SyncClient, LiveTracker>();
+
+function syncLiveStatus(tracker: LiveTracker, status: ConnectionStatus): boolean {
+  if (status === tracker.lastStatus) return false;
+  const enteredLive = status === 'live' && tracker.lastStatus !== 'live';
+  tracker.lastStatus = status;
+  if (enteredLive) {
+    tracker.liveEpoch += 1;
+    return true;
+  }
+  return false;
+}
+
+function getLiveTracker(client: SyncClient): LiveTracker {
+  let tracker = liveTrackers.get(client);
+  if (tracker === undefined) {
+    const status = client.getState().status;
+    tracker = {
+      lastStatus: status,
+      liveEpoch: status === 'live' ? 1 : 0,
+      meRequestedEpoch: 0,
+      settingsRequestedEpoch: 0,
+      listeners: new Set(),
+      unsubscribeClient: null,
+    };
+    liveTrackers.set(client, tracker);
+  }
+  return tracker;
+}
+
+function useLiveEpoch(client: SyncClient): number {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      const tracker = getLiveTracker(client);
+      tracker.listeners.add(onStoreChange);
+      if (tracker.unsubscribeClient === null) {
+        tracker.unsubscribeClient = client.subscribe((state) => {
+          if (syncLiveStatus(tracker, state.status)) {
+            for (const listener of [...tracker.listeners]) listener();
+          }
+        });
+      }
+      if (syncLiveStatus(tracker, client.getState().status)) {
+        onStoreChange();
+      }
+      return () => {
+        tracker.listeners.delete(onStoreChange);
+        if (tracker.listeners.size === 0 && tracker.unsubscribeClient !== null) {
+          tracker.unsubscribeClient();
+          tracker.unsubscribeClient = null;
+        }
+      };
+    },
+    [client],
+  );
+  const getSnapshot = useCallback(() => {
+    const tracker = getLiveTracker(client);
+    syncLiveStatus(tracker, client.getState().status);
+    return tracker.liveEpoch;
+  }, [client]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 const STATUS_TEXT: Readonly<Record<ConnectionStatus, string>> = {
   live: 'Live',
@@ -112,6 +192,7 @@ export function SyncProvider({
   const [owned] = useState<SyncClient | null>(() => (client === undefined ? browserClient() : null));
   const active = client ?? owned;
   if (active === null) throw new Error('SyncProvider has no client');
+  useLiveEpoch(active);
   useEffect(() => {
     if (client !== undefined) return;
     active.start();
@@ -122,6 +203,22 @@ export function SyncProvider({
   return <SyncContext.Provider value={active}>{children}</SyncContext.Provider>;
 }
 
+export function useSyncSelector<T>(selector: (state: SyncState) => T): T {
+  const client = useContext(SyncContext);
+  if (client === null) throw new Error('useSyncSelector must be used within SyncProvider');
+  const selectorRef = useRef(selector);
+  selectorRef.current = selector;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      client.subscribe(() => {
+        onStoreChange();
+      }),
+    [client],
+  );
+  const getSnapshot = useCallback(() => selectorRef.current(client.getState()), [client]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function useSync(): SyncState & {
   open: (boardId: string) => void;
   send: (kind: OpKind, request: object) => Promise<OpOutcome>;
@@ -130,15 +227,7 @@ export function useSync(): SyncState & {
 } {
   const client = useContext(SyncContext);
   if (client === null) throw new Error('useSync must be used within SyncProvider');
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      client.subscribe(() => {
-        onStoreChange();
-      }),
-    [client],
-  );
-  const getSnapshot = useCallback(() => client.getState(), [client]);
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const state = useSyncSelector((current) => current);
   return {
     ...state,
     open: client.open,
@@ -155,7 +244,7 @@ export function useSyncClient(): SyncClient {
 }
 
 export function ConnectionIndicator(): ReactElement {
-  const { status } = useSync();
+  const status = useSyncSelector((state) => state.status);
   return (
     <p className="shell-connection" role="status" data-state={status}>
       <span className={`shell-connection-dot shell-connection-dot-${status}`} aria-hidden="true" />
@@ -175,7 +264,10 @@ function noticeText(notice: SyncNotice): string {
 export const RESYNCED_NOTICE_MS = 5000;
 
 export function SyncBanner(): ReactElement | null {
-  const { status, notice, dismissNotice } = useSync();
+  const client = useSyncClient();
+  const status = useSyncSelector((state) => state.status);
+  const notice = useSyncSelector((state) => state.notice);
+  const dismissNotice = client.dismissNotice;
   useEffect(() => {
     if (notice === null || notice.kind !== 'resynced') return;
     const handle = setTimeout(dismissNotice, RESYNCED_NOTICE_MS);
@@ -204,29 +296,28 @@ export function SyncBanner(): ReactElement | null {
   );
 }
 
-function useOnLive(load: (client: SyncClient) => void): void {
-  const client = useContext(SyncContext);
-  const { status } = useSync();
-  useEffect(() => {
-    if (client === null || status !== 'live') return;
-    load(client);
-  }, [client, status, load]);
-}
-
 export function useMe(): Me | null {
-  const { me } = useSync();
-  useOnLive(requestMe);
+  const client = useSyncClient();
+  const me = useSyncSelector((state) => state.me);
+  const liveEpoch = useLiveEpoch(client);
+  useEffect(() => {
+    if (liveEpoch === 0) return;
+    const tracker = getLiveTracker(client);
+    if (tracker.meRequestedEpoch >= liveEpoch) return;
+    tracker.meRequestedEpoch = liveEpoch;
+    void client.whoami();
+  }, [client, liveEpoch]);
   return me;
 }
 
 export function useBaseline(): Board | null {
-  const client = useContext(SyncContext);
-  const { proposal, status } = useSync();
-  const baselineId = proposal === null ? null : proposal.baselineBoardId;
+  const client = useSyncClient();
+  const baselineId = useSyncSelector((state) => (state.proposal === null ? null : state.proposal.baselineBoardId));
+  const status = useSyncSelector((state) => state.status);
   const [loaded, setLoaded] = useState<{ id: string; board: Board } | null>(null);
 
   useEffect(() => {
-    if (client === null || baselineId === null || status !== 'live') return;
+    if (baselineId === null || status !== 'live') return;
     let cancelled = false;
     void client.fetchBoard(baselineId).then((board) => {
       // A null result means the socket dropped mid-read. Leave the baseline
@@ -244,29 +335,21 @@ export function useBaseline(): Board | null {
 }
 
 export function useSettings(): Settings | null {
-  const { settings } = useSync();
-  useOnLive(requestSettings);
+  const client = useSyncClient();
+  const settings = useSyncSelector((state) => state.settings);
+  const liveEpoch = useLiveEpoch(client);
+  useEffect(() => {
+    if (liveEpoch === 0) return;
+    const tracker = getLiveTracker(client);
+    if (tracker.settingsRequestedEpoch >= liveEpoch) return;
+    tracker.settingsRequestedEpoch = liveEpoch;
+    void client.loadSettings();
+  }, [client, liveEpoch]);
   return settings;
 }
 
 export function useAccess(): SyncState['access'] {
   const client = useContext(SyncContext);
   if (client === null) throw new Error('useAccess must be used within SyncProvider');
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      client.subscribe(() => {
-        onStoreChange();
-      }),
-    [client],
-  );
-  const getSnapshot = useCallback(() => client.getState().access, [client]);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-function requestMe(client: SyncClient): void {
-  void client.whoami();
-}
-
-function requestSettings(client: SyncClient): void {
-  void client.loadSettings();
+  return useSyncSelector((state) => state.access);
 }

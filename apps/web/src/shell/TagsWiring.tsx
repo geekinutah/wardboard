@@ -5,7 +5,7 @@ import { CallingTagsEditor } from '../features/tags/CallingTagsEditor.tsx';
 import { MemberTagsEditor } from '../features/tags/MemberTagsEditor.tsx';
 import type { OpOutcome } from '../sync/client.ts';
 import type { RequestResult } from '../sync/protocol.ts';
-import { useMe, useSync, useSyncClient } from '../sync/react.tsx';
+import { useMe, useSyncClient, useSyncSelector } from '../sync/react.tsx';
 import './tags-wiring.css';
 
 /*
@@ -45,8 +45,7 @@ export function MemberTagsSection({
 }
 
 function toResult(outcome: OpOutcome): RequestResult {
-  // `RequestResult`'s empty payload is `Record<string, never>`, which a bare literal cannot satisfy.
-  if (outcome.ok) return { ok: true } as RequestResult;
+  if (outcome.ok) return { ok: true };
   return { ok: false, code: outcome.code, message: outcome.message };
 }
 
@@ -60,7 +59,9 @@ export function CallingTagsPanel({
   ward: Ward;
   callingGroupId: CallingGroupId;
 }): ReactElement | null {
-  const { send, proposal } = useSync();
+  const client = useSyncClient();
+  const send = client.send;
+  const proposal = useSyncSelector((state) => state.proposal);
   const headingId = useId();
   const selectId = useId();
   const [chosen, setChosen] = useState<AssignmentId | null>(null);

@@ -67,7 +67,7 @@ function AcceptedPreviewBody({ data }: { data: PreviewData }): ReactElement {
 
   const onSetStatus = (status: 'draft' | 'accepted'): Promise<RequestResult> => {
     setSummary(status === 'draft' ? null : [...acceptedSummary(proposal, ward)]);
-    return Promise.resolve({ ok: true } as RequestResult);
+    return Promise.resolve({ ok: true });
   };
 
   return (

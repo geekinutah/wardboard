@@ -111,10 +111,10 @@ export function tagsScenario(): TagsScenario {
 
 /** A resolved success, typed as the callbacks' result. */
 export function okResult(): Promise<RequestResult> {
-  return Promise.resolve({ ok: true } as RequestResult);
+  return Promise.resolve({ ok: true });
 }
 
 /** A resolved refusal, typed as the callbacks' result. */
-export function refusal<T extends object = Record<string, never>>(code: string, message: string): Promise<RequestResult<T>> {
+export function refusal<T extends object = object>(code: string, message: string): Promise<RequestResult<T>> {
   return Promise.resolve({ ok: false, code, message });
 }

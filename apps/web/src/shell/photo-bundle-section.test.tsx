@@ -307,7 +307,7 @@ describe('PhotoBundleSection', () => {
         }),
     });
 
-    const updateMemberSpy = vi.spyOn(setup.client, 'updateMember').mockResolvedValue({ ok: true } as RequestResult);
+    const updateMemberSpy = vi.spyOn(setup.client, 'updateMember').mockResolvedValue({ ok: true });
 
     render(
       <SyncProvider client={setup.client}>
@@ -632,7 +632,7 @@ describe('PhotoBundleSection', () => {
     const user = userEvent.setup();
     const setup = setupClient();
     const ward = makeWard([{ id: 'm-helen', name: 'Helen Fixture', photoRef: null }]);
-    vi.spyOn(setup.client, 'updateMember').mockResolvedValue({ ok: true } as RequestResult);
+    vi.spyOn(setup.client, 'updateMember').mockResolvedValue({ ok: true });
     const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const parts = requestParts(input, init);
       if (parts.method === 'GET' && parts.url === COLLECTION) {
@@ -933,7 +933,7 @@ describe('PhotoBundleSection', () => {
     });
 
     vi.spyOn(setup.client, 'updateMember').mockImplementation((memberId) => {
-      if (memberId === 'm-alice') return Promise.resolve({ ok: true } as RequestResult);
+      if (memberId === 'm-alice') return Promise.resolve({ ok: true });
       if (memberId === 'm-carol') return Promise.resolve({ ok: false, code: 'offline', message: 'Connection lost' });
       return Promise.resolve({ ok: false, code: 'forbidden', message: 'Permission denied' });
     });
@@ -1017,7 +1017,7 @@ describe('PhotoBundleSection', () => {
     expect(callsTo(fetchImpl, 'POST', CANCEL)).toBe(0);
 
     await act(async () => {
-      resolveAssign?.({ ok: true } as RequestResult);
+      resolveAssign?.({ ok: true });
       await Promise.resolve();
     });
 
@@ -1090,7 +1090,7 @@ describe('PhotoBundleSection', () => {
     unmount();
 
     await act(async () => {
-      resolveFirst?.({ ok: true } as RequestResult);
+      resolveFirst?.({ ok: true });
       await Promise.resolve();
     });
 
