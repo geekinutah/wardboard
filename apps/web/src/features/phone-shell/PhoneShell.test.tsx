@@ -330,4 +330,35 @@ describe('PhoneShell', () => {
     renderShell({ children: <div data-testid="test-child">Child tab body</div> });
     expect(screen.getByTestId('test-child')).toHaveTextContent('Child tab body');
   });
+
+  it('renders a Settings link in the header when settingsHref is provided', async () => {
+    const user = userEvent.setup();
+    const onOpenSettings = vi.fn();
+    const { rerender } = renderShell();
+
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+
+    rerender(
+      <PhoneShell
+        boards={fixtureBoards}
+        activeBoardId="b-spring"
+        summary="+4 callings · −3 releases · 20 vacant"
+        activeTab="board"
+        onTabChange={vi.fn()}
+        dugoutCount={14}
+        onSelectBoard={vi.fn()}
+        onStartProposal={vi.fn()}
+        canStartProposal={true}
+        settingsHref="/settings"
+        onOpenSettings={onOpenSettings}
+      >
+        <div>Content</div>
+      </PhoneShell>,
+    );
+
+    const link = screen.getByRole('link', { name: 'Settings' });
+    expect(link).toHaveAttribute('href', '/settings');
+    await user.click(link);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
 });

@@ -760,4 +760,25 @@ describe('PhoneApp', () => {
     expect(screen.getByRole('tablist', { name: 'Boards' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Board sections' })).not.toBeInTheDocument();
   });
+
+  it('Settings link is visible when signed in and navigates to /settings', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    window.history.replaceState({}, '', '/');
+    renderApp(harness.client);
+    const socket = goLive(harness);
+    showBoards(socket, [springSummary]);
+    showSnapshot(socket, data.current, null);
+
+    // Not signed in yet: Settings link hidden (matches desktop BoardShell)
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+
+    await receiveMe(socket, harness.sockets);
+
+    const link = screen.getByRole('link', { name: 'Settings' });
+    expect(link).toHaveAttribute('href', '/settings');
+    await user.click(link);
+    expect(window.location.pathname).toBe('/settings');
+    window.history.replaceState({}, '', '/');
+  });
 });

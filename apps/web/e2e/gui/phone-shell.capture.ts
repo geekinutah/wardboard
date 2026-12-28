@@ -13,17 +13,24 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 }
 
-async function expectButtonsAtLeast44(page: Page): Promise<void> {
+async function expectTouchTargetsAtLeast44(page: Page): Promise<void> {
   const buttons = await page.getByRole('button').evaluateAll((nodes) =>
     nodes.map((node) => {
       const rect = node.getBoundingClientRect();
       return { name: node.textContent, height: rect.height, width: rect.width };
     }),
   );
-  expect(buttons.length).toBeGreaterThan(0);
-  for (const button of buttons) {
-    expect(button.height, button.name).toBeGreaterThanOrEqual(44);
-    expect(button.width, button.name).toBeGreaterThanOrEqual(44);
+  const links = await page.locator('.wb-phone-shell').getByRole('link').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { name: node.textContent, height: rect.height, width: rect.width };
+    }),
+  );
+  const targets = [...buttons, ...links];
+  expect(targets.length).toBeGreaterThan(0);
+  for (const target of targets) {
+    expect(target.height, target.name).toBeGreaterThanOrEqual(44);
+    expect(target.width, target.name).toBeGreaterThanOrEqual(44);
   }
 }
 
@@ -44,6 +51,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   // State 1: Board tab
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
   await expect(page.getByText('PROPOSED')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
   await expect(page.getByText(/\+\d+ callings? · \u2212\d+ releases? · \d+ vacant/)).toBeVisible();
   await expect(page.getByText('Board tab content')).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Board sections' });
@@ -51,7 +59,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   await expect(boardTab).toHaveAttribute('aria-current', 'page');
   await expectNoHorizontalOverflow(page);
   if (project.startsWith('phone')) {
-    await expectButtonsAtLeast44(page);
+    await expectTouchTargetsAtLeast44(page);
   }
   await shot('board');
 
@@ -62,7 +70,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   await expect(changesTab).toHaveAttribute('aria-current', 'page');
   await expectNoHorizontalOverflow(page);
   if (project.startsWith('phone')) {
-    await expectButtonsAtLeast44(page);
+    await expectTouchTargetsAtLeast44(page);
   }
   await shot('changes');
 
@@ -81,7 +89,7 @@ test('phone shell preview', async ({ page }, testInfo) => {
   await expect(dialog.getByText("Each person picks their own board; switching here never changes anyone else's view.")).toBeVisible();
   await expectNoHorizontalOverflow(page);
   if (project.startsWith('phone')) {
-    await expectButtonsAtLeast44(page);
+    await expectTouchTargetsAtLeast44(page);
   }
   await shot('switcher');
 });

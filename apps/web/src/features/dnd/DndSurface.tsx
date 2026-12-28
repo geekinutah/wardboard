@@ -154,6 +154,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
   const zoomRef = useRef<{ value: string | null; timer: ReturnType<typeof setTimeout> | null }>({ value: null, timer: null });
   const detachRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [highlight, setHighlight] = useState<Box | null>(null);
   const [alert, setAlert] = useState<string | null>(null);
@@ -166,10 +167,27 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
   useEffect(
     () => () => {
       detachRef.current?.();
+      clearZoom();
+      clearSuppressClickTimer();
       document.documentElement.classList.remove(DRAGGING_ROOT_CLASS);
     },
     [],
   );
+
+  useEffect(() => {
+    if (!readOnly) return;
+    if (pressRef.current !== null) {
+      endDrag();
+    }
+    setFlow(null);
+  }, [readOnly]);
+
+  function clearSuppressClickTimer(): void {
+    if (suppressClickTimerRef.current !== null) {
+      clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+  }
 
   function clearZoom(): void {
     const zoom = zoomRef.current;
@@ -193,9 +211,11 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
   }
 
   function suppressNextClick(): void {
+    clearSuppressClickTimer();
     suppressClickRef.current = true;
     // The click that follows pointerup is dispatched before this timer runs.
-    setTimeout(() => {
+    suppressClickTimerRef.current = setTimeout(() => {
+      suppressClickTimerRef.current = null;
       suppressClickRef.current = false;
     }, 0);
   }
@@ -274,6 +294,14 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
 
   function proceed(op: DropOp): void {
     const current = latest.current;
+    if (op.kind !== 'approvePlacement') {
+      const trial = runDropOp(current.board, dropContext(current.board, current.ward), op);
+      if (!trial.ok) {
+        setFlow(null);
+        setAlert(trial.error.message);
+        return;
+      }
+    }
     const pre = preflight(current.proposal, current.board, current.ward, op);
     if (pre.secondCalling !== null) {
       setFlow({ stage: 'second', op, pre });
@@ -311,6 +339,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
     if (found === null) {
       return;
     }
+    clearSuppressClickTimer();
     suppressClickRef.current = false;
     const press: Press = {
       pointerId: event.pointerId,
@@ -379,6 +408,7 @@ export function DndSurface(props: DndSurfaceProps): ReactElement {
   function onClickCapture(event: ReactMouseEvent<HTMLDivElement>): void {
     if (!suppressClickRef.current) return;
     if (event.target instanceof Element && event.target.closest('.wb-dnd-layer') !== null) return;
+    clearSuppressClickTimer();
     suppressClickRef.current = false;
     event.preventDefault();
     event.stopPropagation();

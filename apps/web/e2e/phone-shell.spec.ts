@@ -53,3 +53,42 @@ test('bottom tabs switch content and stay visible', async ({ page }) => {
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
 });
+
+test('Settings link is visible on phone, meets 44px touch target, and navigates to /settings', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('phone'), 'phone layout applies to the phone projects');
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: 'Current' })).toBeVisible();
+
+  const header = page.locator('header.wb-phone-shell-header');
+  const settingsLink = header.getByRole('link', { name: 'Settings' });
+  await expect(settingsLink).toBeVisible();
+  await expect(settingsLink).toHaveAttribute('href', '/settings');
+
+  const box = await settingsLink.boundingBox();
+  expect(box).not.toBeNull();
+  if (box !== null) {
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+  }
+
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+
+  await page.evaluate(() => {
+    (window as unknown as { __noReload?: boolean }).__noReload = true;
+  });
+
+  await settingsLink.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
+
+  await page.getByRole('button', { name: '← Back to board' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('navigation', { name: 'Board sections' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
+});

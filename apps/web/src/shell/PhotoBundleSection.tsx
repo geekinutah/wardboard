@@ -13,6 +13,7 @@ import {
 } from '../features/photos/bundle.ts';
 import { PhotoBatchReview } from '../features/photos/PhotoBatchReview.tsx';
 import { planPhotoBatch, type PhotoMember } from '../features/photos/plan.ts';
+import { photoUrl } from '../features/photos/upload.ts';
 import { useSync, useSyncClient } from '../sync/react.tsx';
 import './photo-bundle-section.css';
 
@@ -39,6 +40,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isMounted(mounted: { readonly current: boolean }): boolean {
+  return mounted.current;
+}
+
 function isCurrent(mounted: { current: boolean }, generation: { current: number }, gen: number): boolean {
   return mounted.current && generation.current === gen;
 }
@@ -60,6 +65,11 @@ interface CompareReviewItem {
   readonly currentUrl: string | null;
   readonly incomingUrl: string;
   readonly photoRef: string;
+}
+
+interface AssignmentFailure {
+  readonly memberName: string;
+  readonly message: string;
 }
 
 function membersForMatching(current: Ward): WardMemberForMatching[] {
@@ -104,6 +114,7 @@ export function PhotoBundleSection({
   const [appliedCount, setAppliedCount] = useState(0);
   const [replacedCount, setReplacedCount] = useState(0);
   const [keptCount, setKeptCount] = useState(0);
+  const [failedAssignments, setFailedAssignments] = useState<readonly AssignmentFailure[]>([]);
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const [phase, setPhase] = useState<CollectionPhase | null>(null);
   const [progress, setProgress] = useState('');
@@ -127,6 +138,7 @@ export function PhotoBundleSection({
   const readCollectionRef = useRef<() => Promise<void>>(async () => {});
   const pendingRoster = useRef<boolean>(false);
   const heldBundle = useRef<PhotoBundleResponse | null>(null);
+  const pendingReplacementsRef = useRef<Promise<void>[]>([]);
 
   fetchRef.current = fetchImpl;
   scheduleRef.current = schedule;
@@ -159,6 +171,8 @@ export function PhotoBundleSection({
   function openBundle(bundle: PhotoBundleResponse, source: BundleSource): void {
     const current = wardRef.current;
     heldBundle.current = bundle;
+    pendingReplacementsRef.current = [];
+    setFailedAssignments([]);
     setSource(source);
     setBundleResponse(bundle);
     setSelections({});
@@ -348,10 +362,25 @@ export function PhotoBundleSection({
     if (sourceRef.current === 'collection') void postCancel('cleanup');
   }
 
+  function finishReview(): void {
+    const pending = pendingReplacementsRef.current;
+    if (pending.length === 0) {
+      finishCollected();
+      return;
+    }
+    pendingReplacementsRef.current = [];
+    void Promise.all(pending).then(() => {
+      if (!mounted.current) return;
+      finishCollected();
+    });
+  }
+
   function handleStartOver(): void {
     const collected = sourceRef.current === 'collection';
     pendingRoster.current = false;
     heldBundle.current = null;
+    pendingReplacementsRef.current = [];
+    setFailedAssignments([]);
     setRosterReady(false);
     setSource(null);
     goToStep('select');
@@ -455,13 +484,15 @@ export function PhotoBundleSection({
     setError(null);
 
     const readRes = await readBundleFiles(files);
+    if (!isMounted(mounted)) return;
     if (!readRes.ok) {
       setError(readRes.message);
       setLoading(false);
       return;
     }
 
-    const postRes = await postPhotoBundle(fetchImpl, readRes.payload);
+    const postRes = await postPhotoBundle(fetchRef.current, readRes.payload);
+    if (!isMounted(mounted)) return;
     if (!postRes.ok) {
       if (postRes.code === 'forbidden') {
         setError('Only editors and admins can upload photo bundles.');
@@ -502,6 +533,8 @@ export function PhotoBundleSection({
     }
 
     setLoading(true);
+    setFailedAssignments([]);
+    pendingReplacementsRef.current = [];
     const incoming = resolved.incoming;
     const wardMembers: PhotoMember[] = Object.values(ward.members).map((m) => ({
       id: m.id,
@@ -516,17 +549,29 @@ export function PhotoBundleSection({
     }
 
     // Apply immediate first photos
+    let applied = 0;
+    const failures: AssignmentFailure[] = [];
     for (const memberId of plan.apply) {
       const inc = incoming.find((i) => i.memberId === memberId);
       if (inc) {
-        await assignPhoto(client, memberId, inc.photoRef);
+        const result = await assignPhoto(client, memberId, inc.photoRef);
+        if (!isMounted(mounted)) return;
+        if (result.ok) {
+          applied += 1;
+        } else {
+          failures.push({
+            memberName: inc.memberName,
+            message: result.message.length > 0 ? result.message : 'Could not assign photo.',
+          });
+        }
       }
     }
 
-    const applied = plan.apply.length;
+    if (!isMounted(mounted)) return;
     setAppliedCount(applied);
     setReplacedCount(0);
     setKeptCount(0);
+    setFailedAssignments(failures);
 
     if (plan.compare.length === 0) {
       setLoading(false);
@@ -542,8 +587,8 @@ export function PhotoBundleSection({
       compareList.push({
         memberId,
         memberName: inc.memberName,
-        currentUrl: currentMember?.photoRef ? `/api/photos/${currentMember.photoRef}` : null,
-        incomingUrl: `/api/photos/${inc.photoRef}`,
+        currentUrl: currentMember?.photoRef ? photoUrl(currentMember.photoRef) : null,
+        incomingUrl: photoUrl(inc.photoRef),
         photoRef: inc.photoRef,
       });
     }
@@ -788,18 +833,32 @@ export function PhotoBundleSection({
             skippedHousehold={skippedHousehold}
             onUseNew={(index: number) => {
               const item = compareItems[index];
+              const isLast = index >= compareItems.length - 1;
               if (item) {
-                void assignPhoto(client, item.memberId, item.photoRef);
+                const task = assignPhoto(client, item.memberId, item.photoRef).then((result) => {
+                  if (!mounted.current) return;
+                  if (result.ok) {
+                    setReplacedCount((c) => c + 1);
+                  } else {
+                    setFailedAssignments((prev) => [
+                      ...prev,
+                      {
+                        memberName: item.memberName,
+                        message: result.message.length > 0 ? result.message : 'Could not assign photo.',
+                      },
+                    ]);
+                  }
+                });
+                pendingReplacementsRef.current.push(task);
               }
-              setReplacedCount((c) => c + 1);
-              if (index >= compareItems.length - 1) finishCollected();
+              if (isLast) finishReview();
             }}
             onKeep={(index: number) => {
               setKeptCount((c) => c + 1);
-              if (index >= compareItems.length - 1) finishCollected();
+              if (index >= compareItems.length - 1) finishReview();
             }}
             onCancel={() => {
-              finishCollected();
+              finishReview();
             }}
           />
         </div>
@@ -808,8 +867,25 @@ export function PhotoBundleSection({
       {step === 'done' && (
         <div className="wb-photo-bundle-done-pane">
           <p className="wb-photo-bundle-summary">
-            Imported directory photos: {appliedCount} added, {replacedCount} replaced, {keptCount} kept.
+            Imported directory photos: {appliedCount} added, {replacedCount} replaced, {keptCount} kept
+            {failedAssignments.length > 0 ? `, ${String(failedAssignments.length)} failed` : ''}.
           </p>
+          {failedAssignments.length > 0 && (
+            <div role="alert" className="wb-photo-bundle-alert">
+              <p>
+                {failedAssignments.length === 1
+                  ? '1 photo could not be assigned:'
+                  : `${String(failedAssignments.length)} photos could not be assigned:`}
+              </p>
+              <ul>
+                {failedAssignments.map((failure, i) => (
+                  <li key={`${failure.memberName}-${String(i)}`}>
+                    {failure.memberName}: {failure.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {bundleSource === 'collection' ? (
             <p className="wb-photo-bundle-summary">{COLLECTED_CLEANUP}</p>
           ) : (

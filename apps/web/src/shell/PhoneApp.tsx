@@ -11,6 +11,7 @@ import { changeCount, headerSummary, type BoardEntry } from '../features/phone-s
 import type { CurrentInfo, ProposalView } from '../sync/protocol.ts';
 import { SyncBanner, useBaseline, useMe, useSync, useSyncClient } from '../sync/react.tsx';
 import { PhoneBoardEditing } from './PhoneEditing.tsx';
+import { SETTINGS_PATH, navigate } from './SettingsRoute.tsx';
 import { StartProposal } from './StartProposal.tsx';
 import { useCurrentBoard, useRemovedState } from './board-levels.tsx';
 import './phone-app.css';
@@ -369,6 +370,14 @@ export function PhoneApp(): ReactElement {
           setStartProposalOpen(true);
         }}
         canStartProposal={me !== null}
+        settingsHref={me === null ? undefined : SETTINGS_PATH}
+        onOpenSettings={
+          me === null
+            ? undefined
+            : () => {
+                navigate(SETTINGS_PATH);
+              }
+        }
       >
         <SyncBanner />
         <StartProposal

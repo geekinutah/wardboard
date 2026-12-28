@@ -890,4 +890,211 @@ describe('PhotoBundleSection', () => {
     expect(gets).toBe(2);
     expect(schedule).toHaveBeenCalledWith(expect.any(Function), 1000);
   });
+
+  it('reports failed assignPhoto calls and counts only confirmed successes on partial failure', async () => {
+    const user = userEvent.setup();
+    const ward = makeWard([
+      { id: 'm-alice', name: 'Alice Young', photoRef: null },
+      { id: 'm-carol', name: 'Carol Vance', photoRef: null },
+      { id: 'm-bob', name: 'Bob Smith', photoRef: 'dir/bob current.jpg' },
+    ]);
+    const setup = setupClient();
+
+    const manifest = {
+      format: 'wardboard-photo-bundle',
+      version: 1,
+      layoutVersion: '2026.1',
+      portraits: [
+        { name: 'Alice Young', file: 'alice.png', duplicateName: false },
+        { name: 'Carol Vance', file: 'carol.png', duplicateName: false },
+        { name: 'Bob Smith', file: 'bob.jpg', duplicateName: false },
+      ],
+      missing: [],
+      skippedHousehold: 0,
+    };
+
+    const manifestFile = new File([JSON.stringify(manifest)], 'manifest.json', { type: 'application/json' });
+    const aliceFile = new File([new Uint8Array([1])], 'alice.png', { type: 'image/png' });
+    const carolFile = new File([new Uint8Array([2])], 'carol.png', { type: 'image/png' });
+    const bobFile = new File([new Uint8Array([3])], 'bob.jpg', { type: 'image/jpeg' });
+
+    const fakeFetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          portraits: [
+            { name: 'Alice Young', file: 'alice.png', photoRef: 'alice-ref.png', duplicateName: false },
+            { name: 'Carol Vance', file: 'carol.png', photoRef: 'carol-ref.png', duplicateName: false },
+            { name: 'Bob Smith', file: 'bob.jpg', photoRef: 'dir/bob incoming.jpg', duplicateName: false },
+          ],
+          missing: [],
+          skippedHousehold: 0,
+        }),
+    });
+
+    vi.spyOn(setup.client, 'updateMember').mockImplementation((memberId) => {
+      if (memberId === 'm-alice') return Promise.resolve({ ok: true } as RequestResult);
+      if (memberId === 'm-carol') return Promise.resolve({ ok: false, code: 'offline', message: 'Connection lost' });
+      return Promise.resolve({ ok: false, code: 'forbidden', message: 'Permission denied' });
+    });
+
+    render(
+      <SyncProvider client={setup.client}>
+        <PhotoBundleSection fetchImpl={fakeFetch} />
+      </SyncProvider>,
+    );
+    deliverHello(setup.socket, EDITOR, ward, setup.client);
+
+    await user.click(screen.getByRole('button', { name: 'Import an existing bundle' }));
+    await user.upload(screen.getByLabelText('Photo bundle files'), [manifestFile, aliceFile, carolFile, bobFile]);
+    await user.click(screen.getByRole('button', { name: 'Review photo bundle' }));
+    await screen.findByRole('heading', { level: 3, name: 'Review photo matches' });
+    await user.click(screen.getByRole('button', { name: 'Import photos' }));
+
+    const dialog = await screen.findByRole('dialog');
+    const imgs = dialog.querySelectorAll('img');
+    expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toEqual([
+      '/api/photos/dir%2Fbob%20current.jpg',
+      '/api/photos/dir%2Fbob%20incoming.jpg',
+    ]);
+
+    await user.click(screen.getByRole('button', { name: 'Use New Photo' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Imported directory photos: 1 added, 0 replaced, 0 kept, 2 failed.')).toBeInTheDocument();
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Carol Vance');
+    expect(alert).toHaveTextContent('Connection lost');
+    expect(alert).toHaveTextContent('Bob Smith');
+    expect(alert).toHaveTextContent('Permission denied');
+  });
+
+  it('awaits the final onUseNew assignPhoto before calling collection cleanup', async () => {
+    const user = userEvent.setup();
+    const setup = setupClient();
+    const ward = makeWard([{ id: 'm-bob', name: 'Bob Smith', photoRef: 'bob-old.jpg' }]);
+
+    let resolveAssign: ((result: RequestResult) => void) | null = null;
+    vi.spyOn(setup.client, 'updateMember').mockImplementation(
+      () =>
+        new Promise<RequestResult>((resolve) => {
+          resolveAssign = resolve;
+        }),
+    );
+
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const parts = requestParts(input, init);
+      if (parts.method === 'GET' && parts.url === COLLECTION) {
+        return jsonResponse(200, {
+          status: 'review',
+          progress: '',
+          bundle: {
+            portraits: [{ name: 'Bob Smith', file: 'bob.jpg', photoRef: 'bob-new.jpg', duplicateName: false }],
+            missing: [],
+            skippedHousehold: 0,
+          },
+        });
+      }
+      if (parts.method === 'POST' && parts.url === CANCEL) {
+        return jsonResponse(200, { status: 'idle' });
+      }
+      throw new Error(`unexpected ${parts.method} ${parts.url}`);
+    });
+
+    render(
+      <SyncProvider client={setup.client}>
+        <PhotoBundleSection fetchImpl={fetchImpl} />
+      </SyncProvider>,
+    );
+    deliverHello(setup.socket, ADMIN, ward, setup.client);
+
+    await user.click(await screen.findByRole('button', { name: 'Import photos' }));
+    await screen.findByRole('dialog');
+    await user.click(screen.getByRole('button', { name: 'Use New Photo' }));
+
+    // Cleanup must NOT fire before the final assignPhoto promise settles
+    expect(callsTo(fetchImpl, 'POST', CANCEL)).toBe(0);
+
+    await act(async () => {
+      resolveAssign?.({ ok: true } as RequestResult);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(callsTo(fetchImpl, 'POST', CANCEL)).toBe(1);
+    });
+    expect(screen.getByText('Imported directory photos: 0 added, 1 replaced, 0 kept.')).toBeInTheDocument();
+  });
+
+  it('unmounted handleImport does not continue assigning or update stale state', async () => {
+    const user = userEvent.setup();
+    const ward = makeWard([
+      { id: 'm-alice', name: 'Alice Young', photoRef: null },
+      { id: 'm-carol', name: 'Carol Vance', photoRef: null },
+    ]);
+    const setup = setupClient();
+
+    const manifest = {
+      format: 'wardboard-photo-bundle',
+      version: 1,
+      layoutVersion: '2026.1',
+      portraits: [
+        { name: 'Alice Young', file: 'alice.png', duplicateName: false },
+        { name: 'Carol Vance', file: 'carol.png', duplicateName: false },
+      ],
+      missing: [],
+      skippedHousehold: 0,
+    };
+    const manifestFile = new File([JSON.stringify(manifest)], 'manifest.json', { type: 'application/json' });
+    const aliceFile = new File([new Uint8Array([1])], 'alice.png', { type: 'image/png' });
+    const carolFile = new File([new Uint8Array([2])], 'carol.png', { type: 'image/png' });
+
+    const fakeFetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          portraits: [
+            { name: 'Alice Young', file: 'alice.png', photoRef: 'alice-ref.png', duplicateName: false },
+            { name: 'Carol Vance', file: 'carol.png', photoRef: 'carol-ref.png', duplicateName: false },
+          ],
+          missing: [],
+          skippedHousehold: 0,
+        }),
+    });
+
+    let resolveFirst: ((result: RequestResult) => void) | null = null;
+    const updateMemberSpy = vi.spyOn(setup.client, 'updateMember').mockImplementation(
+      () =>
+        new Promise<RequestResult>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    const { unmount } = render(
+      <SyncProvider client={setup.client}>
+        <PhotoBundleSection fetchImpl={fakeFetch} />
+      </SyncProvider>,
+    );
+    deliverHello(setup.socket, EDITOR, ward, setup.client);
+
+    await user.click(screen.getByRole('button', { name: 'Import an existing bundle' }));
+    await user.upload(screen.getByLabelText('Photo bundle files'), [manifestFile, aliceFile, carolFile]);
+    await user.click(screen.getByRole('button', { name: 'Review photo bundle' }));
+    await screen.findByRole('heading', { level: 3, name: 'Review photo matches' });
+    await user.click(screen.getByRole('button', { name: 'Import photos' }));
+
+    expect(updateMemberSpy).toHaveBeenCalledTimes(1);
+
+    // Unmount while first assignPhoto is still in flight
+    unmount();
+
+    await act(async () => {
+      resolveFirst?.({ ok: true } as RequestResult);
+      await Promise.resolve();
+    });
+
+    // Must not proceed to second assignment after unmount
+    expect(updateMemberSpy).toHaveBeenCalledTimes(1);
+  });
 });

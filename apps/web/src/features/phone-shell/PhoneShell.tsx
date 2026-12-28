@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -21,6 +22,8 @@ export interface PhoneShellProps {
   onSelectBoard: (id: string) => void;
   onStartProposal: () => void;
   canStartProposal: boolean;
+  settingsHref?: string | undefined;
+  onOpenSettings?: (() => void) | undefined;
   children: ReactNode;
 }
 
@@ -89,6 +92,8 @@ export function PhoneShell({
   onSelectBoard,
   onStartProposal,
   canStartProposal,
+  settingsHref,
+  onOpenSettings,
   children,
 }: PhoneShellProps): ReactElement {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
@@ -154,6 +159,13 @@ export function PhoneShell({
         : `Changes · ${String(activeBoard.changeCount)}`
       : 'Changes';
 
+  const handleSettingsClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (onOpenSettings === undefined) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpenSettings();
+  };
+
   return (
     <div className="wb-phone-shell">
       <header className="wb-phone-shell-header">
@@ -175,6 +187,15 @@ export function PhoneShell({
             <h1 className="wb-phone-board-title">{boardName}</h1>
             <ChevronDownIcon />
           </button>
+          {settingsHref !== undefined && (
+            <a
+              href={settingsHref}
+              className="wb-phone-settings-link"
+              onClick={handleSettingsClick}
+            >
+              Settings
+            </a>
+          )}
         </div>
         <p className="wb-phone-header-summary">{summary}</p>
       </header>

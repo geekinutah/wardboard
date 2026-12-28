@@ -98,6 +98,7 @@ function PhoneShellPreview({ data }: { readonly data: PreviewData }): ReactEleme
         setStartProposalRequested(true);
       }}
       canStartProposal={true}
+      settingsHref="/settings"
     >
       <div style={{ padding: '16px' }}>
         <p>{tabTitle} tab content</p>

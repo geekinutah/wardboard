@@ -143,31 +143,40 @@ export function renderBoardLevel(levelCamera: Camera, ctx: BoardLevelContext): R
 
 export function useCurrentBoard(): Board | null {
   const { boards, proposal, fetchBoard, status } = useSync();
-  const currentBoardId = proposal !== null && boards?.current ? boards.current.boardId : null;
+  const currentInfo = proposal !== null && boards?.current ? boards.current : null;
+  const currentBoardId = currentInfo?.boardId ?? null;
+  const currentVersion = currentInfo?.version ?? null;
+  const cacheKey =
+    currentBoardId !== null && currentVersion !== null ? `${currentBoardId}:${String(currentVersion)}` : null;
   const [currentBoards, setCurrentBoards] = useState<Record<string, Board>>({});
-  const requestedCurrentIds = useRef<Set<string>>(new Set());
+  const requestedKeys = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (currentBoardId === null || status !== 'live') return;
-    if (currentBoards[currentBoardId] !== undefined) return;
-    if (requestedCurrentIds.current.has(currentBoardId)) return;
-    requestedCurrentIds.current.add(currentBoardId);
+    if (currentBoardId === null || cacheKey === null || status !== 'live') return;
+    if (currentBoards[cacheKey] !== undefined) return;
+    if (requestedKeys.current.has(cacheKey)) return;
+    requestedKeys.current.add(cacheKey);
 
     let cancelled = false;
-    void fetchBoard(currentBoardId).then((fetched) => {
-      if (cancelled || fetched === null) {
-        requestedCurrentIds.current.delete(currentBoardId);
-        return;
-      }
-      setCurrentBoards((prev) => (prev[currentBoardId] === fetched ? prev : { ...prev, [currentBoardId]: fetched }));
-    });
+    void fetchBoard(currentBoardId).then(
+      (fetched) => {
+        if (cancelled) return;
+        requestedKeys.current.delete(cacheKey);
+        if (fetched === null) return;
+        setCurrentBoards((prev) => (prev[cacheKey] === fetched ? prev : { ...prev, [cacheKey]: fetched }));
+      },
+      () => {
+        if (!cancelled) requestedKeys.current.delete(cacheKey);
+      },
+    );
     return () => {
       cancelled = true;
+      requestedKeys.current.delete(cacheKey);
     };
-  }, [currentBoardId, fetchBoard, currentBoards, status]);
+  }, [currentBoardId, cacheKey, fetchBoard, currentBoards, status]);
 
-  if (currentBoardId === null) return null;
-  return currentBoards[currentBoardId] ?? null;
+  if (cacheKey === null) return null;
+  return currentBoards[cacheKey] ?? null;
 }
 
 export function useRemovedState(

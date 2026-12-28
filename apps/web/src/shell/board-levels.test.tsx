@@ -501,4 +501,132 @@ describe('board-levels and removed markers', () => {
     expect(screen.getByText('Bishopric')).toBeInTheDocument();
     expect(screen.getByText('Clerks and Secretaries (support roles)')).toBeInTheDocument();
   });
+
+  it('useCurrentBoard re-fetches Current when boards.current.version increments with the same boardId', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+
+    showBoards(socket, [proposalSummary(data.proposal)], currentInfo(data.current));
+    showSnapshot(socket, data.current, null);
+    await user.click(screen.getByRole('tab', { name: data.proposal.name }));
+    showSnapshot(socket, data.proposal.board, proposalView(data.proposal));
+
+    const currentFetches = () =>
+      typedFrames(harness.sockets, 'getBoard').filter((f) => f.boardId === data.current.id);
+    const baselineFetches = () =>
+      typedFrames(harness.sockets, 'getBoard').filter((f) => f.boardId === data.proposal.baseline.id);
+
+    expect(currentFetches()).toHaveLength(1);
+    const firstCurrent = currentFetches()[0];
+    const firstBaseline = baselineFetches()[0];
+    if (firstCurrent === undefined || firstBaseline === undefined) {
+      throw new Error('missing initial getBoard requests');
+    }
+
+    await act(async () => {
+      socket.receive({ type: 'board', requestId: firstBaseline.requestId, board: data.proposal.baseline });
+      socket.receive({ type: 'board', requestId: firstCurrent.requestId, board: data.current });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('heading', { name: /Removed from Current since this baseline/ })).not.toBeInTheDocument();
+
+    // Simulate an LCR import that keeps the same Current boardId, bumps version, and removes a position
+    const removedPosId = Object.keys(data.current.positions)[0];
+    if (removedPosId === undefined) throw new Error('missing position in current');
+    const remainingPositions = { ...data.current.positions };
+    Reflect.deleteProperty(remainingPositions, removedPosId);
+    const remainingPlacements = { ...data.current.placements };
+    Reflect.deleteProperty(remainingPlacements, removedPosId);
+    const nextCurrent: Board = {
+      ...data.current,
+      version: data.current.version + 1,
+      positions: remainingPositions,
+      placements: remainingPlacements,
+    };
+
+    showBoards(socket, [proposalSummary(data.proposal)], currentInfo(nextCurrent));
+
+    // Must immediately fetch the updated Current board without page reload
+    expect(currentFetches()).toHaveLength(2);
+    const secondCurrent = currentFetches()[1];
+    if (secondCurrent === undefined) throw new Error('missing second getBoard request');
+
+    await act(async () => {
+      socket.receive({ type: 'board', requestId: secondCurrent.requestId, board: nextCurrent });
+      await Promise.resolve();
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: /Removed from Current since this baseline/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('useCurrentBoard effect cleanup mid-flight allows retry on return', async () => {
+    const user = userEvent.setup();
+    const harness = mount();
+    renderShell(harness.client);
+    const socket = goLive(harness);
+
+    const placedMemberId = 'm-0001' as MemberId;
+    const member1 = data.ward.members[placedMemberId];
+    if (member1 === undefined) throw new Error('missing member m-0001');
+    const removedWard: Ward = {
+      ...data.ward,
+      members: {
+        ...data.ward.members,
+        [placedMemberId]: { ...member1, removedDate: '2026-10-24' },
+      },
+    };
+
+    showBoards(socket, [proposalSummary(data.proposal)]);
+    showSnapshot(socket, data.current, null, removedWard);
+    await user.click(screen.getByRole('tab', { name: data.proposal.name }));
+    showSnapshot(socket, data.proposal.board, proposalView(data.proposal), removedWard);
+
+    const currentFetches = () =>
+      typedFrames(harness.sockets, 'getBoard').filter((f) => f.boardId === data.current.id);
+    const baselineFetches = () =>
+      typedFrames(harness.sockets, 'getBoard').filter((f) => f.boardId === data.proposal.baseline.id);
+
+    expect(currentFetches()).toHaveLength(1);
+    const firstCurrent = currentFetches()[0];
+    const firstBaseline = baselineFetches()[0];
+    if (firstCurrent === undefined || firstBaseline === undefined) {
+      throw new Error('missing initial getBoard requests');
+    }
+
+    // Leave first Current fetch in flight and switch away to Current tab (triggers effect cleanup)
+    await user.click(screen.getByRole('tab', { name: /Current imported/ }));
+    showSnapshot(socket, data.current, null, removedWard);
+
+    // Switch back to the proposal tab before the first Current fetch settles
+    await user.click(screen.getByRole('tab', { name: data.proposal.name }));
+    showSnapshot(socket, data.proposal.board, proposalView(data.proposal), removedWard);
+
+    // Cleanup must have cleared the in-flight key so a retry fetch is issued immediately
+    expect(currentFetches()).toHaveLength(2);
+    const retryCurrent = currentFetches()[1];
+    const latestBaseline = baselineFetches().at(-1);
+    if (retryCurrent === undefined || latestBaseline === undefined) {
+      throw new Error('missing retry getBoard request');
+    }
+
+    // Old cancelled reply settles first, then the retry reply settles
+    await act(async () => {
+      socket.receive({ type: 'board', requestId: firstBaseline.requestId, board: data.proposal.baseline });
+      if (latestBaseline.requestId !== firstBaseline.requestId) {
+        socket.receive({ type: 'board', requestId: latestBaseline.requestId, board: data.proposal.baseline });
+      }
+      socket.receive({ type: 'board', requestId: firstCurrent.requestId, board: data.current });
+      socket.receive({ type: 'board', requestId: retryCurrent.requestId, board: data.current });
+      await Promise.resolve();
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: /Removed from Current since this baseline/ }),
+    ).toBeInTheDocument();
+  });
 });

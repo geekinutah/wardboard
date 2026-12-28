@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addToDugout,
   createWard,
+  moveToDugout,
   sequentialIds,
   type AssignmentId,
   type Board,
@@ -110,6 +111,7 @@ interface Rendered {
   readonly onCommit: ReturnType<typeof vi.fn<(ops: readonly DropOp[]) => void>>;
   readonly onHoverOpen: ReturnType<typeof vi.fn<(target: string) => void>>;
   readonly onCardClick: ReturnType<typeof vi.fn<() => void>>;
+  readonly rerenderSurface: (next: Setup, options?: { readOnly?: boolean }) => void;
 }
 
 function renderSurface(f: Setup, options: { readOnly?: boolean } = {}): Rendered {
@@ -117,39 +119,47 @@ function renderSurface(f: Setup, options: { readOnly?: boolean } = {}): Rendered
   const onHoverOpen = vi.fn<(target: string) => void>();
   const onCardClick = vi.fn<() => void>();
   const groups = ['Relief Society Presidency', 'Relief Society Teachers', 'Primary Teachers', 'Sunday School Presidency'];
-  render(
+  const buildTree = (current: Setup, opts: { readOnly?: boolean }) => (
     <DndSurface
-      board={f.board}
-      ward={f.ward}
-      proposal={f.proposal}
+      board={current.board}
+      ward={current.ward}
+      proposal={current.proposal}
       me={{ displayName: 'Preview Editor' }}
-      readOnly={options.readOnly ?? false}
+      readOnly={opts.readOnly ?? false}
       onCommit={onCommit}
       onHoverOpen={onHoverOpen}
     >
       {groups.map((name) => (
         <GroupDetail
           key={name}
-          board={f.board}
-          ward={f.ward}
-          baseline={f.proposal.baseline}
-          callingGroupId={groupId(f.board, name)}
+          board={current.board}
+          ward={current.ward}
+          baseline={current.proposal.baseline}
+          callingGroupId={groupId(current.board, name)}
           readOnly
           onAddPosition={noop}
           onAddGroup={noop}
         />
       ))}
-      <DugoutPanel board={f.board} ward={f.ward} />
+      <DugoutPanel board={current.board} ward={current.ward} />
       <section aria-label="Out-of-Unit">
-        <article data-member-id={memberId(f.ward, 'Kai Fictional')}>Kai Fictional</article>
+        <article data-member-id={memberId(current.ward, 'Kai Fictional')}>Kai Fictional</article>
       </section>
       <div data-zoom-target="org:x">Tile X</div>
-      <div data-testid="clickable" data-member-id={memberId(f.ward, 'Liv Example')} onClick={onCardClick}>
+      <div data-testid="clickable" data-member-id={memberId(current.ward, 'Liv Example')} onClick={onCardClick}>
         Clickable card
       </div>
-    </DndSurface>,
+    </DndSurface>
   );
-  return { onCommit, onHoverOpen, onCardClick };
+  const { rerender } = render(buildTree(f, options));
+  return {
+    onCommit,
+    onHoverOpen,
+    onCardClick,
+    rerenderSurface: (next, opts = {}) => {
+      rerender(buildTree(next, opts));
+    },
+  };
 }
 
 function card(selector: string): HTMLElement {
@@ -568,5 +578,85 @@ describe('DndSurface', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith([{ kind: 'moveToDugout', request: { memberId: gwen, from: gwenPos } }]);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('confirming Swap or Release occupant after a remote board edit refuses cleanly without throwing', () => {
+    const f = setup();
+    const { onCommit, rerenderSurface } = renderSurface(f);
+    const gwen = memberId(f.ward, 'Gwen Imaginary');
+    const hana = memberId(f.ward, 'Hana Madeup');
+    const gwenPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'First Counselor'), gwen);
+    const hanaPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'Second Counselor'), hana);
+
+    // Remote collaborator moves Hana out of Second Counselor while DropDialog is open
+    const remoteBoard = expectOk(
+      moveToDugout(f.board, { ward: f.ward, ids: sequentialIds('rem') }, { memberId: hana, from: hanaPos }),
+    );
+    const remoteSetup: Setup = {
+      ward: f.ward,
+      board: remoteBoard,
+      proposal: { ...f.proposal, board: remoteBoard },
+    };
+
+    // 1. Confirm Swap after remote edit
+    drag(slot(gwenPos), slot(hanaPos));
+    const swapDialog = screen.getByRole('dialog', { name: 'Second Counselor is filled' });
+    rerenderSurface(remoteSetup);
+    expect(() => {
+      fireEvent.click(within(swapDialog).getByRole('button', { name: 'Swap' }));
+    }).not.toThrow();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Can't drop here:/);
+
+    // 2. Confirm Release occupant after remote edit
+    rerenderSurface(f);
+    drag(slot(gwenPos), slot(hanaPos));
+    const releaseDialog = screen.getByRole('dialog', { name: 'Second Counselor is filled' });
+    fireEvent.click(within(releaseDialog).getByRole('radio', { name: /^Release occupant/ }));
+    rerenderSurface(remoteSetup);
+    expect(() => {
+      fireEvent.click(within(releaseDialog).getByRole('button', { name: 'Release occupant' }));
+    }).not.toThrow();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Can't drop here:/);
+  });
+
+  it('flipping readOnly to true mid-drag cancels the drag without calling onCommit', () => {
+    const f = setup();
+    const { onCommit, rerenderSurface } = renderSurface(f);
+    const ivy = memberId(f.ward, 'Ivy Notreal');
+    const target = slot(vacancy(f.board, assignmentId(f.board, 'Sunday School Presidency', 'Secretary')));
+
+    press(dugoutRow(ivy));
+    moveOver(target, 160, 180);
+    expect(ghost()).not.toBeNull();
+    expect(target).toHaveAttribute('data-drop-active', 'true');
+
+    rerenderSurface(f, { readOnly: true });
+    expect(ghost()).toBeNull();
+    expect(target).not.toHaveAttribute('data-drop-active');
+    expect(document.documentElement.classList.contains('wb-dnd-dragging')).toBe(false);
+
+    release(target, 160, 180);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('flipping readOnly to true closes an open DropDialog', () => {
+    const f = setup();
+    const { onCommit, rerenderSurface } = renderSurface(f);
+    const gwen = memberId(f.ward, 'Gwen Imaginary');
+    const hana = memberId(f.ward, 'Hana Madeup');
+    const gwenPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'First Counselor'), gwen);
+    const hanaPos = heldBy(f.board, assignmentId(f.board, 'Relief Society Presidency', 'Second Counselor'), hana);
+
+    drag(slot(gwenPos), slot(hanaPos));
+    expect(screen.getByRole('dialog', { name: 'Second Counselor is filled' })).toBeInTheDocument();
+
+    rerenderSurface(f, { readOnly: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });
