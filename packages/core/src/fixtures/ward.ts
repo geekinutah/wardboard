@@ -20,6 +20,7 @@ import {
   type BoardGroupId,
   type BoardGroupKey,
   type CallingAssignment,
+  type CallingGenderRule,
   type CallingGroup,
   type CallingGroupId,
   type CallingGroupKind,
@@ -28,6 +29,7 @@ import {
   type LeadershipRole,
   type Member,
   type MemberCategory,
+  type MemberGender,
   type MemberId,
   type Overseer,
   type Oversight,
@@ -40,6 +42,7 @@ import {
   type TagId,
   type Ward,
 } from '../model/index.ts';
+import { classifyCallingGender } from '../rules/index.ts';
 
 /*
  * A deterministic, entirely fictional ward. Every name below is invented for
@@ -59,6 +62,7 @@ type TagName = (typeof TAG_NAMES)[number];
 interface MemberSpec {
   readonly name: string;
   readonly category: MemberCategory;
+  readonly gender: MemberGender;
   readonly tags?: readonly TagName[];
   readonly needsApproval?: boolean;
   readonly note?: string;
@@ -67,66 +71,69 @@ interface MemberSpec {
 
 const MEMBERS: readonly MemberSpec[] = [
   // Adults
-  { name: 'Ada Fictional', category: 'adult' },
-  { name: 'Ben Example', category: 'adult' },
-  { name: 'Cal Sample', category: 'adult' },
-  { name: 'Dora Placeholder', category: 'adult' },
-  { name: 'Eli Mockup', category: 'adult' },
-  { name: 'Faye Pretend', category: 'adult' },
-  { name: 'Gwen Imaginary', category: 'adult' },
-  { name: 'Hana Madeup', category: 'adult', tags: ['Spanish speaker'] },
-  { name: 'Iris Demo', category: 'adult' },
-  { name: 'Jo Testwell', category: 'adult', tags: ['Teaches well'] },
-  { name: 'Kit Notreal', category: 'adult' },
-  { name: 'Lena Storybook', category: 'adult' },
-  { name: 'Max Fictional', category: 'adult' },
-  { name: 'Ned Example', category: 'adult' },
-  { name: 'Otto Sample', category: 'adult' },
-  { name: 'Pete Placeholder', category: 'adult' },
-  { name: 'Quinn Mockup', category: 'adult', tags: ['Teaches well'] },
-  { name: 'Rex Pretend', category: 'adult', tags: ['Weekday availability'] },
-  { name: 'Sam Imaginary', category: 'adult' },
-  { name: 'Ted Madeup', category: 'adult', tags: ['Weekday availability'] },
-  { name: 'Uma Demo', category: 'adult' },
-  { name: 'Vera Testwell', category: 'adult' },
-  { name: 'Wren Notreal', category: 'adult' },
-  { name: 'Xena Storybook', category: 'adult' },
-  { name: 'Yara Fictional', category: 'adult' },
-  { name: 'Zoe Example', category: 'adult', tags: ['Spanish speaker'] },
-  { name: 'Ari Sample', category: 'adult' },
-  { name: 'Bea Placeholder', category: 'adult', tags: ['Teaches well'] },
-  { name: 'Cy Mockup', category: 'adult', needsApproval: true },
-  { name: 'Dee Pretend', category: 'adult' },
-  { name: 'Ezra Imaginary', category: 'adult', tags: ['Teaches well'] },
-  { name: 'Flo Madeup', category: 'adult', tags: ['Musical'] },
-  { name: 'Gus Demo', category: 'adult', tags: ['Musical'] },
+  { name: 'Ada Fictional', category: 'adult', gender: 'M' },
+  { name: 'Ben Example', category: 'adult', gender: 'M' },
+  { name: 'Cal Sample', category: 'adult', gender: 'M' },
+  { name: 'Dora Placeholder', category: 'adult', gender: 'M' },
+  { name: 'Eli Mockup', category: 'adult', gender: 'M' },
+  { name: 'Faye Pretend', category: 'adult', gender: 'F' },
+  { name: 'Gwen Imaginary', category: 'adult', gender: 'F' },
+  { name: 'Hana Madeup', category: 'adult', gender: 'F', tags: ['Spanish speaker'] },
+  { name: 'Iris Demo', category: 'adult', gender: 'F' },
+  { name: 'Jo Testwell', category: 'adult', gender: 'F', tags: ['Teaches well'] },
+  { name: 'Kit Notreal', category: 'adult', gender: 'F' },
+  { name: 'Lena Storybook', category: 'adult', gender: 'F' },
+  { name: 'Max Fictional', category: 'adult', gender: 'M' },
+  { name: 'Ned Example', category: 'adult', gender: 'M' },
+  { name: 'Otto Sample', category: 'adult', gender: 'M' },
+  { name: 'Pete Placeholder', category: 'adult', gender: 'M' },
+  { name: 'Quinn Mockup', category: 'adult', gender: 'M', tags: ['Teaches well'] },
+  { name: 'Rex Pretend', category: 'adult', gender: 'M', tags: ['Weekday availability'] },
+  { name: 'Sam Imaginary', category: 'adult', gender: 'M' },
+  { name: 'Ted Madeup', category: 'adult', gender: 'M', tags: ['Weekday availability'] },
+  { name: 'Uma Demo', category: 'adult', gender: 'F' },
+  { name: 'Vera Testwell', category: 'adult', gender: 'F' },
+  { name: 'Wren Notreal', category: 'adult', gender: 'F' },
+  { name: 'Xena Storybook', category: 'adult', gender: 'F' },
+  { name: 'Yara Fictional', category: 'adult', gender: 'F' },
+  { name: 'Zoe Example', category: 'adult', gender: 'F', tags: ['Spanish speaker'] },
+  { name: 'Ari Sample', category: 'adult', gender: 'F' },
+  { name: 'Bea Placeholder', category: 'adult', gender: 'F', tags: ['Teaches well'] },
+  { name: 'Cy Mockup', category: 'adult', gender: 'F', needsApproval: true },
+  { name: 'Dee Pretend', category: 'adult', gender: 'F' },
+  { name: 'Ezra Imaginary', category: 'adult', gender: 'M', tags: ['Teaches well'] },
+  { name: 'Flo Madeup', category: 'adult', gender: 'F', tags: ['Musical'] },
+  { name: 'Gus Demo', category: 'adult', gender: 'M', tags: ['Musical'] },
   {
     name: 'Hal Testwell',
     category: 'adult',
+    gender: 'M',
     externalCallings: [{ unit: 'Example Stake', title: 'Stake Family History Consultant' }],
   },
-  { name: 'Ivy Notreal', category: 'adult', tags: ['Musical', 'Teaches well'] },
+  { name: 'Ivy Notreal', category: 'adult', gender: 'F', tags: ['Musical', 'Teaches well'] },
   {
     name: 'Jay Storybook',
     category: 'adult',
+    gender: 'F',
     tags: ['Weekday availability'],
     note: 'Travels for work most weekdays in March.',
   },
   {
     name: 'Kai Fictional',
     category: 'adult',
+    gender: 'F',
     tags: ['New move-in', 'Spanish speaker'],
     externalCallings: [{ unit: 'Example Stake', title: 'Stake Young Single Adult Adviser' }],
   },
-  { name: 'Liv Example', category: 'adult' },
+  { name: 'Liv Example', category: 'adult', gender: 'F' },
   // Youth
-  { name: 'Mia Sample', category: 'youth' },
-  { name: 'Nico Placeholder', category: 'youth' },
-  { name: 'Ola Mockup', category: 'youth' },
-  { name: 'Pax Pretend', category: 'youth' },
-  { name: 'Ray Imaginary', category: 'youth' },
-  { name: 'Sia Madeup', category: 'youth' },
-  { name: 'Tai Demo', category: 'youth', tags: ['Musical'] },
+  { name: 'Mia Sample', category: 'youth', gender: 'M' },
+  { name: 'Nico Placeholder', category: 'youth', gender: 'M' },
+  { name: 'Ola Mockup', category: 'youth', gender: 'M' },
+  { name: 'Pax Pretend', category: 'youth', gender: 'M' },
+  { name: 'Ray Imaginary', category: 'youth', gender: 'M' },
+  { name: 'Sia Madeup', category: 'youth', gender: 'F' },
+  { name: 'Tai Demo', category: 'youth', gender: 'F', tags: ['Musical'] },
 ];
 
 /** Every member name the fixture may use. All are invented. */
@@ -140,6 +147,7 @@ interface AssignmentSpec {
   readonly prominent?: boolean;
   readonly origin?: AssignmentOrigin;
   readonly leadershipRole?: LeadershipRole;
+  readonly genderRule?: CallingGenderRule;
   readonly callingTags?: readonly TagName[];
   readonly preferredTags?: readonly TagName[];
 }
@@ -341,7 +349,7 @@ const BOARD_GROUPS: readonly BoardGroupSpec[] = [
         assignments: [
           single('President', 'Dee Pretend', { prominent: true, leadershipRole: 'president' }),
           single('First Counselor', null, { prominent: true, leadershipRole: 'counselor' }),
-          single('Secretary', null),
+          single('Secretary', null, { leadershipRole: 'secretary' }),
         ],
       },
       {
@@ -438,6 +446,7 @@ function buildWard(): Ward {
       id,
       name: spec.name,
       category: spec.category,
+      gender: spec.gender,
       photoRef: null,
       note: spec.note ?? null,
       tagIds: (spec.tags ?? []).map((name) => required(tagIdByName.get(name), `tag ${name}`)),
@@ -467,7 +476,12 @@ function buildCurrent(ward: Ward): Board {
   const positions: Record<PositionId, Position> = {};
   const placements: Record<PositionId, MemberId> = {};
 
-  const addCallingGroup = (spec: CallingGroupSpec, parent: CallingGroupParent, order: number): void => {
+  const addCallingGroup = (
+    spec: CallingGroupSpec,
+    parent: CallingGroupParent,
+    order: number,
+    organizationName: string,
+  ): void => {
     const groupId = callingGroupId(nextCallingGroup());
     callingGroups[groupId] = { id: groupId, name: spec.name, order, parent, kind: spec.kind, key: spec.key };
     spec.assignments.forEach((assignment, assignmentOrder) => {
@@ -482,6 +496,7 @@ function buildCurrent(ward: Ward): Board {
         prominent: assignment.prominent ?? false,
         origin: assignment.origin ?? 'standard',
         leadershipRole: assignment.leadershipRole ?? null,
+        genderRule: assignment.genderRule ?? classifyCallingGender(organizationName, assignment.title),
         callingTagIds: tagIds(assignment.callingTags),
         preferredMemberTagIds: tagIds(assignment.preferredTags),
       };
@@ -499,7 +514,7 @@ function buildCurrent(ward: Ward): Board {
     const id = boardGroupId(nextBoardGroup());
     boardGroups[id] = { id, name: spec.name, order, visible: true, key: spec.key };
     spec.groups.forEach((group, groupOrder) => {
-      addCallingGroup(group, { kind: 'boardGroup', id }, groupOrder);
+      addCallingGroup(group, { kind: 'boardGroup', id }, groupOrder, spec.name);
     });
   });
 
@@ -542,7 +557,80 @@ export function buildFixtureWard(): { readonly ward: Ward; readonly current: Boa
 /** Proposal fields a caller may override. Board ids derive from the proposal id. */
 export type FixtureProposalOverrides = Partial<
   Pick<ProposalInput, 'id' | 'name' | 'rationale' | 'tabOrder' | 'createdAt' | 'updatedAt'>
->;
+> & {
+  /** When true, baseline and proposal board get distinct board-owned IDs while keeping lineages intact. */
+  readonly distinctIds?: boolean;
+};
+
+/**
+ * Rebuilds `board` with every board-owned id (`boardGroups`, `callingGroups`,
+ * `assignments`, `positions`, plus references in `placements`, `oversight`, and
+ * `approvals`) prefixed by `prefix` while preserving every `lineageId`.
+ */
+export function renameBoardIds(board: Board, prefix: string): Board {
+  const tag = prefix.endsWith('-') ? prefix : `${prefix}-`;
+  const bg = (id: BoardGroupId): BoardGroupId => boardGroupId(`${tag}${id}`);
+  const cg = (id: CallingGroupId): CallingGroupId => callingGroupId(`${tag}${id}`);
+  const asg = (id: AssignmentId): AssignmentId => assignmentId(`${tag}${id}`);
+  const pos = (id: PositionId): PositionId => positionId(`${tag}${id}`);
+
+  const boardGroups: Record<BoardGroupId, BoardGroup> = {};
+  for (const group of Object.values(board.boardGroups)) {
+    const id = bg(group.id);
+    boardGroups[id] = { ...group, id };
+  }
+
+  const callingGroups: Record<CallingGroupId, CallingGroup> = {};
+  for (const group of Object.values(board.callingGroups)) {
+    const id = cg(group.id);
+    const parent: CallingGroupParent =
+      group.parent.kind === 'boardGroup'
+        ? { kind: 'boardGroup', id: bg(group.parent.id) }
+        : { kind: 'callingGroup', id: cg(group.parent.id) };
+    callingGroups[id] = { ...group, id, parent };
+  }
+
+  const assignments: Record<AssignmentId, CallingAssignment> = {};
+  for (const assignment of Object.values(board.assignments)) {
+    const id = asg(assignment.id);
+    assignments[id] = { ...assignment, id, groupId: cg(assignment.groupId) };
+  }
+
+  const positions: Record<PositionId, Position> = {};
+  for (const position of Object.values(board.positions)) {
+    const id = pos(position.id);
+    positions[id] = { ...position, id, assignmentId: asg(position.assignmentId) };
+  }
+
+  const placements: Record<PositionId, MemberId> = {};
+  for (const [id, holder] of Object.entries(board.placements)) {
+    placements[pos(positionId(id))] = holder;
+  }
+
+  const oversight: Oversight[] = board.oversight.map((entry) => ({
+    ...entry,
+    target:
+      entry.target.kind === 'boardGroup'
+        ? { kind: 'boardGroup', id: bg(entry.target.id) }
+        : { kind: 'callingGroup', id: cg(entry.target.id) },
+  }));
+
+  const approvals = board.approvals.map((entry) => ({
+    ...entry,
+    positionId: pos(entry.positionId),
+  }));
+
+  return {
+    ...board,
+    boardGroups,
+    callingGroups,
+    assignments,
+    positions,
+    placements,
+    oversight,
+    approvals,
+  };
+}
 
 /**
  * Starts a Draft proposal from `current`: its baseline and working board are
@@ -550,19 +638,22 @@ export type FixtureProposalOverrides = Partial<
  * (`<proposal id>-baseline`, `<proposal id>-board`) and kinds.
  */
 export function buildFixtureProposal(current: Board, ward: Ward, overrides: FixtureProposalOverrides = {}): Proposal {
-  const id = overrides.id ?? proposalId('pr-0001');
+  const { distinctIds = false, ...proposalOverrides } = overrides;
+  const id = proposalOverrides.id ?? proposalId('pr-0001');
+  const rawBaseline: Board = { ...current, id: boardId(`${id}-baseline`), kind: 'baseline' };
+  const rawBoard: Board = { ...current, id: boardId(`${id}-board`), kind: 'proposal' };
   const input: ProposalInput = {
     id,
     name: 'Spring adjustments',
     rationale: 'Fill Primary and Sunday School vacancies.',
     status: 'draft',
     accepted: null,
-    baseline: { ...current, id: boardId(`${id}-baseline`), kind: 'baseline' },
-    board: { ...current, id: boardId(`${id}-board`), kind: 'proposal' },
+    baseline: distinctIds ? renameBoardIds(rawBaseline, `${id}-base`) : rawBaseline,
+    board: distinctIds ? renameBoardIds(rawBoard, `${id}-prop`) : rawBoard,
     tabOrder: 0,
     createdAt: FIXTURE_TIME,
     updatedAt: FIXTURE_TIME,
-    ...overrides,
+    ...proposalOverrides,
   };
   return unwrap(createProposal(input, ward), 'proposal');
 }

@@ -26,7 +26,7 @@ import {
 } from '../../src/index.ts';
 import { diffBoards, proposalDiff, type DiffPlacement, type DiffPosition } from '../../src/diff/index.ts';
 import { deepFreeze } from '../../src/model/freeze.ts';
-import { buildFixtureProposal, buildFixtureWard } from '../../src/fixtures/index.ts';
+import { buildFixtureProposal, buildFixtureWard, renameBoardIds } from '../../src/fixtures/index.ts';
 import {
   assignmentNamed,
   contextFor,
@@ -152,18 +152,18 @@ describe('net diff', () => {
 
   it('several experimental moves reduce to the net change', () => {
     const { ward, baseline, board } = fixtureSetup();
-    const ted = memberNamed(ward, 'Ted Madeup');
+    const liv = memberNamed(ward, 'Liv Example');
     const ctx = contextFor(ward);
-    const source = pid(board, DEACONS_ADVISER);
-    const v1 = pid(board, DEACONS_COUNSELOR);
+    const source = pid(board, OTHER_LIVESTREAM);
+    const v1 = pid(board, PRIMARY_SECRETARY);
     const v2 = pid(board, SS_COUNSELOR);
     const v3 = pid(board, SS_SECRETARY);
-    let next = expectOk(placeInPosition(board, ctx, { memberId: ted, from: source, to: v1 }));
-    next = expectOk(placeInPosition(next, ctx, { memberId: ted, from: v1, to: v2 }));
-    next = expectOk(placeInPosition(next, ctx, { memberId: ted, from: v2, to: v3 }));
+    let next = expectOk(placeInPosition(board, ctx, { memberId: liv, from: source, to: v1 }));
+    next = expectOk(placeInPosition(next, ctx, { memberId: liv, from: v1, to: v2 }));
+    next = expectOk(placeInPosition(next, ctx, { memberId: liv, from: v2, to: v3 }));
     const result = diffBoards(baseline, next);
-    expect(placed(result.releases)).toEqual([`${ted}@${source}`]);
-    expect(placed(result.callings)).toEqual([`${ted}@${v3}`]);
+    expect(placed(result.releases)).toEqual([`${liv}@${source}`]);
+    expect(placed(result.callings)).toEqual([`${liv}@${v3}`]);
     expect(result.callings[0]?.title).toBe('Secretary');
   });
 
@@ -379,8 +379,8 @@ describe('net diff', () => {
     const livFrom = pid(board, OTHER_LIVESTREAM);
     const samFrom = pid(board, TEACHERS_ADVISER);
     // Moved in the opposite order to the result they must come back in.
-    let next = expectOk(placeInPosition(board, ctx, { memberId: liv, from: livFrom, to: deaconsCounselor }));
-    next = expectOk(placeInPosition(next, ctx, { memberId: sam, from: samFrom, to: primarySecretary }));
+    let next = expectOk(placeInPosition(board, ctx, { memberId: liv, from: livFrom, to: primarySecretary }));
+    next = expectOk(placeInPosition(next, ctx, { memberId: sam, from: samFrom, to: deaconsCounselor }));
     // Rename the assignments on `to` only: callings carry `to`'s titles, releases `from`'s.
     const renamed = rebuild(next, ward, {
       assignments: Object.fromEntries(
@@ -388,7 +388,7 @@ describe('net diff', () => {
       ),
     });
     const result = diffBoards(baseline, renamed);
-    expect(placed(result.callings)).toEqual([`${liv}@${deaconsCounselor}`, `${sam}@${primarySecretary}`]);
+    expect(placed(result.callings)).toEqual([`${sam}@${deaconsCounselor}`, `${liv}@${primarySecretary}`]);
     expect(result.callings.map((entry) => entry.title)).toEqual([
       'Deacons Quorum First Counselor (renamed)',
       'Secretary (renamed)',
@@ -399,7 +399,7 @@ describe('net diff', () => {
     // Reverse direction: the same boards compared the other way swap the roles.
     const reverse = diffBoards(renamed, baseline);
     expect(placed(reverse.callings)).toEqual([`${sam}@${samFrom}`, `${liv}@${livFrom}`]);
-    expect(placed(reverse.releases)).toEqual([`${liv}@${deaconsCounselor}`, `${sam}@${primarySecretary}`]);
+    expect(placed(reverse.releases)).toEqual([`${sam}@${deaconsCounselor}`, `${liv}@${primarySecretary}`]);
   });
 
   it('the diff does not mutate its inputs and is frozen', () => {
@@ -541,6 +541,29 @@ describe('net diff', () => {
       expect(placed(result.releases)).toEqual(holders);
       expect(placed(result.callings)).toEqual(holders);
       expect(result.callings.every((entry) => entry.assignmentId === list.id)).toBe(true);
+    });
+
+    it('distinctIds fixture proposal diffs cleanly by lineage and detects moves across disjoint IDs', () => {
+      const { ward, current } = buildFixtureWard();
+      const proposal = buildFixtureProposal(current, ward, { distinctIds: true });
+      const renamedCopy = renameBoardIds(proposal.board, 'alt');
+      expect(Object.keys(proposal.baseline.positions).filter((id) => id in proposal.board.positions)).toEqual([]);
+      expect(Object.keys(proposal.baseline.assignments).filter((id) => id in proposal.board.assignments)).toEqual([]);
+      expect(diffBoards(proposal.baseline, proposal.board)).toEqual(empty);
+      expect(diffBoards(proposal.baseline, renamedCopy)).toEqual(empty);
+
+      const ted = memberNamed(ward, 'Ted Madeup');
+      const source = pid(proposal.board, DEACONS_ADVISER);
+      const destination = pid(proposal.board, DEACONS_COUNSELOR);
+      const baselineSource = pid(proposal.baseline, DEACONS_ADVISER);
+      const moved = expectOk(
+        placeInPosition(proposal.board, contextFor(ward), { memberId: ted, from: source, to: destination }),
+      );
+      const result = diffBoards(proposal.baseline, moved);
+      expect(placed(result.releases)).toEqual([`${ted}@${baselineSource}`]);
+      expect(placed(result.callings)).toEqual([`${ted}@${destination}`]);
+      expect(result.addedPositions).toEqual([]);
+      expect(result.removedPositions).toEqual([]);
     });
   });
 

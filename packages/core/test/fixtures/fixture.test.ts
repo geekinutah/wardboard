@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOARD_GROUP_KEYS,
+  canPlaceMemberInAssignment,
+  classifyCallingGender,
   createBoard,
   createWard,
+  proposalDiff,
   proposalId,
+  userId,
   type Board,
+  type BoardGroupId,
+  type CallingGroupId,
   type MemberId,
   type PositionId,
 } from '../../src/index.ts';
-import { buildFixtureProposal, buildFixtureWard, FIXTURE_MEMBER_NAMES } from '../../src/fixtures/index.ts';
+import {
+  buildFixtureProposal,
+  buildFixtureWard,
+  FIXTURE_MEMBER_NAMES,
+  renameBoardIds,
+} from '../../src/fixtures/index.ts';
 
 function callingCounts(board: Board): Map<MemberId, number> {
   const counts = new Map<MemberId, number>();
@@ -169,5 +180,116 @@ describe('fixture proposal', () => {
     expect(second.tabOrder).toBe(1);
     expect(second.board.id).not.toBe(first.board.id);
     expect(second.baseline.id).not.toBe(first.baseline.id);
+  });
+
+  it('fixture members have explicit gender and assignments carry valid Handbook gender rules', () => {
+    const { ward, current } = buildFixtureWard();
+    const members = Object.values(ward.members);
+
+    for (const member of members) {
+      expect(['M', 'F']).toContain(member.gender);
+    }
+    expect(members.some((m) => m.gender === 'M')).toBe(true);
+    expect(members.some((m) => m.gender === 'F')).toBe(true);
+
+    const rootBoardGroupName = (groupId: CallingGroupId): string => {
+      let group = current.callingGroups[groupId];
+      while (group !== undefined && group.parent.kind === 'callingGroup') {
+        group = current.callingGroups[group.parent.id];
+      }
+      const bgId: BoardGroupId | undefined = group?.parent.kind === 'boardGroup' ? group.parent.id : undefined;
+      return bgId === undefined ? '' : (current.boardGroups[bgId]?.name ?? '');
+    };
+
+    const rules = new Set<string>();
+    for (const assignment of Object.values(current.assignments)) {
+      const expectedRule = classifyCallingGender(rootBoardGroupName(assignment.groupId), assignment.title);
+      expect(assignment.genderRule).toBe(expectedRule);
+      if (assignment.genderRule !== undefined) rules.add(assignment.genderRule);
+    }
+    expect([...rules].sort()).toEqual(['F', 'M', 'any', 'presidency_aligned']);
+
+    for (const [posId, holderId] of Object.entries(current.placements)) {
+      const position = current.positions[posId as PositionId];
+      expect(position).toBeDefined();
+      if (position === undefined) continue;
+      expect(
+        canPlaceMemberInAssignment(current, ward, holderId, position.assignmentId, {
+          ignorePositions: new Set([position.id]),
+        }),
+      ).toEqual({ ok: true });
+    }
+  });
+
+  it('renameBoardIds rewrites positions, assignments, oversight, and approvals consistently while keeping lineages', () => {
+    const { ward, current } = buildFixtureWard();
+    const firstPlacement = Object.entries(current.placements)[0];
+    expect(firstPlacement).toBeDefined();
+    if (firstPlacement === undefined) return;
+    const [samplePosId, sampleMemberId] = firstPlacement;
+    const withApproval = createBoard(
+      {
+        ...current,
+        approvals: [
+          {
+            memberId: sampleMemberId,
+            positionId: samplePosId as PositionId,
+            approvedBy: userId('u-admin'),
+            approvedAt: '2026-01-05T12:00:00Z',
+          },
+        ],
+      },
+      ward,
+    );
+    expect(withApproval.ok).toBe(true);
+    if (!withApproval.ok) return;
+
+    const renamed = renameBoardIds(withApproval.value, 'copy');
+    const validated = createBoard(renamed, ward);
+    expect(validated.ok).toBe(true);
+
+    const sharedPositions = Object.keys(renamed.positions).filter((id) => id in current.positions);
+    const sharedAssignments = Object.keys(renamed.assignments).filter((id) => id in current.assignments);
+    expect(sharedPositions).toEqual([]);
+    expect(sharedAssignments).toEqual([]);
+
+    const originalLineages = Object.values(current.positions)
+      .map((p) => p.lineageId)
+      .sort();
+    const renamedLineages = Object.values(renamed.positions)
+      .map((p) => p.lineageId)
+      .sort();
+    expect(renamedLineages).toEqual(originalLineages);
+
+    expect(renamed.approvals).toHaveLength(1);
+    expect(renamed.approvals[0]?.positionId).not.toBe(samplePosId);
+    expect(renamed.positions[renamed.approvals[0]?.positionId as PositionId]).toBeDefined();
+    expect(renamed.oversight).toHaveLength(current.oversight.length);
+  });
+
+  it('buildFixtureProposal with distinctIds produces disjoint baseline and proposal IDs with identical lineages', () => {
+    const { ward, current } = buildFixtureWard();
+    const proposal = buildFixtureProposal(current, ward, { distinctIds: true });
+
+    const baselinePos = new Set(Object.keys(proposal.baseline.positions));
+    const boardPos = new Set(Object.keys(proposal.board.positions));
+    const currentPos = new Set(Object.keys(current.positions));
+    expect([...baselinePos].filter((id) => boardPos.has(id))).toEqual([]);
+    expect([...baselinePos].filter((id) => currentPos.has(id))).toEqual([]);
+    expect([...boardPos].filter((id) => currentPos.has(id))).toEqual([]);
+
+    const baselineAsg = new Set(Object.keys(proposal.baseline.assignments));
+    const boardAsg = new Set(Object.keys(proposal.board.assignments));
+    expect([...baselineAsg].filter((id) => boardAsg.has(id))).toEqual([]);
+
+    const lineagesOf = (b: Board) => Object.values(b.positions).map((p) => p.lineageId).sort();
+    expect(lineagesOf(proposal.baseline)).toEqual(lineagesOf(current));
+    expect(lineagesOf(proposal.board)).toEqual(lineagesOf(current));
+    expect(proposalDiff(proposal)).toEqual({
+      callings: [],
+      releases: [],
+      addedPositions: [],
+      removedPositions: [],
+    });
   });
 });

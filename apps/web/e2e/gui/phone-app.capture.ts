@@ -46,7 +46,10 @@ test('phone app at the root', async ({ page }, testInfo) => {
 
   await page.getByRole('dialog', { name: 'Boards' }).getByRole('button', { name: /^Spring adjustments/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
-  await expect(page.getByText(/\+\d+ callings? · −\d+ releases? · \d+ vacant/)).toBeVisible();
+  await expect(page.getByText(/\+[1-9]\d* callings? · −[1-9]\d* releases? · \d+ vacant/)).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Board sections' }).getByRole('button', { name: /^Changes · [1-9]\d*$/ }),
+  ).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await shot('proposal');
 

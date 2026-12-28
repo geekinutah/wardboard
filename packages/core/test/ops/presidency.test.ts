@@ -50,7 +50,7 @@ const RS_SECOND = [RS, 'Second Counselor'] as const;
 const RS_SECRETARY = [RS, 'Secretary'] as const;
 const RS_TEACHERS = ['Relief Society Teachers', 'Relief Society Teacher'] as const;
 const CHORISTER = ['Music', 'Chorister'] as const;
-const ORGANIST = ['Music', 'Organist'] as const;
+const MUSIC_COORDINATOR = ['Music', 'Music Coordinator'] as const;
 const BISHOPRIC = 'Bishopric';
 const BISHOP = [BISHOPRIC, 'Bishop'] as const;
 const BISHOP_FIRST = [BISHOPRIC, 'First Counselor'] as const;
@@ -308,13 +308,13 @@ describe('presidency release', () => {
 
   it('swapping with someone outside the presidency releases both counselors', () => {
     const { ward, board, faye, president, first, second, secretary } = reliefSociety();
-    const gus = memberNamed(ward, 'Gus Demo');
-    const organist = positionNamed(board, ...ORGANIST);
+    const flo = memberNamed(ward, 'Flo Madeup');
+    const coordinator = positionNamed(board, ...MUSIC_COORDINATOR);
 
-    const next = expectOk(swap(board, contextFor(ward), { memberId: faye, from: president, to: organist }));
+    const next = expectOk(swap(board, contextFor(ward), { memberId: faye, from: president, to: coordinator }));
 
-    expect(next.placements[president]).toBe(gus);
-    expect(next.placements[organist]).toBe(faye);
+    expect(next.placements[president]).toBe(flo);
+    expect(next.placements[coordinator]).toBe(faye);
     expect(next.placements[first]).toBeUndefined();
     expect(next.placements[second]).toBeUndefined();
     expect(next.placements[secretary]).toBeUndefined();
@@ -666,6 +666,35 @@ describe('presidency release', () => {
     expect(replaced.placements[presPos.id]).toBe(memberId('m-3'));
     expect(replaced.placements[customPos.id]).toBeUndefined();
     expect(presidencyReleases(occupied, replaced)).toEqual([{ memberId: memberId('m-2'), positionId: customPos.id }]);
+  });
+
+  it('releasing the Sunday School president cascades to a filled Sunday School secretary while clerks stay unaffected', () => {
+    const { ward, board } = fixtureSetup();
+    const ssGroup = 'Sunday School Presidency';
+    const ssPresident = positionNamed(board, ssGroup, 'President');
+    const ssSecretary = positionNamed(board, ssGroup, 'Secretary');
+    const clerk = positionNamed(board, ...CLERK);
+    const executive = positionNamed(board, ...EXECUTIVE_SECRETARY);
+    const dee = memberNamed(ward, 'Dee Pretend');
+    const ivy = memberNamed(ward, 'Ivy Notreal');
+    const dora = memberNamed(ward, 'Dora Placeholder');
+    const eli = memberNamed(ward, 'Eli Mockup');
+
+    expect(assignmentNamed(board, ssGroup, 'Secretary').leadershipRole).toBe('secretary');
+    expect(assignmentNamed(board, ...CLERK).leadershipRole).toBeNull();
+    expect(assignmentNamed(board, ...EXECUTIVE_SECRETARY).leadershipRole).toBeNull();
+
+    const filled = expectOk(placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: ssSecretary }));
+    expect(filled.placements[ssSecretary]).toBe(ivy);
+
+    const released = expectOk(releaseCalling(filled, contextFor(ward), { memberId: dee, positionId: ssPresident }));
+
+    expect(released.placements[ssPresident]).toBeUndefined();
+    expect(released.placements[ssSecretary]).toBeUndefined();
+    expect(released.positions[ssSecretary]).toEqual(board.positions[ssSecretary]);
+    expect(released.placements[clerk]).toBe(dora);
+    expect(released.placements[executive]).toBe(eli);
+    expect(presidencyReleases(filled, released)).toEqual([{ memberId: ivy, positionId: ssSecretary }]);
   });
 
   it('presidencyReleases does not report a counselor or secretary promoted to president via releaseOccupant', () => {

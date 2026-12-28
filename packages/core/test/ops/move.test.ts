@@ -153,11 +153,11 @@ describe('placeInPosition', () => {
   it('place from the dugout fills a vacancy', () => {
     const { ward, board } = fixtureSetup();
     const ivy = memberNamed(ward, 'Ivy Notreal');
-    const deacons = positionNamed(board, ...DEACONS_FIRST);
+    const secretary = positionNamed(board, ...PRIMARY_SECRETARY);
 
-    const next = expectOk(placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: deacons }));
+    const next = expectOk(placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: secretary }));
 
-    expect(next).toEqual({ ...board, placements: { ...board.placements, [deacons]: ivy } });
+    expect(next).toEqual({ ...board, placements: { ...board.placements, [secretary]: ivy } });
   });
 
   it('placing clears explicit dugout inclusion', () => {
@@ -168,7 +168,7 @@ describe('placeInPosition', () => {
     const board = rebuild(fixture, ward, { dugoutInclusions: [jay, ivy, gus] });
 
     const fromDugout = expectOk(
-      placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: positionNamed(board, ...DEACONS_FIRST) }),
+      placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: positionNamed(board, ...PRIMARY_SECRETARY) }),
     );
     const fromCalling = expectOk(
       placeInPosition(board, contextFor(ward), {
@@ -493,12 +493,12 @@ describe('both operations', () => {
   it('results are frozen and inputs untouched', () => {
     const { ward, board } = fixtureSetup();
     const snapshot = structuredClone(board);
-    const gus = memberNamed(ward, 'Gus Demo');
-    const organist = positionNamed(board, ...ORGANIST);
+    const flo = memberNamed(ward, 'Flo Madeup');
+    const coordinator = positionNamed(board, 'Music', 'Music Coordinator');
 
-    const placed = expectOk(placeInPosition(board, contextFor(ward), { memberId: gus, from: organist, to: positionNamed(board, ...CHORISTER) }));
+    const placed = expectOk(placeInPosition(board, contextFor(ward), { memberId: flo, from: coordinator, to: positionNamed(board, ...CHORISTER) }));
     const listed = expectOk(
-      addToList(board, contextFor(ward), { memberId: gus, from: organist, assignmentId: assignmentNamed(board, ...RS_TEACHERS).id }),
+      addToList(board, contextFor(ward), { memberId: flo, from: coordinator, assignmentId: assignmentNamed(board, ...RS_TEACHERS).id }),
     );
     const extended = expectOk(
       addToList(listed, contextFor(ward), {

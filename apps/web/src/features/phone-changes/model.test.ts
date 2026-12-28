@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canPlaceMemberInAssignment,
   placeInPosition,
   sequentialIds,
   type MemberId,
@@ -103,11 +104,15 @@ describe('buildPhoneChangesModel', () => {
       throw new Error('missing Cy Mockup in fixture ward');
     }
 
-    // Find a vacant position on proposal.board not held by Cy
+    // Find a vacant gender-compatible single position on proposal.board not held by Cy
     const vacantSlot = Object.values(data.proposal.board.positions).find((p) => {
       const placement = data.proposal.board.placements[p.id];
       const assignment = data.proposal.board.assignments[p.assignmentId];
-      return placement === undefined && assignment?.type === 'single';
+      return (
+        placement === undefined &&
+        assignment?.type === 'single' &&
+        canPlaceMemberInAssignment(data.proposal.board, data.ward, cy.id, assignment.id).ok
+      );
     });
     if (vacantSlot === undefined) {
       throw new Error('missing vacant single position');
@@ -192,29 +197,13 @@ describe('buildPhoneChangesModel', () => {
       members: {
         ...data.ward.members,
         [adult2Id]: {
+          ...adult1,
           id: adult2Id,
           name: 'Dana NeedsApproval',
           category: 'adult',
-          gender: 'female',
-          priesthood: 'none',
-          birthDate: '1990-01-01',
-          membershipRecordNumber: null,
-          callingLimit: 1,
-          moveInDate: null,
-          notGospelLivingDate: null,
+          gender: 'F',
           needsApproval: true,
-          outOfUnit: false,
-          homeUnit: null,
-          phone: null,
-          email: null,
-          photoUrl: null,
           removedDate: null,
-          recommendType: 'none',
-          recommendStatus: 'none',
-          recommendExpirationDate: null,
-          marriageDate: null,
-          templeMarriage: false,
-          endowmentDate: null,
         },
       },
     };
@@ -223,7 +212,11 @@ describe('buildPhoneChangesModel', () => {
     const vacantSingles = Object.values(data.proposal.board.positions).filter((p) => {
       const placement = data.proposal.board.placements[p.id];
       const assignment = data.proposal.board.assignments[p.assignmentId];
-      return placement === undefined && assignment?.type === 'single';
+      return (
+        placement === undefined &&
+        assignment?.type === 'single' &&
+        canPlaceMemberInAssignment(data.proposal.board, wardWithTwo, adult1.id, assignment.id).ok
+      );
     });
 
     const slot0 = vacantSingles[0];

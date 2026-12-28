@@ -26,8 +26,9 @@ import {
   type PositionId,
   type Ward,
 } from '../../src/index.ts';
+import { buildFixtureProposal, buildFixtureWard } from '../../src/fixtures/index.ts';
 import { A1, assignment, callingGroup, member, minimalBoard, position, valueOf, wardOf } from '../model/helpers.ts';
-import { contextFor, expectError, expectOk } from '../ops/helpers.ts';
+import { contextFor, expectError, expectOk, memberNamed, positionNamed } from '../ops/helpers.ts';
 
 const ORG = boardGroupId('bg-org');
 const EQ = callingGroupId('cg-eq');
@@ -545,5 +546,39 @@ describe('calling gender', () => {
       expect(check.message).not.toContain('Sunday School');
       expect(check.message).toContain('Music');
     }
+  });
+
+  it('refuses cross-gender moves on the fixture ward', () => {
+    const { ward, current } = buildFixtureWard();
+    const proposal = buildFixtureProposal(current, ward);
+    const board = proposal.board;
+    const ctx = contextFor(ward);
+
+    const ivy = memberNamed(ward, 'Ivy Notreal');
+    const ted = memberNamed(ward, 'Ted Madeup');
+    const deaconsCounselor = positionNamed(board, 'Deacons Quorum', 'Deacons Quorum First Counselor');
+    const eqInstructor = Object.values(board.assignments).find((a) => a.title === 'Elders Quorum Instructor');
+    const bishop = positionNamed(board, 'Bishopric', 'Bishop');
+    const primarySecretary = positionNamed(board, 'Primary Presidency', 'Secretary');
+    const ssSecretary = positionNamed(board, 'Sunday School Presidency', 'Secretary');
+
+    expect(eqInstructor).toBeDefined();
+    if (eqInstructor === undefined) return;
+
+    const femaleIntoDeacons = expectError(placeInPosition(board, ctx, { memberId: ivy, from: null, to: deaconsCounselor }));
+    expect(femaleIntoDeacons.code).toBe('gender_mismatch');
+
+    const femaleIntoEq = expectError(addToList(board, ctx, { memberId: ivy, from: null, assignmentId: eqInstructor.id }));
+    expect(femaleIntoEq.code).toBe('gender_mismatch');
+
+    const femaleIntoBishop = expectError(releaseOccupant(board, ctx, { memberId: ivy, from: null, to: bishop }));
+    expect(femaleIntoBishop.code).toBe('gender_mismatch');
+
+    const maleIntoPrimarySec = expectError(placeInPosition(board, ctx, { memberId: ted, from: null, to: primarySecretary }));
+    expect(maleIntoPrimarySec.code).toBe('gender_mismatch');
+
+    // Sunday School President (Dee Pretend) is female, so male Secretary is refused by presidency_aligned.
+    const maleIntoSsSec = expectError(placeInPosition(board, ctx, { memberId: ted, from: null, to: ssSecretary }));
+    expect(maleIntoSsSec.code).toBe('gender_mismatch');
   });
 });

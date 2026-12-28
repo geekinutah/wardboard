@@ -16,8 +16,10 @@ test("open the fixture proposal's summary and download the CSV", async ({ page }
   await expect(summaryButton).toBeVisible();
   await summaryButton.click();
 
-  // Summary page is open
+  // Summary page is open and shows the seeded non-zero diff (B-058)
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
+  await expect(page.getByText('Jay Storybook')).toBeVisible();
+  await expect(page.getByText('Ezra Imaginary')).toBeVisible();
   const backButton = page.getByRole('button', { name: '← Back to board' });
   await expect(backButton).toBeVisible();
 

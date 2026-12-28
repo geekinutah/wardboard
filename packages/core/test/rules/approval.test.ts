@@ -45,7 +45,7 @@ import {
 
 const PRIMARY = ['Primary Teachers', 'Primary Teacher'] as const;
 const CHORISTER = ['Music', 'Chorister'] as const;
-const DEACONS_COUNSELOR = ['Deacons Quorum', 'Deacons Quorum First Counselor'] as const;
+const PRIMARY_SECRETARY = ['Primary Presidency', 'Secretary'] as const;
 const RS_TEACHERS = ['Relief Society Teachers', 'Relief Society Teacher'] as const;
 const SS_SECRETARY = ['Sunday School Presidency', 'Secretary'] as const;
 
@@ -315,18 +315,18 @@ describe('needs-approval placements', () => {
 
   it('approval is tied to member and position', () => {
     const setup = fixtureProposal();
-    const deacons = positionNamed(setup.proposal.board, ...DEACONS_COUNSELOR);
+    const primarySec = positionNamed(setup.proposal.board, ...PRIMARY_SECRETARY);
     const secretary = positionNamed(setup.proposal.board, ...SS_SECRETARY);
     const holdingBoth = place(
       place(setup.proposal, setup.ward, setup.cy, null, setup.chorister),
       setup.ward,
       setup.cy,
       null,
-      deacons,
+      primarySec,
     );
     const approved = approve(holdingBoth.board, setup.ward, holdingBoth.baseline, setup.cy, setup.chorister);
     const moved = expectOk(
-      placeInPosition(approved, contextFor(setup.ward), { memberId: setup.cy, from: deacons, to: secretary }),
+      placeInPosition(approved, contextFor(setup.ward), { memberId: setup.cy, from: primarySec, to: secretary }),
     );
     const proposal = replaceBoard(holdingBoth, setup.ward, moved);
     const kept = approvalOf(setup.cy, setup.chorister);
@@ -482,17 +482,17 @@ describe('needs-approval placements', () => {
     const setup = fixtureProposal();
     const bea = memberNamed(setup.ward, 'Bea Placeholder');
     const ward = withNeedsApproval(setup.ward, bea, true);
-    const deacons = positionNamed(setup.proposal.board, ...DEACONS_COUNSELOR);
+    const primarySec = positionNamed(setup.proposal.board, ...PRIMARY_SECRETARY);
     const secretary = positionNamed(setup.proposal.board, ...SS_SECRETARY);
     const placed = place(
-      place(place(setup.proposal, ward, setup.cy, null, setup.chorister), ward, setup.cy, null, deacons),
+      place(place(setup.proposal, ward, setup.cy, null, setup.chorister), ward, setup.cy, null, primarySec),
       ward,
       bea,
       positionNamed(setup.proposal.board, ...PRIMARY, 0),
       secretary,
     );
     const cyChorister = approve(placed.board, ward, placed.baseline, setup.cy, setup.chorister);
-    const cyBoth = approve(cyChorister, ward, placed.baseline, setup.cy, deacons);
+    const cyBoth = approve(cyChorister, ward, placed.baseline, setup.cy, primarySec);
     const all = approve(cyBoth, ward, placed.baseline, bea, secretary, userId('u-bea'), '2026-03-02T10:00:00+00:00');
     const dropped = dropMemberApprovals(all, ward, setup.cy);
 
@@ -537,15 +537,15 @@ describe('needs-approval placements', () => {
 
   it('unapprovedPlacements lists only unapproved requirements', () => {
     const setup = fixtureProposal();
-    const deacons = positionNamed(setup.proposal.board, ...DEACONS_COUNSELOR);
+    const primarySec = positionNamed(setup.proposal.board, ...PRIMARY_SECRETARY);
     const holdingBoth = place(
-      place(setup.proposal, setup.ward, setup.cy, null, deacons),
+      place(setup.proposal, setup.ward, setup.cy, null, primarySec),
       setup.ward,
       setup.cy,
       null,
       setup.chorister,
     );
-    const approved = approve(holdingBoth.board, setup.ward, holdingBoth.baseline, setup.cy, deacons);
+    const approved = approve(holdingBoth.board, setup.ward, holdingBoth.baseline, setup.cy, primarySec);
     const oneLeft = replaceBoard(holdingBoth, setup.ward, approved);
 
     expect(unapprovedPlacements(oneLeft, setup.ward)).toEqual([
@@ -588,12 +588,12 @@ describe('needs-approval placements', () => {
 
   it('a flagged member with two suggested callings needs an approval for each', () => {
     const setup = fixtureProposal();
-    const deacons = positionNamed(setup.proposal.board, ...DEACONS_COUNSELOR);
-    const swappedBoard = swapBoardGroupOrder(setup.proposal.board, setup.ward, 'aaronic_priesthood', 'ward_wide');
+    const primarySec = positionNamed(setup.proposal.board, ...PRIMARY_SECRETARY);
+    const swappedBoard = swapBoardGroupOrder(setup.proposal.board, setup.ward, 'primary', 'ward_wide');
     const swapped = replaceBoard(setup.proposal, setup.ward, swappedBoard);
-    const holdingBoth = place(place(swapped, setup.ward, setup.cy, null, deacons), setup.ward, setup.cy, null, setup.chorister);
-    // Ward-wide now sorts before Aaronic, so chorister precedes deacons even though its id is greater.
-    expect(deacons < setup.chorister).toBe(true);
+    const holdingBoth = place(place(swapped, setup.ward, setup.cy, null, primarySec), setup.ward, setup.cy, null, setup.chorister);
+    // Ward-wide now sorts before Primary, so chorister precedes primarySec even though its id is greater.
+    expect(primarySec < setup.chorister).toBe(true);
 
     const approvedChorister = approve(holdingBoth.board, setup.ward, holdingBoth.baseline, setup.cy, setup.chorister);
     const partial = replaceBoard(holdingBoth, setup.ward, approvedChorister);
@@ -601,25 +601,25 @@ describe('needs-approval placements', () => {
 
     expect(approvalRequirements(partial, setup.ward)).toEqual([
       { memberId: setup.cy, positionId: setup.chorister, approval: choristerApproval },
-      { memberId: setup.cy, positionId: deacons, approval: null },
+      { memberId: setup.cy, positionId: primarySec, approval: null },
     ]);
     expect(unapprovedPlacements(partial, setup.ward)).toEqual([
-      { memberId: setup.cy, positionId: deacons, approval: null },
+      { memberId: setup.cy, positionId: primarySec, approval: null },
     ]);
 
-    const deaconsApproval = approvalOf(setup.cy, deacons, userId('u-other'), APPROVED_AT_OFFSET);
+    const primarySecApproval = approvalOf(setup.cy, primarySec, userId('u-other'), APPROVED_AT_OFFSET);
     const both = approve(
       approvedChorister,
       setup.ward,
       holdingBoth.baseline,
       setup.cy,
-      deacons,
-      deaconsApproval.approvedBy,
-      deaconsApproval.approvedAt,
+      primarySec,
+      primarySecApproval.approvedBy,
+      primarySecApproval.approvedAt,
     );
     expect(approvalRequirements(replaceBoard(partial, setup.ward, both), setup.ward)).toEqual([
       { memberId: setup.cy, positionId: setup.chorister, approval: choristerApproval },
-      { memberId: setup.cy, positionId: deacons, approval: deaconsApproval },
+      { memberId: setup.cy, positionId: primarySec, approval: primarySecApproval },
     ]);
 
     const nested = nestedCallings();

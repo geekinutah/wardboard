@@ -37,7 +37,7 @@ async function addOneCalling(page: Page, name: string): Promise<void> {
           board: {
             positions: Record<string, { id: string; assignmentId: string }>;
             placements: Record<string, string | undefined>;
-            assignments: Record<string, { type: string }>;
+            assignments: Record<string, { type: string; genderRule?: string }>;
           };
         }
         const message = JSON.parse(String(event.data)) as Snap;
@@ -52,9 +52,14 @@ async function addOneCalling(page: Page, name: string): Promise<void> {
           const ivy = Object.values(message.ward.members).find(
             (m) => m.name === 'Ivy Notreal',
           );
-          const vacant = Object.values(board.positions).find(
-            (p) => board.placements[p.id] === undefined && board.assignments[p.assignmentId]?.type === 'single',
-          );
+          const vacant = Object.values(board.positions).find((p) => {
+            const assignment = board.assignments[p.assignmentId];
+            return (
+              board.placements[p.id] === undefined &&
+              assignment?.type === 'single' &&
+              (assignment.genderRule === undefined || assignment.genderRule === 'any' || assignment.genderRule === 'F')
+            );
+          });
           if (ivy === undefined || vacant === undefined) {
             fail('no Ivy or no vacancy');
             return;

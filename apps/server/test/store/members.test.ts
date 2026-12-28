@@ -304,7 +304,7 @@ describe('member profile store', () => {
 
     take(store.setNeedsApproval(ada.id, true));
     const cyOnApproved = suggestAndApprove(store, approvedId, cy.id, 'Chorister', approver);
-    suggestAndApprove(store, approvedId, ada.id, 'Secretary', approver);
+    suggestAndApprove(store, approvedId, ada.id, 'Deacons Quorum First Counselor', approver);
     const cyOnLater = suggestAndApprove(store, approvedLaterId, cy.id, 'Chorister', approver);
     const cyOnAccepted = suggestAndApprove(store, acceptedId, cy.id, 'Chorister', approver);
     placeOnly(store, placedId, cy.id, 'Chorister');

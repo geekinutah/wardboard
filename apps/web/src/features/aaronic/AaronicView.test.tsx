@@ -227,8 +227,8 @@ describe('AaronicView', () => {
       'deacons counselor is filled',
     );
     const member = required(
-      Object.values(data.ward.members).find((item) => item.name === 'Liv Example'),
-      'Liv Example missing',
+      Object.values(data.ward.members).find((item) => item.name === 'Gus Demo'),
+      'Gus Demo missing',
     );
     const next = expectOk(
       placeInPosition(board, { ward: data.ward, ids: sequentialIds('aaronic') }, {
@@ -241,7 +241,7 @@ describe('AaronicView', () => {
     renderAaronic({ board: next, baseline: board });
     const region = screen.getByRole('region', { name: 'Deacons Quorum' });
     expect(within(region).getByText('+ Proposed')).toBeInTheDocument();
-    expect(within(region).getByText('Liv Example')).toBeInTheDocument();
+    expect(within(region).getByText('Gus Demo')).toBeInTheDocument();
   });
 
   it('B-104: quorum columns carry data-zoom-target for Level 3 drill-down', () => {

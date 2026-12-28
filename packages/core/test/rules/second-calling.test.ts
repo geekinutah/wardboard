@@ -33,7 +33,7 @@ import {
 const RS_TEACHERS = ['Relief Society Teachers', 'Relief Society Teacher'] as const;
 const NURSERY = ['Nursery', 'Nursery Leader'] as const;
 const CHORISTER = ['Music', 'Chorister'] as const;
-const DEACONS_FIRST = ['Deacons Quorum', 'Deacons Quorum First Counselor'] as const;
+const PRIMARY_SECRETARY = ['Primary Presidency', 'Secretary'] as const;
 const ORGANIST = ['Music', 'Organist'] as const;
 const BISHOP = ['Bishopric', 'Bishop'] as const;
 const BISHOP_FIRST = ['Bishopric', 'First Counselor'] as const;
@@ -131,7 +131,7 @@ describe('secondCallingNotices', () => {
     expect(holdingsOf(board, ivy)).toEqual([]);
 
     const after = expectOk(
-      placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: positionNamed(board, ...DEACONS_FIRST) }),
+      placeInPosition(board, contextFor(ward), { memberId: ivy, from: null, to: positionNamed(board, ...PRIMARY_SECRETARY) }),
     );
 
     expect(secondCallingNotices(board, after)).toEqual([]);

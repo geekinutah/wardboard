@@ -13,9 +13,11 @@ test('summary-mode', async ({ page }, testInfo) => {
   await page.getByRole('tab', { name: 'Spring adjustments' }).click();
   await expect(page.getByRole('tab', { name: 'Spring adjustments' })).toHaveAttribute('aria-selected', 'true');
 
-  // Open Summary
+  // Open Summary (verify seeded non-zero diff is rendered before screenshot)
   await page.getByRole('button', { name: 'Summary' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Spring adjustments' })).toBeVisible();
+  await expect(page.getByText('Jay Storybook')).toBeVisible();
+  await expect(page.getByText('Ezra Imaginary')).toBeVisible();
 
   // Project names are `<viewport>-<browser>` (docs/gui-verification.md).
   await page.screenshot({

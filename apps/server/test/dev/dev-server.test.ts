@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { canPlaceMemberInAssignment, diffBoards, type PositionId } from '@wardboard/core';
 import { FIXTURE_MEMBER_NAMES } from '@wardboard/core/fixtures';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isSafeResetPath, parseDevPort, seedFixtureDataDir, startDevServer } from '../../dev/index.ts';
@@ -62,6 +63,39 @@ describe('seedFixtureDataDir', () => {
     expect(second.store.listProposals()).toHaveLength(1);
     expect(Object.keys(second.store.loadWard().members)).toHaveLength(FIXTURE_MEMBER_NAMES.length);
     second.close();
+  });
+
+  it('seeded Spring adjustments proposal has non-zero callings and releases with valid gender placements', async () => {
+    const dataDir = await makeTempDir();
+    expect(seedFixtureDataDir(dataDir)).toBe('seeded');
+
+    const opened = openVerifiedStore(dataDir);
+    try {
+      const ward = opened.store.loadWard();
+      const summary = opened.store.listProposals().find((p) => p.name === 'Spring adjustments');
+      expect(summary).toBeDefined();
+      if (summary === undefined) return;
+      const proposal = opened.store.loadProposal(summary.id);
+      expect(proposal).not.toBeNull();
+      if (proposal === null) return;
+
+      const diff = diffBoards(proposal.baseline, proposal.board);
+      expect(diff.callings.length).toBeGreaterThanOrEqual(1);
+      expect(diff.releases.length).toBeGreaterThanOrEqual(1);
+
+      for (const [posId, holderId] of Object.entries(proposal.board.placements)) {
+        const position = proposal.board.positions[posId as PositionId];
+        expect(position).toBeDefined();
+        if (position === undefined) continue;
+        expect(
+          canPlaceMemberInAssignment(proposal.board, ward, holderId, position.assignmentId, {
+            ignorePositions: new Set([position.id]),
+          }),
+        ).toEqual({ ok: true });
+      }
+    } finally {
+      opened.close();
+    }
   });
 });
 
