@@ -49,6 +49,12 @@ function positiveInteger(value: unknown, field: string): number {
   return value;
 }
 
+/** `https:` anywhere, or plain `http:` only on the loopback hosts (`127.0.0.1` / `localhost`). */
+export function isAllowedUrl(url: URL): boolean {
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  return url.protocol === 'https:' || (url.protocol === 'http:' && loopback);
+}
+
 /** `https:` anywhere, or plain `http:` only on the loopback hosts the tests use. */
 function startUrl(value: unknown): string {
   const text = nonEmptyString(value, 'startUrl');
@@ -58,8 +64,7 @@ function startUrl(value: unknown): string {
   } catch {
     throw new ConfigError('startUrl');
   }
-  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
-  if (url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) return text;
+  if (isAllowedUrl(url)) return text;
   throw new ConfigError('startUrl');
 }
 

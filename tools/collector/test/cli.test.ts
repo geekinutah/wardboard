@@ -15,12 +15,18 @@ type CliRun = { code: number | null; stdout: string; stderr: string };
  * Runs the real `collect` entry point. When the sign-in prompt appears, it
  * either presses Enter or sends Ctrl-C (SIGINT).
  */
-function runCli(args: string[], onPrompt: 'enter' | 'sigint' = 'enter'): Promise<CliRun> {
+function runCli(
+  args: string[],
+  onPrompt: 'enter' | 'sigint' | 'enter-then-eof' | 'eof-at-prompt' | 'piped-enter-eof' = 'enter',
+): Promise<CliRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let prompted = false;
+    if (onPrompt === 'piped-enter-eof') {
+      child.stdin.end('\n');
+    }
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
@@ -28,7 +34,9 @@ function runCli(args: string[], onPrompt: 'enter' | 'sigint' = 'enter'): Promise
       if (!prompted && stdout.includes(SIGN_IN)) {
         prompted = true;
         if (onPrompt === 'enter') child.stdin.write('\n');
-        else child.kill('SIGINT');
+        else if (onPrompt === 'enter-then-eof') child.stdin.end('\n');
+        else if (onPrompt === 'eof-at-prompt') child.stdin.end();
+        else if (onPrompt === 'sigint') child.kill('SIGINT');
       }
     });
     child.stderr.on('data', (chunk: string) => (stderr += chunk));
@@ -98,6 +106,31 @@ describe('collect CLI', () => {
     expect(run.stdout).toContain(
       'Collection cancelled. Run again with --resume to continue or --cleanup to delete what was collected.',
     );
+  });
+
+  it('piped newline followed immediately by stdin EOF confirms sign-in and completes collection', async () => {
+    const configDir = await staging();
+    const dir1 = await staging();
+    const dir2 = await staging();
+    const dir3 = await staging();
+    const config = await writeConfig(configDir);
+
+    // Case 1: newline piped before prompt and stdin immediately closed (e.g. `printf "\n" | collect ...`).
+    const piped = await runCli(['--staging', dir1, '--config', config, '--headless'], 'piped-enter-eof');
+    expect(piped.stderr).toBe('');
+    expect(piped.code).toBe(0);
+    expect(piped.stdout).toContain('Done. 8 portraits');
+
+    // Case 2: newline written at prompt followed immediately by stdin EOF.
+    const atPrompt = await runCli(['--staging', dir2, '--config', config, '--headless'], 'enter-then-eof');
+    expect(atPrompt.stderr).toBe('');
+    expect(atPrompt.code).toBe(0);
+    expect(atPrompt.stdout).toContain('Done. 8 portraits');
+
+    // Case 3: EOF with no newline while waiting at sign-in prompt still cancels with exit 1.
+    const eofCancel = await runCli(['--staging', dir3, '--config', config, '--headless'], 'eof-at-prompt');
+    expect(eofCancel.code).toBe(1);
+    expect(eofCancel.stdout).toContain('Collection cancelled.');
   });
 
   it('bad arguments, invalid config and refused staging exit 2', async () => {

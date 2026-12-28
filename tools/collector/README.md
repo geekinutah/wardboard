@@ -67,10 +67,37 @@ addresses, phone numbers, email addresses, birth dates, Church record numbers,
 links, page HTML or page captures, cookies, tokens or URLs. Running it twice
 over the same directory produces the same `manifest.json`.
 
-`<dir>/wardboard-collector/state.json` records progress (household positions,
+`<dir>/wardboard-collector/state.json` records progress (hashed household keys,
 not names or links), the collected names and the files the collector wrote, so
-that `--resume` and `--cleanup` work. Successful runs keep the bundle: it is
-yours to hand off. Do not commit it or share it.
+that `--resume` and `--cleanup` work even if the directory order changes between
+runs. Successful runs keep the bundle: it is yours to hand off. Do not commit it
+or share it.
+
+## Bring photos into WardBoard
+
+WardBoard supports two ways to use this collector in **Settings → Directory photos**:
+
+1. **Collect directly from Settings (Admins on the WardBoard computer):**
+   Open **Settings → Directory photos** and click **Collect from the directory**.
+   The sign-in window opens on the computer running WardBoard (a phone or another
+   computer does not show that window). Sign in yourself, click **Continue**,
+   watch progress in Settings, and review matches directly without selecting
+   files. Temporary collection files on that computer are removed automatically
+   when you finish or cancel.
+2. **Import an existing CLI bundle:**
+   Open **Settings → Directory photos**, click **Import an existing bundle**,
+   select `manifest.json` and the portrait files from
+   `<dir>/wardboard-collector/bundle/`, and click **Review photo bundle**.
+   Confirm any ambiguous or namesake matches, apply first-time photos, and
+   compare any existing-photo replacements side by side one at a time
+   (**Keep Current**, **Use New Photo**, or **Cancel**). Then clean up the
+   temporary staging folder:
+
+   ```sh
+   pnpm --filter @wardboard/collector run collect -- --staging <staging-dir> --cleanup
+   ```
+
+Direct in-app member-photo upload also works independently of directory collection.
 
 ## Cleanup
 
@@ -83,15 +110,19 @@ and exits 1; fix the permissions and run `--cleanup` again.
 
 ## Limits
 
-- **The selectors follow the directory map.** `config/directory.json` is
-  `directory-v2`: household links under `/households/`, member links under
-  `/members/`, member photos under `/photos/members/`, and the household photo
-  under `/photos/households/`. If a run stops with
-  `Unsupported directory layout (expected directory-v2). Nothing was imported.`,
-  the page no longer matches that shape. The collector never guesses.
-- **Bringing a bundle into WardBoard is not available yet.** For now the
-  collector only produces the bundle. Uploading a portrait to a member in the
-  app works independently.
+- **The selectors follow the directory map (`directory-v2`).**
+  `config/directory.json` targets `directory-v2`: household links under
+  `/households/`, member containers matched by member links under `/members/`
+  (so members without a portrait are still recorded in `manifest.json` under
+  `missing` with `"reason": "none"`), member photos under `/photos/members/`,
+  and household photos under `/photos/households/`. If the page no longer
+  matches that shape, the collector logs a fixed non-PII reason (for example,
+  `Household list did not appear in time.`, `Household list had no household links.`,
+  or `Household page had no member entries.`) followed by
+  `Unsupported directory layout (expected directory-v2). Nothing was imported.`
+  The collector never guesses.
+- **Retention limit.** A collection older than 7 days cannot be resumed and is
+  flagged at startup so you can remove it with `--cleanup`.
 
 ## Development
 

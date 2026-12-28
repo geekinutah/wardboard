@@ -7,7 +7,7 @@
     "householdLink": "a[href*='/households/']:not([href*='/move'])",
     "householdName": "h1",
     "householdImage": "img[src*='/photos/households/']",
-    "memberEntry": "div:has(> div > img[src*='/photos/members/']):has(> div > a[href*='/members/'])",
+    "memberEntry": "div:has(> div > a[href*='/members/'])",
     "memberName": "a[href*='/members/']",
     "memberPortrait": "img[src*='/photos/members/']",
     "signedOut": "form[action*='signin'], #okta-sign-in"

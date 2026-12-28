@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '../src/collect.ts';
 import { ConfigError, loadConfig, parseConfig } from '../src/config.ts';
+import { writeManifestText, writePortraitFile, writeState } from '../src/staging.ts';
 import { startDirectoryServer, type DirectoryServer } from './support/directory-server.ts';
 import {
   bundleDir,
@@ -84,6 +85,65 @@ describe('staging folder', () => {
     expect(run.result.status).toBe('done');
     expect((await stat(workDir(dir))).mode & 0o777).toBe(0o700);
     expect((await stat(bundleDir(dir))).mode & 0o777).toBe(0o700);
+  });
+
+  it('tightens permissions to 0600 on pre-existing temp and portrait files', async () => {
+    const dir = await staging();
+    await mkdir(bundleDir(dir), { recursive: true });
+    // Pre-create temp and portrait files with looser permissions (0644) to verify explicit chmod(0o600).
+    await writeFile(join(workDir(dir), 'state.json.tmp'), 'old', { mode: 0o644 });
+    await chmod(join(workDir(dir), 'state.json.tmp'), 0o644);
+    await writeFile(join(workDir(dir), 'bundle', 'manifest.json.tmp'), 'old', { mode: 0o644 });
+    await chmod(join(workDir(dir), 'bundle', 'manifest.json.tmp'), 0o644);
+    const portraitName = `${'a'.repeat(64)}.png`;
+    await writeFile(join(bundleDir(dir), portraitName), Buffer.from([1, 2, 3]), { mode: 0o644 });
+    await chmod(join(bundleDir(dir), portraitName), 0o644);
+
+    await writeState(workDir(dir), {
+      layoutVersion: 'directory-v1',
+      startedAt: T0.toISOString(),
+      completedHouseholds: [],
+      portraits: [],
+      missing: [],
+      skippedHousehold: 0,
+      failed: 0,
+      createdFiles: [],
+    });
+    await writeManifestText(workDir(dir), '{}\n');
+    await writePortraitFile(bundleDir(dir), portraitName, Buffer.from([1, 2, 3]));
+
+    expect((await stat(join(workDir(dir), 'state.json'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(bundleDir(dir), 'manifest.json'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(bundleDir(dir), portraitName))).mode & 0o777).toBe(0o600);
+  });
+
+  it('warns at startup when a stale collection exceeds the 7-day retention window and supports cleanup', async () => {
+    const dir = await staging();
+    const config = await fixtureConfig(server);
+    const controller = new AbortController();
+    const first = await runCollector(
+      dir,
+      config,
+      { signal: controller.signal, now: () => T0 },
+      {
+        onLog: (line) => {
+          if (line.startsWith('Households 1 of 5')) controller.abort();
+        },
+      },
+    );
+    expect(first.result.status).toBe('cancelled');
+
+    // Starting a new run after > 7 days surfaces the stale retention warning directing explicit --cleanup.
+    const staleNew = await runCollector(dir, config, { mode: 'new', now: () => new Date(T0.getTime() + 8 * DAY) });
+    const oldMessage = 'This collection is more than 7 days old. Run again with --cleanup to delete it.';
+    expect(staleNew.result).toEqual({ status: 'refused', exitCode: 2, message: oldMessage });
+    expect(staleNew.logs).toEqual([oldMessage]);
+    expect(staleNew.signInMessages).toEqual([]);
+
+    // Explicit cleanup deletes the stale collection.
+    const cleaned = await cleanup(dir, () => undefined);
+    expect(cleaned.exitCode).toBe(0);
+    expect(existsSync(workDir(dir))).toBe(false);
   });
 });
 
@@ -233,6 +293,44 @@ describe('cleanup', () => {
     expect(await readFile(join(dir, 'precious.txt'), 'utf8')).toBe('keep');
     expect(existsSync(workDir(dir))).toBe(false);
   });
+
+  it('rejects a symlinked wardboard-collector work directory without touching its target', async () => {
+    const dir = await staging();
+    const target = await staging();
+    await mkdir(join(target, 'bundle'), { recursive: true });
+    await writeFile(join(target, 'state.json'), '{"createdFiles":[]}');
+    await writeFile(join(target, 'bundle', 'manifest.json'), '{}');
+    await symlink(target, workDir(dir));
+
+    const logs: string[] = [];
+    const result = await cleanup(dir, (line) => logs.push(line));
+    expect(result.exitCode).toBe(1);
+    expect(result.deleted).toBe(0);
+    expect(existsSync(join(target, 'state.json'))).toBe(true);
+    expect(existsSync(join(target, 'bundle', 'manifest.json'))).toBe(true);
+  });
+
+  it('handles corrupt state.json safely without stranding bundle portraits while preserving user files', async () => {
+    const dir = await staging();
+    const run = await runCollector(dir, await fixtureConfig(server));
+    expect(run.result.status).toBe('done');
+
+    // Corrupt state.json and add a user file outside and inside bundle.
+    await writeFile(join(workDir(dir), 'state.json'), '{truncated-corrupt-json');
+    await writeFile(join(workDir(dir), 'user-note.txt'), 'keep-me');
+    await writeFile(join(bundleDir(dir), 'user-photo.png'), 'keep-user-photo');
+
+    const logs: string[] = [];
+    const result = await cleanup(dir, (line) => logs.push(line));
+    expect(result.exitCode).toBe(0);
+    expect(result.failed).toBe(0);
+    // Collector-created portraits (64-hex), manifest.json, and corrupt state.json were all removed.
+    const remaining = await listFiles(workDir(dir));
+    expect(remaining).toEqual([join('bundle', 'user-photo.png'), 'user-note.txt']);
+    expect(result.left).toBe(2);
+    expect(await readFile(join(workDir(dir), 'user-note.txt'), 'utf8')).toBe('keep-me');
+    expect(await readFile(join(bundleDir(dir), 'user-photo.png'), 'utf8')).toBe('keep-user-photo');
+  });
 });
 
 describe('config', () => {
@@ -281,10 +379,30 @@ describe('config', () => {
 describe('source boundaries', () => {
   const srcDir = new URL('../src/', import.meta.url).pathname;
 
-  async function sources(): Promise<[string, string][]> {
-    const names = (await readdir(srcDir, { recursive: true })).filter((n) => n.endsWith('.ts'));
-    return Promise.all(names.map(async (n) => [n, await readFile(join(srcDir, n), 'utf8')] as [string, string]));
+  const SOURCE_FILE = /\.(?:[cm]?[tj]s)$/;
+
+  async function readSourceFiles(dir: string): Promise<[string, string][]> {
+    const names = (await readdir(dir, { recursive: true })).filter((n) => SOURCE_FILE.test(n));
+    return Promise.all(names.map(async (n) => [n, await readFile(join(dir, n), 'utf8')] as [string, string]));
   }
+
+  async function sources(): Promise<[string, string][]> {
+    return readSourceFiles(srcDir);
+  }
+
+  it('source-boundary scanner scans .ts, .mts, .cts, .js, .mjs, and .cjs files', async () => {
+    const dir = await staging();
+    await writeFile(join(dir, 'a.ts'), 'export const a = 1;\n');
+    await writeFile(join(dir, 'b.mts'), 'export const b = 2;\n');
+    await writeFile(join(dir, 'c.cts'), 'export const c = 3;\n');
+    await writeFile(join(dir, 'd.js'), 'import "node:http";\n');
+    await writeFile(join(dir, 'e.mjs'), 'fetch("https://example.invalid");\n');
+    await writeFile(join(dir, 'f.cjs'), 'require("node:net");\n');
+    await writeFile(join(dir, 'README.md'), 'not code\n');
+
+    const scanned = (await readSourceFiles(dir)).map(([name]) => name).sort();
+    expect(scanned).toEqual(['a.ts', 'b.mts', 'c.cts', 'd.js', 'e.mjs', 'f.cjs'].sort());
+  });
 
   it('the collector source uses no forbidden browser APIs', async () => {
     const files = await sources();

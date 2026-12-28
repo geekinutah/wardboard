@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseConfig } from '../src/config.ts';
 import {
   ALWAYS_FAILING,
   CANARIES,
@@ -10,6 +12,7 @@ import {
   IMAGES,
   startDirectoryServer,
   type DirectoryServer,
+  type Household,
 } from './support/directory-server.ts';
 import { sha256 } from './support/images.ts';
 import {
@@ -292,6 +295,316 @@ describe('repeat runs', () => {
       await server.close();
       await removeTemp(first);
       await removeTemp(second);
+    }
+  });
+});
+
+describe('SPA navigation, resume reorder, WebP & security hardening, and layout diagnostics', () => {
+  const SHIPPED = fileURLToPath(new URL('../config/directory.json', import.meta.url));
+  const EXPIRED = 'Sign-in expired. Sign in again in the browser window, then press Enter here.';
+
+  it('waits for SPA household content when list page already has an <h1>', async () => {
+    const server = await startDirectoryServer({
+      layout: 'v2',
+      spa: { delayMs: 120 },
+      households: [
+        {
+          id: 'spa-alpha',
+          name: 'Fictional Household Alpha',
+          image: 'household-beta.png',
+          members: [
+            { name: 'Ada Fictional', photo: 'ada.png' },
+            { name: 'Ben Example' },
+          ],
+        },
+        {
+          id: 'spa-beta',
+          name: 'Fictional Household Beta',
+          members: [{ name: 'Eli Madeup', photo: 'eli.png' }],
+        },
+      ],
+    });
+    const staging = await tempStaging();
+    try {
+      const raw = JSON.parse(await readFile(SHIPPED, 'utf8')) as Record<string, unknown>;
+      raw.startUrl = server.startUrl;
+      raw.timeouts = { navigationMs: 10000, elementMs: 4000 };
+      const config = parseConfig(raw);
+      const run = await runCollector(staging, config);
+      expect(run.result).toMatchObject({ status: 'done', exitCode: 0 });
+      const { manifest } = await readManifest(staging);
+      expect(manifest.portraits).toEqual([
+        { name: 'Ada Fictional', file: file('ada.png'), duplicateName: false },
+        { name: 'Eli Madeup', file: file('eli.png'), duplicateName: false },
+      ]);
+      expect(manifest.missing).toEqual([{ name: 'Ben Example', reason: 'none' }]);
+      expect(manifest.skippedHousehold).toBe(1);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+    }
+  });
+
+  it('--resume after household list reorder does not skip or duplicate households', async () => {
+    const alpha: Household = {
+      id: 'hh-alpha',
+      name: 'Fictional Household Alpha',
+      members: [{ name: 'Ada Fictional', photo: 'ada.png' }],
+    };
+    const beta: Household = {
+      id: 'hh-beta',
+      name: 'Fictional Household Beta',
+      members: [{ name: 'Eli Madeup', photo: 'eli.png' }],
+    };
+    const gamma: Household = {
+      id: 'hh-gamma',
+      name: 'Fictional Household Gamma',
+      members: [{ name: 'Ben Example' }],
+    };
+    const delta: Household = {
+      id: 'hh-delta',
+      name: 'Fictional Household Delta',
+      members: [{ name: 'Dee Imaginary', photo: 'dee.jpg' }],
+    };
+    const initialOrder: Household[] = [alpha, beta, gamma, delta];
+    const reordered: Household[] = [gamma, alpha, delta, beta];
+
+    const server = await startDirectoryServer({ households: initialOrder });
+    const staging = await tempStaging();
+    const reference = await tempStaging();
+    try {
+      const config = await fixtureConfig(server);
+      const refRun = await runCollector(reference, config);
+      expect(refRun.result.status).toBe('done');
+      const expected = (await readManifest(reference)).text;
+
+      const controller = new AbortController();
+      const first = await runCollector(
+        staging,
+        config,
+        { signal: controller.signal },
+        {
+          onLog: (line) => {
+            if (line.startsWith('Households 2 of 4')) controller.abort();
+          },
+        },
+      );
+      expect(first.result.status).toBe('cancelled');
+
+      // Reorder the directory before resuming: previously completed hh-alpha & hh-beta moved to indices 1 and 3.
+      server.setHouseholds(reordered);
+      const adaCountBefore = server.photoRequests('ada.png');
+      const eliCountBefore = server.photoRequests('eli.png');
+
+      const resumed = await runCollector(staging, config, { mode: 'resume' });
+      expect(resumed.result).toMatchObject({ status: 'done', exitCode: 0 });
+      // Previously completed households were not fetched again.
+      expect(server.photoRequests('ada.png')).toBe(adaCountBefore);
+      expect(server.photoRequests('eli.png')).toBe(eliCountBefore);
+      expect((await readManifest(staging)).text).toBe(expected);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+      await removeTemp(reference);
+    }
+  });
+
+  it('corrupt WebP (truncated RIFF....WEBP) and >5 MiB WebP record per-member failed without aborting', async () => {
+    const MiB = 1024 * 1024;
+    // Valid RIFF....WEBP header followed by truncated/corrupt payload.
+    const corruptWebp = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, 0xde, 0xad,
+    ]);
+    // A valid 1x1 WebP padded past 5 MiB: without a pre-transcode size check,
+    // Chromium decodes it to a small JPEG and falsely accepts the >5 MiB upload.
+    const validWebp = Buffer.from(
+      'UklGRhYCAABXRUJQVlA4WAoAAAAgAAAAAQAAAQAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZWUDggKAAAAJABAJ0BKgIAAgABQCYliAJ0ugADmAD++ajv7U2Kqed36FGyiXzAAAA=',
+      'base64',
+    );
+    const oversizeWebp = Buffer.concat([validWebp, Buffer.alloc(6 * MiB - validWebp.length, 0)]);
+
+    const server = await startDirectoryServer({
+      households: [
+        {
+          name: 'Fictional Household WebpEdge',
+          members: [
+            { name: 'Ada Fictional', photo: 'ada.png' },
+            { name: 'Corrupt Webp', photo: 'corrupt.webp' },
+            { name: 'Oversize Webp', photo: 'oversize.webp' },
+            { name: 'Eli Madeup', photo: 'eli.png' },
+          ],
+        },
+      ],
+      photos: {
+        'corrupt.webp': { type: 'image/webp', body: corruptWebp },
+        'oversize.webp': { type: 'image/webp', body: oversizeWebp },
+      },
+    });
+    const staging = await tempStaging();
+    try {
+      const run = await runCollector(staging, await fixtureConfig(server));
+      expect(run.result).toMatchObject({ status: 'done', exitCode: 0 });
+      const { manifest } = await readManifest(staging);
+      expect(manifest.portraits).toEqual([
+        { name: 'Ada Fictional', file: file('ada.png'), duplicateName: false },
+        { name: 'Eli Madeup', file: file('eli.png'), duplicateName: false },
+      ]);
+      expect(manifest.missing).toEqual([
+        { name: 'Corrupt Webp', reason: 'failed' },
+        { name: 'Oversize Webp', reason: 'failed' },
+      ]);
+      expect(server.photoRequests('corrupt.webp')).toBe(3);
+      expect(server.photoRequests('oversize.webp')).toBe(3);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+    }
+  });
+
+  it('sign-out HTML response and sign-out redirect during portrait fetch trigger re-sign-in', async () => {
+    const signInHtml = Buffer.from(
+      '<!doctype html><html><body><div class="signed-out">Sign in again</div><form action="/signin"></form></body></html>',
+      'utf8',
+    );
+    let htmlReauthed = false;
+    let redirectReauthed = false;
+    const server = await startDirectoryServer({
+      households: [
+        {
+          name: 'Fictional Household Reauth',
+          members: [
+            { name: 'Ada Fictional', photo: 'html-reauth.png' },
+            { name: 'Eli Madeup', photo: 'redirect-reauth.png' },
+          ],
+        },
+      ],
+      photos: {
+        'html-reauth.png': () =>
+          htmlReauthed
+            ? { type: 'image/png', body: IMAGES['ada.png'] ?? Buffer.alloc(0) }
+            : { type: 'text/html', body: signInHtml },
+        'redirect-reauth.png': () =>
+          redirectReauthed
+            ? { type: 'image/png', body: IMAGES['eli.png'] ?? Buffer.alloc(0) }
+            : { status: 302, type: 'text/plain', body: '', location: '/signin' },
+      },
+    });
+    const staging = await tempStaging();
+    try {
+      let expiredPrompts = 0;
+      const run = await runCollector(
+        staging,
+        await fixtureConfig(server),
+        {},
+        {
+          onSignIn: (message) => {
+            if (message === EXPIRED) {
+              expiredPrompts += 1;
+              if (expiredPrompts === 1) htmlReauthed = true;
+              if (expiredPrompts === 2) redirectReauthed = true;
+            }
+          },
+        },
+      );
+      expect(run.result).toMatchObject({ status: 'done', exitCode: 0 });
+      expect(run.signInMessages.filter((m) => m === EXPIRED)).toHaveLength(2);
+      const { manifest } = await readManifest(staging);
+      expect(manifest.portraits).toEqual([
+        { name: 'Ada Fictional', file: file('ada.png'), duplicateName: false },
+        { name: 'Eli Madeup', file: file('eli.png'), duplicateName: false },
+      ]);
+      expect(manifest.missing).toEqual([]);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+    }
+  });
+
+  it('refuses non-loopback http: portrait URLs without contacting the remote host', async () => {
+    const server = await startDirectoryServer({
+      households: [
+        {
+          name: 'Fictional Household HttpRefuse',
+          members: [
+            { name: 'Ada Fictional', photo: 'ada.png' },
+            { name: 'Cleartext Member', photoUrl: 'http://cleartext.example.invalid/photos/members/evil.png' },
+          ],
+        },
+      ],
+    });
+    const staging = await tempStaging();
+    try {
+      const run = await runCollector(staging, await fixtureConfig(server));
+      expect(run.result).toMatchObject({ status: 'done', exitCode: 0 });
+      const { manifest } = await readManifest(staging);
+      expect(manifest.portraits).toEqual([{ name: 'Ada Fictional', file: file('ada.png'), duplicateName: false }]);
+      expect(manifest.missing).toEqual([{ name: 'Cleartext Member', reason: 'failed' }]);
+      // No Node HTTP request or TCP socket was ever opened to the non-loopback host.
+      expect(run.requests.node.some((u) => u.includes('cleartext.example.invalid'))).toBe(false);
+      expect(run.requests.sockets.some((s) => s.includes('cleartext.example.invalid'))).toBe(false);
+    } finally {
+      await server.close();
+      await removeTemp(staging);
+    }
+  });
+
+  it('emits distinct fixed non-PII messages for list-timeout, zero-links, and zero-members', async () => {
+    // 1. Household list did not appear in time
+    const s1 = await startDirectoryServer();
+    const d1 = await tempStaging();
+    // 2. Household list appeared, but had zero household links
+    const s2 = await startDirectoryServer({ listHtml: '<h1>Directory</h1><ul class="household-list"></ul>' });
+    const d2 = await tempStaging();
+    // 3. Household page appeared, but had zero member entries
+    const s3 = await startDirectoryServer({
+      households: [{ name: 'Fictional Household Empty', members: [] }],
+    });
+    const d3 = await tempStaging();
+    try {
+      const r1 = await runCollector(
+        d1,
+        await fixtureConfig(s1, (raw) => {
+          (raw.selectors as Record<string, string>).householdList = 'ul.missing-list';
+          (raw.timeouts as Record<string, number>).elementMs = 500;
+        }),
+      );
+      const r2 = await runCollector(
+        d2,
+        await fixtureConfig(s2, (raw) => {
+          (raw.timeouts as Record<string, number>).elementMs = 500;
+        }),
+      );
+      const r3 = await runCollector(
+        d3,
+        await fixtureConfig(s3, (raw) => {
+          (raw.timeouts as Record<string, number>).elementMs = 500;
+        }),
+      );
+
+      for (const r of [r1, r2, r3]) {
+        expect(r.result.status).toBe('unsupported_layout');
+        expect(r.result.exitCode).toBe(1);
+        expect(r.logs.length).toBeGreaterThanOrEqual(2);
+        const joined = r.logs.join('\n');
+        for (const canary of CANARIES) expect(joined).not.toContain(canary);
+        expect(joined).not.toContain('127.0.0.1');
+        expect(joined).not.toContain('Fictional Household Empty');
+      }
+      // Each failure emits its own distinct diagnostic line before the final summary.
+      const cause1 = r1.logs[r1.logs.length - 2];
+      const cause2 = r2.logs[r2.logs.length - 2];
+      const cause3 = r3.logs[r3.logs.length - 2];
+      expect(new Set([cause1, cause2, cause3]).size).toBe(3);
+      expect(cause1).toMatch(/list/i);
+      expect(cause2).toMatch(/link/i);
+      expect(cause3).toMatch(/member/i);
+    } finally {
+      await s1.close();
+      await s2.close();
+      await s3.close();
+      await removeTemp(d1);
+      await removeTemp(d2);
+      await removeTemp(d3);
     }
   });
 });

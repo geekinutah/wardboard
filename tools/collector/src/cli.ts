@@ -94,19 +94,25 @@ async function main(): Promise<number> {
   const input = createInterface({ input: process.stdin, terminal: false });
   const lines: string[] = [];
   const waiting: (() => void)[] = [];
+  let inputClosed = false;
   input.on('line', (line) => {
     const next = waiting.shift();
     if (next === undefined) lines.push(line);
     else next();
   });
-  // Closing input (end of file) at a sign-in prompt is a cancellation.
+  // Closing input (end of file) cancels only while actively waiting at a sign-in prompt.
   input.on('close', () => {
-    controller.abort();
+    inputClosed = true;
+    if (waiting.length > 0) controller.abort();
   });
 
   const waitForSignIn = (message: string): Promise<void> => {
     log(message);
     if (lines.shift() !== undefined) return Promise.resolve();
+    if (inputClosed) {
+      controller.abort();
+      return new Promise(() => undefined);
+    }
     return new Promise((resolveLine) => waiting.push(resolveLine));
   };
 
