@@ -23,6 +23,8 @@ May change:
 - `apps/web/src/features/org-view/OrganizationView.tsx`
 - `apps/web/src/features/group-view/GroupDetail.tsx`
 - `apps/web/src/features/aaronic/AaronicView.tsx`
+- `apps/web/src/features/aaronic/AaronicView.test.tsx`
+- `apps/web/src/shell/board-levels.test.tsx`
 - `apps/web/src/features/summary/**`
 - `apps/web/src/features/presentation/**`
 - `apps/web/src/shell/PresentMode.tsx`
@@ -57,7 +59,7 @@ New dependencies allowed: none.
 - **B-033 & B-105 (Summary grammar & lazy CSV):**
   - Fix collapsed vacancies copy in `Summary.tsx` to use proper singular/plural grammar (`1 position` vs `{count} positions`, `1 group` vs `{k} groups`) and keep singular/plural divergence heading (`1 difference` vs `{total} differences`); align `docs/design/ui-canvas/Summary.dc.html` and tests (`rows.test.ts`, `Summary.test.tsx`).
   - Compute CSV lazily inside the Download CSV click handler (not eagerly on every render of `Summary.tsx`) and avoid running `diffBoards` twice in `csv.ts`.
-- **B-039 (Presentation footer ward name & baseline date):** Thread `wardName` (`ward.name`) and `baselineCapturedAt` (from `proposal.baseline.capturedAt` or `getProposal(id)` `createdAt` fallback for proposals, and `current.capturedAt` when presenting Current) in `PresentMode.tsx` and render them cleanly in `Presentation.tsx`'s footer next to `"Ring = proposed change"`. Also fix `apps/web/e2e/gui/present-mode.capture.ts` (`B-065`) so the desktop capture does not crop the title row at the top.
+- **B-039 (Presentation footer ward name & baseline date):** Accept optional `wardName?: string | null` on `Presentation.tsx` (rendering `${wardName} · Baseline ${date}` / `${wardName} · Imported ${date}` when provided, and `Baseline ${date}` / `Imported ${date}` cleanly when omitted, tested in `Presentation.test.tsx`) and thread real `baselineCapturedAt` in `PresentMode.tsx` (from `baseline?.capturedAt` or `client.getProposal(proposal.id)` `createdAt` fallback for proposals, and `board.capturedAt` / `boards?.current?.importedAt` when presenting Current; leave `wardName` omitted in `PresentMode.tsx` since `Ward` does not store a ward name). Also fix `apps/web/e2e/gui/present-mode.capture.ts` (`B-065`) so the desktop capture does not crop the title row at the top.
 - **B-051 & B-057 (`PhotoUpload` error visibility & styled 44px control):**
   - When a replacement photo upload/assign fails while `PhotoCompareDialog` is open, display the error alert inside `PhotoCompareDialog` (or close the dialog cleanly and show the alert clearly on top without treating it as success).
   - Replace the unstyled native file-input chrome in `PhotoUpload.tsx`/`photos.css` with a design-system `Button`-styled `<label>` (≥ 44px target height) wrapping a visually-hidden `<input type="file">`, preserving its accessible label and keyboard focus ring.
