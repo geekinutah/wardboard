@@ -149,4 +149,4 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-143 | Core fixture ward gender metadata, Sunday School secretary cascade, distinct-ID helper, and non-zero seeded proposal diff | — (backlog: B-019, B-021, B-058, B-106) | done | 1 | none |
 | T-144 | Final web route code-splitting (`BoardShell`/`PhoneApp`/`SettingsRoute`) and phone capture/test cleanups | — (backlog: B-105, B-116) | done | 1 | none |
 | T-145 | OIDC config, migration 005, session store, and invite-link access | 9 — Hosted OIDC sign-in | done | 1 | none |
-| T-146 | OIDC protocol routes (Google & optional Apple) and server/WS wiring | 9 — Hosted OIDC sign-in | in progress | 0 | none |
+| T-146 | OIDC protocol routes (Google & optional Apple) and server/WS wiring | 9 — Hosted OIDC sign-in | done | 2 | none |
