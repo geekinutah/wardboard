@@ -150,5 +150,5 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-144 | Final web route code-splitting (`BoardShell`/`PhoneApp`/`SettingsRoute`) and phone capture/test cleanups | — (backlog: B-105, B-116) | done | 1 | none |
 | T-145 | OIDC config, migration 005, session store, and invite-link access | 9 — Hosted OIDC sign-in | done | 1 | none |
 | T-146 | OIDC protocol routes (Google & optional Apple) and server/WS wiring | 9 — Hosted OIDC sign-in | done | 2 | none |
-| T-147 | Web sign-in screen, sign-out, and Settings invite links | 9 — Hosted OIDC sign-in | in progress | 0 | none |
-| T-148 | Hosted OIDC deployment docs and Docker env config | 9 — Hosted OIDC sign-in | in progress | 0 | none |
+| T-147 | Web sign-in screen, sign-out, and Settings invite links | 9 — Hosted OIDC sign-in | done | 1 | live hosted HTTPS Google/Apple OAuth redirect & iPhone Safari Sign-in/Invite link/Sign out check |
+| T-148 | Hosted OIDC deployment docs and Docker env config | 9 — Hosted OIDC sign-in | done | 1 | follow `docs/deploy.md` Hosted OIDC setup on first public HTTPS deployment |
