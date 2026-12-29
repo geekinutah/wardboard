@@ -26,6 +26,7 @@ import {
   type Ward,
 } from '@wardboard/core';
 import type { ProposalSummary } from '@wardboard/server';
+import type { AuthMode } from '../features/auth/types.ts';
 import { Canvas, type SelectTarget } from '../features/canvas/Canvas.tsx';
 import {
   cameraReducer,
@@ -134,9 +135,13 @@ function SettingsLink(): ReactElement {
 export function BoardShell({
   healthClient,
   hidden = false,
+  authMode = 'tailscale',
+  onSignOut,
 }: {
   healthClient: HealthClient;
   hidden?: boolean;
+  authMode?: AuthMode;
+  onSignOut?: (() => void | Promise<void>) | undefined;
 }): ReactElement {
   const currentBoard = useCurrentBoard();
   const me = useMe();
@@ -146,6 +151,7 @@ export function BoardShell({
 
   const shellRef = useRef<HTMLDivElement>(null);
   const [health, setHealth] = useState<HealthState>('pending');
+  const [signingOut, setSigningOut] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [notesMemberId, setNotesMemberId] = useState<string | null>(null);
@@ -372,6 +378,22 @@ export function BoardShell({
           </p>
         )}
         {me === null ? null : <SettingsLink />}
+        {me !== null && authMode === 'oidc' && onSignOut !== undefined ? (
+          <button
+            type="button"
+            className="shell-signout-btn"
+            disabled={signingOut}
+            onClick={() => {
+              if (signingOut) return;
+              setSigningOut(true);
+              void Promise.resolve(onSignOut()).finally(() => {
+                setSigningOut(false);
+              });
+            }}
+          >
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        ) : null}
         <Button
           variant="secondary"
           disabled={!ready}

@@ -76,8 +76,10 @@ test('settings preview screens', async ({ page }, testInfo) => {
 
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'People & access', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Invite links', level: 3 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Presentation', level: 2 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Backup & restore', level: 2 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   if (project.startsWith('phone')) {
     await expectSettingsRowsWithinViewport(page);
@@ -86,6 +88,19 @@ test('settings preview screens', async ({ page }, testInfo) => {
 
   await shot('admin-page');
   await shot('admin');
+
+  // 1b. Create invite link callout
+  await page.getByLabel('Invite label').fill('Executive Secretary');
+  await page.getByRole('button', { name: 'Create invite link' }).click();
+  await expect(page.getByLabel('Created invite link URL')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  if (project.startsWith('phone')) {
+    await expectSettingsRowsWithinViewport(page);
+  }
+  await expectButtonsAtLeast44(page);
+  await shot('invite-link-created');
+  await page.getByRole('button', { name: 'Dismiss' }).click();
 
   // 2. Remove access dialog
   const benRow = page.locator('.wb-settings-row', { hasText: 'Ben Editor' });

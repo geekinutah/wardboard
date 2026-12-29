@@ -1,0 +1,222 @@
+.wb-auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  background: var(--wb-ground, #F3F4F1);
+  color: var(--wb-ink, #18212B);
+  font-family: var(--wb-font-sans, 'IBM Plex Sans', system-ui, sans-serif);
+}
+
+.wb-auth-page--embedded {
+  min-height: auto;
+  padding: 32px 16px;
+}
+
+.wb-auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--wb-surface, #FFFFFF);
+  border: 1px solid var(--wb-line, #D9DDD8);
+  border-radius: 12px;
+  padding: 32px 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.wb-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--wb-ink, #18212B);
+}
+
+.wb-auth-mark {
+  flex: none;
+  color: var(--wb-accent, #1D5C68);
+}
+
+.wb-auth-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-auth-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--wb-ink, #18212B);
+}
+
+.wb-auth-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--wb-ink-2, #3A444F);
+}
+
+.wb-auth-invite-banner {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--wb-accent-soft, #E3EEEF);
+  border: 1px solid var(--wb-accent, #1D5C68);
+  color: var(--wb-accent-dark, #123E47);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.wb-auth-invite-banner strong {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+
+.wb-auth-alert {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #FDF3F2;
+  border: 1px solid #E5B4B0;
+  color: #721C24;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.wb-auth-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wb-auth-provider-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 44px;
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wb-auth-provider-btn:focus-visible,
+.wb-auth-signout-btn:focus-visible {
+  outline: 2px solid var(--wb-accent-dark, #123E47);
+  outline-offset: 2px;
+}
+
+.wb-auth-provider-google {
+  background: var(--wb-accent, #1D5C68);
+  border: 1px solid var(--wb-accent, #1D5C68);
+  color: #FFFFFF;
+}
+
+.wb-auth-provider-google:hover {
+  background: var(--wb-accent-dark, #123E47);
+  border-color: var(--wb-accent-dark, #123E47);
+}
+
+.wb-auth-provider-apple {
+  background: var(--wb-ink, #18212B);
+  border: 1px solid var(--wb-ink, #18212B);
+  color: #FFFFFF;
+}
+
+.wb-auth-provider-apple:hover {
+  background: #273442;
+  border-color: #273442;
+}
+
+.wb-auth-provider-icon {
+  flex: none;
+}
+
+.wb-auth-signout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 44px;
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--wb-line, #D9DDD8);
+  background: var(--wb-surface, #FFFFFF);
+  color: var(--wb-ink, #18212B);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.wb-auth-signout-btn:hover:not(:disabled) {
+  background: var(--wb-ground, #F3F4F1);
+  border-color: var(--wb-ink-2, #3A444F);
+}
+
+.wb-auth-signout-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.wb-auth-empty-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--wb-muted, #55606B);
+}
+
+.wb-auth-privacy {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--wb-line-inner-soft, #ECEEEA);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--wb-muted, #55606B);
+}
+
+.wb-auth-loading {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--wb-ground, #F3F4F1);
+  color: var(--wb-muted, #55606B);
+  font-family: var(--wb-font-sans, 'IBM Plex Sans', system-ui, sans-serif);
+  font-size: 14px;
+}
+
+@media (max-width: 480px) {
+  .wb-auth-page {
+    padding: 16px 12px;
+    align-items: flex-start;
+  }
+
+  .wb-auth-card {
+    padding: 24px 20px;
+  }
+
+  .wb-auth-title {
+    font-size: 22px;
+  }
+}

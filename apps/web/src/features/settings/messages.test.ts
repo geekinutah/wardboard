@@ -11,6 +11,9 @@ describe('accessErrorText', () => {
     already_invited: 'That login is already invited.',
     last_admin: "You're the only admin. Make someone else an admin first.",
     revoked: "That person's access was already removed.",
+    invalid_label: 'Enter a label for the invite link (up to 120 characters).',
+    invalid_ttl: 'Choose a valid expiration duration for the invite link.',
+    used: 'That invite link has already been used.',
     offline: 'Not connected. Try again when the connection is back.',
     unknown: 'Something went wrong. Please try again.',
   };

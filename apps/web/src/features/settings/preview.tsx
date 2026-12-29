@@ -3,8 +3,10 @@ import type { PreviewModule } from '../../preview/types.ts';
 import { SettingsPage } from './SettingsPage.tsx';
 import type {
   AccessInvitation,
+  AccessInviteLink,
   AccessUser,
   ActionResult,
+  CreateInviteLinkResult,
   Me,
   RestoreResult,
   Role,
@@ -13,6 +15,7 @@ import type {
 
 function SettingsPreview(): ReactElement {
   const [viewAsEditor, setViewAsEditor] = useState(false);
+  const [oidcMode, setOidcMode] = useState(true);
   const [showNeedsApproval, setShowNeedsApproval] = useState(false);
 
   const [users, setUsers] = useState<readonly AccessUser[]>([
@@ -51,6 +54,29 @@ function SettingsPreview(): ReactElement {
     },
   ]);
 
+  const [inviteLinks, setInviteLinks] = useState<readonly AccessInviteLink[]>([
+    {
+      id: 'link-active-1',
+      label: 'First Counselor',
+      invitedBy: 'ada-id',
+      createdAt: '2026-06-01T12:00:00Z',
+      expiresAt: '2099-06-08T12:00:00Z',
+      usedBy: null,
+      usedAt: null,
+      revokedAt: null,
+    },
+    {
+      id: 'link-used-1',
+      label: 'Ward Clerk (Apple Hide My Email)',
+      invitedBy: 'ada-id',
+      createdAt: '2026-05-15T12:00:00Z',
+      expiresAt: '2099-05-22T12:00:00Z',
+      usedBy: 'ben-id',
+      usedAt: '2026-05-16T09:30:00Z',
+      revokedAt: null,
+    },
+  ]);
+
   const adaUser = users.find((u) => u.id === 'ada-id');
   const me: Me = {
     login: 'ada@example.test',
@@ -85,6 +111,39 @@ function SettingsPreview(): ReactElement {
 
     revokeInvitation(invitationId: string): Promise<ActionResult> {
       setInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+      return Promise.resolve({ ok: true });
+    },
+
+    createInviteLink(label: string): Promise<CreateInviteLinkResult> {
+      const trimmed = label.trim();
+      if (!trimmed) {
+        return Promise.resolve({ ok: false, code: 'invalid_label' });
+      }
+      const token = `preview-${Date.now().toString(36)}`;
+      const created: AccessInviteLink = {
+        id: `link-${token}`,
+        label: trimmed,
+        invitedBy: 'ada-id',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        usedBy: null,
+        usedAt: null,
+        revokedAt: null,
+      };
+      setInviteLinks((prev) => [created, ...prev]);
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://wardboard.example.test';
+      return Promise.resolve({
+        ok: true,
+        link: created,
+        token,
+        url: `${origin}/invite/${token}`,
+      });
+    },
+
+    revokeInviteLink(linkId: string): Promise<ActionResult> {
+      setInviteLinks((prev) =>
+        prev.map((link) => (link.id === linkId ? { ...link, revokedAt: new Date().toISOString() } : link)),
+      );
       return Promise.resolve({ ok: true });
     },
 
@@ -178,8 +237,9 @@ function SettingsPreview(): ReactElement {
           padding: '8px 24px',
           background: '#E3EEEF',
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
-          gap: '8px',
+          gap: '16px',
           borderBottom: '1px solid #D9DDD8',
         }}
       >
@@ -203,14 +263,42 @@ function SettingsPreview(): ReactElement {
           />
           View as Editor
         </label>
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            cursor: 'pointer',
+            fontSize: '13px',
+            fontWeight: 600,
+            color: '#123E47',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={oidcMode}
+            onChange={(e) => {
+              setOidcMode(e.target.checked);
+            }}
+          />
+          OIDC sign-out
+        </label>
       </aside>
 
       <SettingsPage
         me={me}
-        access={{ users, invitations }}
+        access={{ users, invitations, inviteLinks }}
         showNeedsApproval={showNeedsApproval}
         backupUrl="#backup"
         actions={actions}
+        authMode={oidcMode ? 'oidc' : 'tailscale'}
+        onSignOut={
+          oidcMode
+            ? () => {
+                // No-op in preview
+              }
+            : undefined
+        }
         onBack={() => {
           // No-op in preview
         }}

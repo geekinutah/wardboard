@@ -16,12 +16,53 @@
   align-items: flex-start;
 }
 
-.wb-settings-nav {
+.wb-settings-sidebar {
   flex: 1 1 200px;
   max-width: 240px;
   display: flex;
   flex-direction: column;
+  gap: 16px;
+}
+
+.wb-settings-nav {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
+}
+
+.wb-settings-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--wb-surface, #FFFFFF);
+  border: 1px solid var(--wb-line, #D9DDD8);
+  border-radius: 10px;
+  box-sizing: border-box;
+}
+
+.wb-settings-account-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wb-settings-account-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--wb-ink, #18212B);
+  overflow-wrap: anywhere;
+}
+
+.wb-settings-account-login {
+  font-size: 12px;
+  color: var(--wb-muted, #55606B);
+  overflow-wrap: anywhere;
+}
+
+.wb-settings-signout-btn {
+  width: 100%;
 }
 
 .wb-settings-back-link {
@@ -277,6 +318,123 @@
 .wb-settings-role-invited {
   background: var(--wb-vacancy-fill-deep, #FBEFE3);
   color: var(--wb-vacancy-text, #8A4209);
+}
+
+/* Invite links subsection */
+.wb-settings-invite-links {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 4px;
+  border-top: 1px solid var(--wb-line-inner, #E1E4DF);
+}
+
+.wb-settings-subsection-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wb-settings-subsection-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--wb-ink, #18212B);
+}
+
+.wb-settings-invite-created {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--wb-accent-soft, #E3EEEF);
+  border: 1px solid var(--wb-accent, #1D5C68);
+  color: var(--wb-accent-dark, #123E47);
+}
+
+.wb-settings-invite-created-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.wb-settings-invite-created-head strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.wb-settings-invite-created-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.wb-settings-invite-url-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--wb-surface, #FFFFFF);
+  color: var(--wb-ink, #18212B);
+  font-family: var(--wb-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+}
+
+.wb-settings-invite-copy-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--wb-ink-2, #3A444F);
+}
+
+.wb-settings-invite-links-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wb-settings-invite-link-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--wb-line-inner-soft, #ECEEEA);
+  min-height: 44px;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+}
+
+.wb-settings-invite-link-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.wb-settings-link-status-active {
+  background: #E8F2EA;
+  color: #24572E;
+}
+
+.wb-settings-link-status-used {
+  background: var(--wb-proposed-fill, #E6EDF8);
+  color: var(--wb-proposed-text, #1F4E99);
+}
+
+.wb-settings-link-status-expired {
+  background: var(--wb-vacancy-fill-deep, #FBEFE3);
+  color: var(--wb-vacancy-text, #8A4209);
+}
+
+.wb-settings-link-status-revoked {
+  background: var(--wb-line-inner-soft, #ECEEEA);
+  color: var(--wb-ink-2, #3A444F);
 }
 
 .wb-settings-row-actions {
@@ -535,8 +693,21 @@
     padding: 16px 12px 32px;
   }
 
+  .wb-settings-sidebar {
+    max-width: none;
+    width: 100%;
+  }
+
   .wb-settings-nav {
     max-width: none;
+    width: 100%;
+  }
+
+  .wb-settings-invite-link-row {
+    align-items: flex-start;
+  }
+
+  .wb-settings-invite-link-row .wb-settings-row-actions {
     width: 100%;
   }
 
@@ -552,6 +723,11 @@
     flex: 1 1 180px;
     min-width: 0;
     max-width: 100%;
+  }
+
+  .wb-settings-invite-url-input {
+    flex: 1 0 100%;
+    width: 100%;
   }
 
   .wb-settings-table-wrapper {

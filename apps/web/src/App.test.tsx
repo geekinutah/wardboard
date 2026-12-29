@@ -570,4 +570,45 @@ describe('preview gating and Settings navigation state (B-105, B-041)', () => {
       window.sessionStorage.clear();
     }
   });
+
+  it('Root keeps /__gallery directly accessible without OIDC gating and App notifies onAuthForbidden in oidc mode', async () => {
+    vi.stubGlobal('WebSocket', InteractiveSocket);
+    const fetchStub = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ mode: 'oidc', providers: ['google'] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchStub);
+
+    window.history.replaceState({}, '', '/__gallery');
+    const galleryView = render(<Root pathname="/__gallery" />);
+    expect(await screen.findByRole('heading', { name: 'Components' })).toBeInTheDocument();
+    expect(fetchStub).not.toHaveBeenCalled();
+    galleryView.unmount();
+
+    window.history.replaceState({}, '', '/');
+    const onAuthForbidden = vi.fn();
+    render(
+      <App
+        healthClient={clientReturning(jsonResponse(200, { status: 'ok' }))}
+        authMode="oidc"
+        onAuthForbidden={onAuthForbidden}
+      />,
+    );
+    expect(await screen.findByRole('banner')).toBeInTheDocument();
+    const socket = InteractiveSocket.instances[0];
+    if (socket === undefined) throw new Error('expected socket');
+    act(() => {
+      socket.open();
+    });
+    act(() => {
+      socket.receive({ type: 'error', code: 'forbidden' });
+    });
+    await waitFor(() => {
+      expect(onAuthForbidden).toHaveBeenCalledTimes(1);
+    });
+  });
 });

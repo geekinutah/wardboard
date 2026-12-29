@@ -16,6 +16,17 @@ export type AccessInvitation = {
   createdAt: string;
 };
 
+export type AccessInviteLink = {
+  id: string;
+  label: string;
+  invitedBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+  usedBy: string | null;
+  usedAt: string | null;
+  revokedAt: string | null;
+};
+
 export type AccessErrorCode =
   | 'forbidden'
   | 'not_found'
@@ -24,10 +35,17 @@ export type AccessErrorCode =
   | 'already_invited'
   | 'last_admin'
   | 'revoked'
+  | 'invalid_label'
+  | 'invalid_ttl'
+  | 'used'
   | 'offline'
   | 'unknown';
 
 export type ActionResult = { ok: true } | { ok: false; code: AccessErrorCode };
+
+export type CreateInviteLinkResult =
+  | { ok: true; link: AccessInviteLink; token: string; url: string }
+  | { ok: false; code: AccessErrorCode };
 
 export type BackupSummary = {
   createdAt: string;
@@ -55,6 +73,8 @@ export type RestoreResult = { ok: true; summary: BackupSummary } | { ok: false; 
 export interface SettingsActions {
   invite(login: string): Promise<ActionResult>;
   revokeInvitation(invitationId: string): Promise<ActionResult>;
+  createInviteLink?(label: string, ttlSeconds?: number): Promise<CreateInviteLinkResult>;
+  revokeInviteLink?(linkId: string): Promise<ActionResult>;
   revokeUser(userId: string): Promise<ActionResult>;
   setRole(userId: string, role: Role): Promise<ActionResult>;
   transferAdmin(toUserId: string): Promise<ActionResult>;
@@ -72,4 +92,5 @@ export type Me = {
 export type AccessData = {
   users: readonly AccessUser[];
   invitations: readonly AccessInvitation[];
+  inviteLinks?: readonly AccessInviteLink[];
 };

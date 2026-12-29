@@ -481,6 +481,87 @@ describe('Settings route', () => {
       if (requestUrl(call[0]) === '/api/admin/photo-collection') expect(call[1]?.body).not.toBe(file);
     }
   });
+
+  it('wires createInviteLink, revokeInviteLink, and oidc Sign out through SettingsRoute', async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn().mockResolvedValue(undefined);
+    const { client, sockets } = makeClient();
+    client.start();
+    const socket = requireSocket(sockets);
+    render(
+      <SyncProvider client={client}>
+        <SettingsRoute authMode="oidc" onSignOut={onSignOut} />
+      </SyncProvider>,
+    );
+    act(() => {
+      socket.open();
+    });
+    act(() => {
+      socket.receive({ type: 'me', requestId: lastRequestId(socket.sent, 'whoami'), user: ADMIN });
+    });
+    await screen.findByRole('heading', { name: 'Settings', level: 1 });
+    act(() => {
+      socket.receive({
+        type: 'access',
+        requestId: lastRequestId(socket.sent, 'listAccess'),
+        users: USERS,
+        invitations: [],
+        inviteLinks: [
+          {
+            id: 'lnk-1',
+            label: 'First Counselor',
+            invitedBy: 'u-ada',
+            createdAt: '2026-06-01T00:00:00.000Z',
+            expiresAt: '2099-06-08T00:00:00.000Z',
+            usedBy: null,
+            usedAt: null,
+            revokedAt: null,
+          },
+        ],
+      });
+    });
+
+    // Create invite link sends createInviteLink WS frame
+    await user.type(await screen.findByLabelText('Invite label'), 'Second Counselor');
+    await user.click(screen.getByRole('button', { name: 'Create invite link' }));
+    const createFrames = parseFrames(socket.sent, 'createInviteLink');
+    expect(createFrames).toHaveLength(1);
+    expect(createFrames[0]?.label).toBe('Second Counselor');
+    act(() => {
+      socket.receive({
+        type: 'inviteLinkCreated',
+        requestId: lastRequestId(socket.sent, 'createInviteLink'),
+        link: {
+          id: 'lnk-2',
+          label: 'Second Counselor',
+          invitedBy: 'u-ada',
+          createdAt: '2026-06-02T00:00:00.000Z',
+          expiresAt: '2099-06-09T00:00:00.000Z',
+          usedBy: null,
+          usedAt: null,
+          revokedAt: null,
+        },
+        token: 'tok-2',
+        url: 'http://127.0.0.1/invite/tok-2',
+      });
+    });
+    expect(await screen.findByLabelText('Created invite link URL')).toHaveValue('http://127.0.0.1/invite/tok-2');
+
+    // Revoke invite link sends revokeInviteLink WS frame
+    const linkRow = screen.getByText('First Counselor').closest('.wb-settings-invite-link-row');
+    expect(linkRow).not.toBeNull();
+    await user.click(within(linkRow as HTMLElement).getByRole('button', { name: 'Revoke' }));
+    const revokeFrames = parseFrames(socket.sent, 'revokeInviteLink');
+    expect(revokeFrames).toHaveLength(1);
+    expect(revokeFrames[0]?.linkId).toBe('lnk-1');
+    act(() => {
+      socket.receive({ type: 'accessUpdated', requestId: lastRequestId(socket.sent, 'revokeInviteLink') });
+    });
+
+    // Sign out button visible in oidc mode
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
 });
 
 function requestUrl(input: RequestInfo | URL): string {

@@ -17,6 +17,12 @@ export function accessErrorText(code: AccessErrorCode): string {
       return "You're the only admin. Make someone else an admin first.";
     case 'revoked':
       return "That person's access was already removed.";
+    case 'invalid_label':
+      return 'Enter a label for the invite link (up to 120 characters).';
+    case 'invalid_ttl':
+      return 'Choose a valid expiration duration for the invite link.';
+    case 'used':
+      return 'That invite link has already been used.';
     case 'offline':
       return 'Not connected. Try again when the connection is back.';
     case 'unknown':

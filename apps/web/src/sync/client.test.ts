@@ -743,4 +743,105 @@ describe('SyncClient', () => {
     socket.receive({ type: 'board', requestId: 'req-4', board: baselineBoard });
     await expect(afterStop).resolves.toEqual(baselineBoard);
   });
+
+  it('parses inviteLinks in access frames and supports createInviteLink and revokeInviteLink', async () => {
+    const { sockets, client } = harness();
+    client.start();
+    const socket = sockets[0];
+    if (socket === undefined) throw new Error('expected socket');
+    socket.open();
+
+    const sampleLink = {
+      id: 'lnk-1',
+      label: 'First Counselor',
+      invitedBy: 'u-1',
+      createdAt: '2026-06-01T00:00:00.000Z',
+      expiresAt: '2026-06-08T00:00:00.000Z',
+      usedBy: null,
+      usedAt: null,
+      revokedAt: null,
+    };
+
+    const listed = client.listAccess();
+    const listFrame = frames(socket).find((f) => isRecord(f) && f.type === 'listAccess') as Record<string, unknown>;
+    socket.receive({
+      type: 'access',
+      requestId: listFrame.requestId,
+      users: [],
+      invitations: [],
+      inviteLinks: [sampleLink],
+    });
+    const listResult = await listed;
+    expect(listResult).toEqual({ ok: true, users: [], invitations: [], inviteLinks: [sampleLink] });
+    expect(client.getState().access?.inviteLinks).toEqual([sampleLink]);
+
+    // Handles omitted inviteLinks gracefully for older callers/fixtures
+    socket.receive({
+      type: 'access',
+      requestId: '',
+      users: [],
+      invitations: [],
+    });
+    expect(client.getState().access?.inviteLinks ?? []).toEqual([]);
+
+    // createInviteLink without ttlSeconds omits ttlSeconds key
+    const createdPromise = client.createInviteLink('First Counselor');
+    const createFrame = frames(socket).find((f) => isRecord(f) && f.type === 'createInviteLink') as Record<
+      string,
+      unknown
+    >;
+    expect(createFrame).toEqual({
+      type: 'createInviteLink',
+      requestId: createFrame.requestId,
+      label: 'First Counselor',
+    });
+    expect(Object.hasOwn(createFrame, 'ttlSeconds')).toBe(false);
+    socket.receive({
+      type: 'inviteLinkCreated',
+      requestId: createFrame.requestId,
+      link: sampleLink,
+      token: 'tok-secret-1',
+      url: 'https://wardboard.example.test/invite/tok-secret-1',
+    });
+    await expect(createdPromise).resolves.toEqual({
+      ok: true,
+      link: sampleLink,
+      token: 'tok-secret-1',
+      url: 'https://wardboard.example.test/invite/tok-secret-1',
+    });
+
+    // createInviteLink with ttlSeconds includes ttlSeconds and maps rejection
+    const rejectedCreate = client.createInviteLink('Bad', 3600);
+    const createFrames = frames(socket).filter((f) => isRecord(f) && f.type === 'createInviteLink') as Record<
+      string,
+      unknown
+    >[];
+    const secondCreate = createFrames[1];
+    expect(secondCreate?.ttlSeconds).toBe(3600);
+    socket.receive({
+      type: 'rejected',
+      requestId: secondCreate?.requestId,
+      code: 'invalid_label',
+      message: 'invalid invite label',
+    });
+    await expect(rejectedCreate).resolves.toEqual({
+      ok: false,
+      code: 'invalid_label',
+      message: 'invalid invite label',
+    });
+
+    // revokeInviteLink sends linkId and resolves on accessUpdated
+    const revokedPromise = client.revokeInviteLink('lnk-1');
+    const revokeFrame = frames(socket).find((f) => isRecord(f) && f.type === 'revokeInviteLink') as Record<
+      string,
+      unknown
+    >;
+    expect(revokeFrame).toEqual({
+      type: 'revokeInviteLink',
+      requestId: revokeFrame.requestId,
+      linkId: 'lnk-1',
+    });
+    socket.receive({ type: 'accessUpdated', requestId: revokeFrame.requestId });
+    await expect(revokedPromise).resolves.toEqual({ ok: true });
+  });
 });

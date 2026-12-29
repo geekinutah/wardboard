@@ -5,6 +5,7 @@ import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
+import { AuthGate } from './features/auth/AuthGate.tsx';
 import './app.css';
 import './design/tokens.css';
 
@@ -24,10 +25,21 @@ export function Root({ pathname = typeof window !== 'undefined' ? window.locatio
       </Suspense>
     );
   }
+  if (import.meta.env.VITE_DISABLE_PREVIEWS !== '1' && pathname === '/__gallery') {
+    return (
+      <Suspense fallback={null}>
+        <App />
+      </Suspense>
+    );
+  }
   return (
-    <Suspense fallback={null}>
-      <App />
-    </Suspense>
+    <AuthGate>
+      {({ authMode, onSignOut, onAuthForbidden }) => (
+        <Suspense fallback={null}>
+          <App authMode={authMode} onSignOut={onSignOut} onAuthForbidden={onAuthForbidden} />
+        </Suspense>
+      )}
+    </AuthGate>
   );
 }
 

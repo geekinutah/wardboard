@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import type { AuthMode } from './features/auth/types.ts';
 import { defaultHealthClient, type HealthClient } from './health.ts';
 import { FirstImportGate } from './shell/FirstImport.tsx';
 import { SETTINGS_PATH, usePathname } from './shell/navigation.ts';
 import { useLayout } from './shell/useLayout.ts';
-import { SyncProvider } from './sync/react.tsx';
+import { SyncProvider, useSyncSelector } from './sync/react.tsx';
 
 const Gallery =
   import.meta.env.VITE_DISABLE_PREVIEWS === '1'
@@ -15,9 +16,17 @@ const SettingsRoute = lazy(() => import('./shell/SettingsRoute.tsx').then((m) =>
 
 export type AppProps = {
   healthClient?: HealthClient;
+  authMode?: AuthMode;
+  onSignOut?: (() => void | Promise<void>) | undefined;
+  onAuthForbidden?: (() => void) | undefined;
 };
 
-export function App({ healthClient = defaultHealthClient }: AppProps) {
+export function App({
+  healthClient = defaultHealthClient,
+  authMode = 'tailscale',
+  onSignOut,
+  onAuthForbidden,
+}: AppProps) {
   if (
     import.meta.env.VITE_DISABLE_PREVIEWS !== '1' &&
     Gallery !== null &&
@@ -29,10 +38,51 @@ export function App({ healthClient = defaultHealthClient }: AppProps) {
       </Suspense>
     );
   }
-  return <AppShell healthClient={healthClient} />;
+  return (
+    <AppShell
+      healthClient={healthClient}
+      authMode={authMode}
+      onSignOut={onSignOut}
+      onAuthForbidden={onAuthForbidden}
+    />
+  );
 }
 
-function AppShell({ healthClient }: { healthClient: HealthClient }) {
+function AuthForbiddenWatcher({
+  authMode,
+  onAuthForbidden,
+}: {
+  authMode: AuthMode;
+  onAuthForbidden?: (() => void) | undefined;
+}): null {
+  const status = useSyncSelector((state) => state.status);
+  const notifiedRef = useRef(false);
+
+  useEffect(() => {
+    if (status !== 'forbidden') {
+      notifiedRef.current = false;
+      return;
+    }
+    if (authMode === 'oidc' && onAuthForbidden !== undefined && !notifiedRef.current) {
+      notifiedRef.current = true;
+      onAuthForbidden();
+    }
+  }, [authMode, onAuthForbidden, status]);
+
+  return null;
+}
+
+function AppShell({
+  healthClient,
+  authMode,
+  onSignOut,
+  onAuthForbidden,
+}: {
+  healthClient: HealthClient;
+  authMode: AuthMode;
+  onSignOut?: (() => void | Promise<void>) | undefined;
+  onAuthForbidden?: (() => void) | undefined;
+}) {
   const pathname = usePathname();
   const layout = useLayout();
   const isSettings = pathname === SETTINGS_PATH;
@@ -47,16 +97,26 @@ function AppShell({ healthClient }: { healthClient: HealthClient }) {
   // preserves the open tab, zoom level, camera, and health state (B-041).
   return (
     <SyncProvider>
+      <AuthForbiddenWatcher authMode={authMode} onAuthForbidden={onAuthForbidden} />
       {isSettings ? (
         <Suspense fallback={null}>
-          <SettingsRoute />
+          <SettingsRoute authMode={authMode} onSignOut={onSignOut} />
         </Suspense>
       ) : null}
       {!isSettings || visitedBoard ? (
         <div hidden={isSettings}>
           <FirstImportGate>
             <Suspense fallback={null}>
-              {layout === 'phone' ? <PhoneApp /> : <BoardShell healthClient={healthClient} hidden={isSettings} />}
+              {layout === 'phone' ? (
+                <PhoneApp />
+              ) : (
+                <BoardShell
+                  healthClient={healthClient}
+                  hidden={isSettings}
+                  authMode={authMode}
+                  onSignOut={onSignOut}
+                />
+              )}
             </Suspense>
           </FirstImportGate>
         </div>

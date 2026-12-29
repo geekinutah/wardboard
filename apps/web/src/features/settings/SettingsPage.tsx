@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type ReactElement, type ReactNode, type SyntheticEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type SyntheticEvent } from 'react';
+import type { AuthMode } from '../auth/types.ts';
 import { accessErrorText } from './messages.ts';
 import { RestoreBackupControl } from './RestoreBackupControl.tsx';
-import type { AccessData, AccessUser, Me, Role, SettingsActions } from './types.ts';
+import type { AccessData, AccessInviteLink, AccessUser, Me, Role, SettingsActions } from './types.ts';
 import './settings.css';
 
 export interface SettingsPageProps {
@@ -14,6 +15,53 @@ export interface SettingsPageProps {
   onRestored: () => void;
   /** Extra content rendered after the last card in the main cards column. */
   extra?: ReactNode;
+  authMode?: AuthMode;
+  onSignOut?: (() => void | Promise<void>) | undefined;
+  /** Injectable clock for deterministic expiry display in tests. */
+  now?: () => Date;
+}
+
+const INVITE_DATE = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+function formatUtcDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return INVITE_DATE.format(parsed);
+}
+
+type InviteLinkStatus = 'active' | 'used' | 'expired' | 'revoked';
+
+function inviteLinkStatus(link: AccessInviteLink, nowMs: number): InviteLinkStatus {
+  if (link.revokedAt !== null) return 'revoked';
+  if (link.usedAt !== null) return 'used';
+  const expiresMs = Date.parse(link.expiresAt);
+  if (!Number.isNaN(expiresMs) && expiresMs <= nowMs) return 'expired';
+  return 'active';
+}
+
+const INVITE_STATUS_LABEL: Readonly<Record<InviteLinkStatus, string>> = {
+  active: 'Active',
+  used: 'Used',
+  expired: 'Expired',
+  revoked: 'Revoked',
+};
+
+function inviteLinkMeta(link: AccessInviteLink, status: InviteLinkStatus): string {
+  if (status === 'revoked' && link.revokedAt !== null) {
+    return `Revoked ${formatUtcDate(link.revokedAt)}`;
+  }
+  if (status === 'used' && link.usedAt !== null) {
+    return `Used ${formatUtcDate(link.usedAt)}`;
+  }
+  if (status === 'expired') {
+    return `Expired ${formatUtcDate(link.expiresAt)}`;
+  }
+  return `Expires ${formatUtcDate(link.expiresAt)}`;
 }
 
 function getInitials(name: string): string {
@@ -38,12 +86,27 @@ export function SettingsPage({
   onBack,
   onRestored,
   extra,
+  authMode = 'tailscale',
+  onSignOut,
+  now = () => new Date(),
 }: SettingsPageProps): ReactElement {
   const isAdmin = me.role === 'admin';
+  const showSignOut = authMode === 'oidc' && onSignOut !== undefined;
 
   // State for invite form
   const [inviteLogin, setInviteLogin] = useState('');
   const [isInviting, setIsInviting] = useState(false);
+
+  // State for invite links
+  const [inviteLinkLabel, setInviteLinkLabel] = useState('');
+  const [isCreatingLink, setIsCreatingLink] = useState(false);
+  const [createdInvite, setCreatedInvite] = useState<{ readonly label: string; readonly url: string } | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const [pendingLinkId, setPendingLinkId] = useState<string | null>(null);
+  const createdUrlInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sign out pending state
+  const [isSigningOut, setIsSigningOut] = useState(false);
 
   // General access error (in People & access section)
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -96,6 +159,9 @@ export function SettingsPage({
   const sortedInvitations = access
     ? [...access.invitations].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     : [];
+
+  const inviteLinks = access?.inviteLinks ?? [];
+  const nowMs = now().getTime();
 
   const activeAdminsCount = activeUsers.filter((u) => u.role === 'admin').length;
   const isSoleAdmin = activeAdminsCount <= 1;
@@ -165,6 +231,67 @@ export function SettingsPage({
     }
   };
 
+  const handleCreateInviteLink = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    const trimmed = inviteLinkLabel.trim();
+    if (!trimmed || isCreatingLink || actions.createInviteLink === undefined) return;
+    setIsCreatingLink(true);
+    setAccessError(null);
+    try {
+      const result = await actions.createInviteLink(trimmed);
+      if (result.ok) {
+        setInviteLinkLabel('');
+        setCreatedInvite({ label: result.link.label, url: result.url });
+        setCopyState('idle');
+      } else {
+        setAccessError(accessErrorText(result.code));
+      }
+    } finally {
+      setIsCreatingLink(false);
+    }
+  };
+
+  const handleCopyInviteUrl = async () => {
+    if (createdInvite === null) return;
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (clipboard !== undefined && typeof clipboard.writeText === 'function') {
+      try {
+        await clipboard.writeText(createdInvite.url);
+        setCopyState('copied');
+        return;
+      } catch {
+        // Fall through to manual selection guidance.
+      }
+    }
+    createdUrlInputRef.current?.focus();
+    createdUrlInputRef.current?.select();
+    setCopyState('manual');
+  };
+
+  const handleRevokeInviteLink = async (linkId: string) => {
+    if (pendingLinkId !== null || actions.revokeInviteLink === undefined) return;
+    setPendingLinkId(linkId);
+    setAccessError(null);
+    try {
+      const result = await actions.revokeInviteLink(linkId);
+      if (!result.ok) {
+        setAccessError(accessErrorText(result.code));
+      }
+    } finally {
+      setPendingLinkId(null);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (onSignOut === undefined || isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
+
   const handleTransferAdmin = async () => {
     if (!selectedTransferTarget || isTransferring) return;
     setIsTransferring(true);
@@ -202,34 +329,56 @@ export function SettingsPage({
   const switchLabelId = useId();
   const removeDialogTitleId = useId();
   const transferDialogTitleId = useId();
+  const inviteLinkInputId = useId();
 
   return (
     <main aria-labelledby="settings-heading" className="wb-settings-page">
       <div className="wb-settings-container">
         {/* Navigation Sidebar */}
-        <nav aria-label="Settings" className="wb-settings-nav">
-          <button
-            type="button"
-            className="wb-settings-back-link"
-            onClick={() => {
-              onBack();
-            }}
-          >
-            ← Back to board
-          </button>
-          <h1 id="settings-heading" className="wb-settings-title">
-            Settings
-          </h1>
-          <a href="#access" className="wb-settings-nav-item">
-            People &amp; access
-          </a>
-          <a href="#presentation" className="wb-settings-nav-item">
-            Presentation
-          </a>
-          <a href="#backup" className="wb-settings-nav-item">
-            Backup &amp; restore
-          </a>
-        </nav>
+        <div className="wb-settings-sidebar">
+          <nav aria-label="Settings" className="wb-settings-nav">
+            <button
+              type="button"
+              className="wb-settings-back-link"
+              onClick={() => {
+                onBack();
+              }}
+            >
+              ← Back to board
+            </button>
+            <h1 id="settings-heading" className="wb-settings-title">
+              Settings
+            </h1>
+            <a href="#access" className="wb-settings-nav-item">
+              People &amp; access
+            </a>
+            <a href="#presentation" className="wb-settings-nav-item">
+              Presentation
+            </a>
+            <a href="#backup" className="wb-settings-nav-item">
+              Backup &amp; restore
+            </a>
+          </nav>
+
+          {showSignOut ? (
+            <div className="wb-settings-account-card">
+              <div className="wb-settings-account-meta">
+                <span className="wb-settings-account-name">{me.displayName}</span>
+                <span className="wb-settings-account-login">{me.login}</span>
+              </div>
+              <button
+                type="button"
+                className="wb-settings-btn wb-settings-btn-secondary wb-settings-signout-btn"
+                disabled={isSigningOut}
+                onClick={() => {
+                  void handleSignOut();
+                }}
+              >
+                {isSigningOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            </div>
+          ) : null}
+        </div>
 
         {/* Main Content Area */}
         <div className="wb-settings-main">
@@ -452,6 +601,134 @@ export function SettingsPage({
                       You&apos;re the only admin, so you can&apos;t remove your own admin role or
                       access. Make someone else an admin first, or use Transfer admin.
                     </span>
+                  </div>
+                ) : null}
+
+                {actions.createInviteLink !== undefined || inviteLinks.length > 0 ? (
+                  <div className="wb-settings-invite-links">
+                    <div className="wb-settings-subsection-header">
+                      <div className="wb-settings-header-text">
+                        <h3 className="wb-settings-subsection-title">Invite links</h3>
+                        <span className="wb-settings-section-sub">
+                          Single-use expiring links let someone sign in without matching an email address ahead of time
+                          — recommended for Apple &ldquo;Hide My Email&rdquo;.
+                        </span>
+                      </div>
+                    </div>
+
+                    {actions.createInviteLink !== undefined ? (
+                      <form
+                        onSubmit={(e) => {
+                          void handleCreateInviteLink(e);
+                        }}
+                        className="wb-settings-invite-form"
+                      >
+                        <label htmlFor={inviteLinkInputId} className="wb-settings-invite-label">
+                          Invite label
+                        </label>
+                        <input
+                          id={inviteLinkInputId}
+                          type="text"
+                          className="wb-settings-input"
+                          value={inviteLinkLabel}
+                          onChange={(e) => {
+                            setInviteLinkLabel(e.target.value);
+                          }}
+                          placeholder="First Counselor"
+                          maxLength={120}
+                          disabled={isCreatingLink}
+                        />
+                        <button
+                          type="submit"
+                          className="wb-settings-btn wb-settings-btn-primary"
+                          disabled={inviteLinkLabel.trim().length === 0 || isCreatingLink}
+                        >
+                          {isCreatingLink ? 'Creating…' : 'Create invite link'}
+                        </button>
+                      </form>
+                    ) : null}
+
+                    {createdInvite !== null ? (
+                      <div className="wb-settings-invite-created" role="status">
+                        <div className="wb-settings-invite-created-head">
+                          <strong>Invite link ready for {createdInvite.label}</strong>
+                          <span>Share this link now. The full link is shown only once.</span>
+                        </div>
+                        <div className="wb-settings-invite-created-controls">
+                          <input
+                            ref={createdUrlInputRef}
+                            type="text"
+                            readOnly
+                            aria-label="Created invite link URL"
+                            value={createdInvite.url}
+                            onFocus={(e) => {
+                              e.currentTarget.select();
+                            }}
+                            className="wb-settings-input wb-settings-invite-url-input"
+                          />
+                          <button
+                            type="button"
+                            className="wb-settings-btn wb-settings-btn-primary"
+                            onClick={() => {
+                              void handleCopyInviteUrl();
+                            }}
+                          >
+                            {copyState === 'copied' ? 'Copied' : 'Copy link'}
+                          </button>
+                          <button
+                            type="button"
+                            className="wb-settings-btn wb-settings-btn-secondary"
+                            onClick={() => {
+                              setCreatedInvite(null);
+                              setCopyState('idle');
+                            }}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                        {copyState === 'manual' ? (
+                          <p className="wb-settings-invite-copy-hint">
+                            Clipboard access is unavailable. Select and copy the link above.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {inviteLinks.length > 0 ? (
+                      <div className="wb-settings-invite-links-list">
+                        {inviteLinks.map((link) => {
+                          const status = inviteLinkStatus(link, nowMs);
+                          const isPending = pendingLinkId === link.id;
+                          return (
+                            <div key={link.id} className="wb-settings-invite-link-row">
+                              <div className="wb-settings-invite-link-info">
+                                <span className="wb-settings-user-name">{link.label}</span>
+                                <span className="wb-settings-user-login">{inviteLinkMeta(link, status)}</span>
+                              </div>
+                              <span
+                                className={`wb-settings-role-badge wb-settings-link-status-${status}`}
+                              >
+                                {INVITE_STATUS_LABEL[status]}
+                              </span>
+                              {status === 'active' && actions.revokeInviteLink !== undefined ? (
+                                <div className="wb-settings-row-actions">
+                                  <button
+                                    type="button"
+                                    className="wb-settings-row-btn"
+                                    disabled={isPending}
+                                    onClick={() => {
+                                      void handleRevokeInviteLink(link.id);
+                                    }}
+                                  >
+                                    Revoke
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </>

@@ -22,9 +22,40 @@
   color: var(--wb-accent-dark, #123e47);
 }
 
-.shell-settings-link:focus-visible {
+.shell-settings-link:focus-visible,
+.shell-signout-btn:focus-visible {
   outline: 2px solid var(--wb-accent-dark, #123e47);
   outline-offset: 2px;
+}
+
+.shell-signout-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--wb-line, #d9ddd8);
+  border-radius: 8px;
+  background: var(--wb-surface, #fff);
+  color: var(--wb-ink-2, #3a444f);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shell-signout-btn:hover:not(:disabled) {
+  border-color: var(--wb-ink-2, #3a444f);
+  color: var(--wb-ink, #18212b);
+}
+
+.shell-signout-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Settings route chrome: the page fills the viewport on the app ground. */

@@ -3,6 +3,7 @@ import type { OpKind, ProposalSummary } from '@wardboard/server';
 import type {
   AccessDirectory,
   AccessInvitation,
+  AccessInviteLink,
   AccessUser,
   CurrentInfo,
   Me,
@@ -75,6 +76,7 @@ type ResultReply =
   | 'settings'
   | 'access'
   | 'accessUpdated'
+  | 'inviteLinkCreated'
   | 'tagCreated'
   | 'tagDeleted'
   | 'tagUsage'
@@ -319,11 +321,39 @@ function readAccessInvitation(value: unknown): AccessInvitation | null {
   };
 }
 
+function readAccessInviteLink(value: unknown): AccessInviteLink | null {
+  if (!isRecord(value)) return null;
+  if (!isNonEmpty(value.id) || typeof value.label !== 'string' || !isNonEmpty(value.createdAt) || !isNonEmpty(value.expiresAt)) {
+    return null;
+  }
+  const rawInvitedBy = value.invitedBy !== undefined ? value.invitedBy : value.createdBy ?? null;
+  if (rawInvitedBy !== null && typeof rawInvitedBy !== 'string') return null;
+  const rawUsedBy = value.usedBy !== undefined ? value.usedBy : value.usedByUserId ?? null;
+  if (rawUsedBy !== null && typeof rawUsedBy !== 'string') return null;
+  if (value.usedAt !== null && typeof value.usedAt !== 'string') return null;
+  if (value.revokedAt !== null && typeof value.revokedAt !== 'string') return null;
+  return {
+    id: value.id,
+    label: value.label,
+    invitedBy: rawInvitedBy,
+    createdAt: value.createdAt,
+    expiresAt: value.expiresAt,
+    usedBy: rawUsedBy,
+    usedAt: value.usedAt,
+    revokedAt: value.revokedAt,
+  };
+}
+
 function readAccess(message: Record<string, unknown>): AccessDirectory | null {
   const users = readAccessList(message.users, readAccessUser);
   const invitations = readAccessList(message.invitations, readAccessInvitation);
   if (users === null || invitations === null) return null;
-  return { users, invitations };
+  if (message.inviteLinks === undefined) {
+    return { users, invitations };
+  }
+  const inviteLinks = readAccessList(message.inviteLinks, readAccessInviteLink);
+  if (inviteLinks === null) return null;
+  return { users, invitations, inviteLinks };
 }
 
 export class SyncClient {
@@ -536,8 +566,10 @@ export class SyncClient {
       'proposalDetail',
     );
 
-  listAccess = (): Promise<RequestResult<{ users: AccessUser[]; invitations: AccessInvitation[] }>> =>
-    this.requestResult<{ users: AccessUser[]; invitations: AccessInvitation[] }>(
+  listAccess = (): Promise<
+    RequestResult<{ users: AccessUser[]; invitations: AccessInvitation[]; inviteLinks?: AccessInviteLink[] }>
+  > =>
+    this.requestResult<{ users: AccessUser[]; invitations: AccessInvitation[]; inviteLinks?: AccessInviteLink[] }>(
       (requestId) => ({ type: 'listAccess', requestId }),
       'access',
     );
@@ -550,6 +582,21 @@ export class SyncClient {
       (requestId) => ({ type: 'revokeInvitation', requestId, invitationId }),
       'accessUpdated',
     );
+
+  createInviteLink = (
+    label: string,
+    ttlSeconds?: number,
+  ): Promise<RequestResult<{ link: AccessInviteLink; token: string; url: string }>> =>
+    this.requestResult<{ link: AccessInviteLink; token: string; url: string }>(
+      (requestId) =>
+        ttlSeconds === undefined
+          ? { type: 'createInviteLink', requestId, label }
+          : { type: 'createInviteLink', requestId, label, ttlSeconds },
+      'inviteLinkCreated',
+    );
+
+  revokeInviteLink = (linkId: string): Promise<RequestResult> =>
+    this.requestResult((requestId) => ({ type: 'revokeInviteLink', requestId, linkId }), 'accessUpdated');
 
   revokeUser = (userId: string): Promise<RequestResult> =>
     this.requestResult((requestId) => ({ type: 'revokeUser', requestId, userId }), 'accessUpdated');
@@ -642,6 +689,7 @@ export class SyncClient {
     else if (parsed.type === 'proposalCreated') this.applyProposalCreated(parsed);
     else if (parsed.type === 'memberUpdated') this.applyMemberUpdated(parsed);
     else if (parsed.type === 'accessUpdated') this.applyAccessUpdated(parsed);
+    else if (parsed.type === 'inviteLinkCreated') this.applyInviteLinkCreated(parsed);
     else if (
       parsed.type === 'tagCreated' ||
       parsed.type === 'tagDeleted' ||
@@ -1055,6 +1103,23 @@ export class SyncClient {
     this.finishResult(requestId, { ok: true });
   }
 
+  private applyInviteLinkCreated(message: Record<string, unknown>): void {
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+    const waiter = this.results.get(requestId);
+    if (waiter === undefined || waiter.reply !== 'inviteLinkCreated') return;
+    const link = readAccessInviteLink(message.link);
+    if (link === null || !isNonEmpty(message.token) || !isNonEmpty(message.url)) {
+      this.finishResult(requestId, BAD_REPLY('inviteLinkCreated'));
+      return;
+    }
+    this.finishResult(requestId, {
+      ok: true,
+      link,
+      token: message.token,
+      url: message.url,
+    });
+  }
+
   private applyAccess(message: Record<string, unknown>): void {
     const requestId = typeof message.requestId === 'string' ? message.requestId : '';
     const waiter = this.results.get(requestId);
@@ -1071,6 +1136,7 @@ export class SyncClient {
       ok: true,
       users: access.users,
       invitations: access.invitations,
+      ...(access.inviteLinks !== undefined ? { inviteLinks: access.inviteLinks } : {}),
     });
   }
 

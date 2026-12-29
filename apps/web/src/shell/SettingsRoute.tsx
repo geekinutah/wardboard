@@ -1,6 +1,12 @@
 import { useEffect, useMemo, type ReactElement } from 'react';
+import type { AuthMode } from '../features/auth/types.ts';
 import { SettingsPage } from '../features/settings/SettingsPage.tsx';
-import type { AccessErrorCode, ActionResult, SettingsActions } from '../features/settings/types.ts';
+import type {
+  AccessErrorCode,
+  ActionResult,
+  CreateInviteLinkResult,
+  SettingsActions,
+} from '../features/settings/types.ts';
 import type { SyncClient } from '../sync/client.ts';
 import type { RequestResult } from '../sync/protocol.ts';
 import { useAccess, useMe, useSettings, useSync, useSyncClient } from '../sync/react.tsx';
@@ -23,6 +29,9 @@ const ACCESS_CODES: ReadonlySet<string> = new Set<AccessErrorCode>([
   'already_invited',
   'last_admin',
   'revoked',
+  'invalid_label',
+  'invalid_ttl',
+  'used',
   'offline',
 ]);
 
@@ -39,6 +48,14 @@ function buildActions(client: SyncClient): SettingsActions {
   return {
     invite: async (login) => toActionResult(await client.invite(login)),
     revokeInvitation: async (invitationId) => toActionResult(await client.revokeInvitation(invitationId)),
+    createInviteLink: async (label, ttlSeconds): Promise<CreateInviteLinkResult> => {
+      const result = await client.createInviteLink(label, ttlSeconds);
+      if (result.ok) {
+        return { ok: true, link: result.link, token: result.token, url: result.url };
+      }
+      return { ok: false, code: isAccessCode(result.code) ? result.code : 'unknown' };
+    },
+    revokeInviteLink: async (linkId) => toActionResult(await client.revokeInviteLink(linkId)),
     revokeUser: async (userId) => toActionResult(await client.revokeUser(userId)),
     setRole: async (userId, role) => toActionResult(await client.setRole(userId, role)),
     transferAdmin: async (toUserId) => toActionResult(await client.transferAdmin(toUserId)),
@@ -56,7 +73,13 @@ function reloadBoard(): void {
   window.location.assign('/');
 }
 
-export function SettingsRoute(): ReactElement {
+export function SettingsRoute({
+  authMode = 'tailscale',
+  onSignOut,
+}: {
+  authMode?: AuthMode;
+  onSignOut?: (() => void | Promise<void>) | undefined;
+} = {}): ReactElement {
   const client = useSyncClient();
   const me = useMe();
   const settings = useSettings();
@@ -90,6 +113,8 @@ export function SettingsRoute(): ReactElement {
         showNeedsApproval={settings?.showNeedsApproval ?? false}
         backupUrl={BACKUP_URL}
         actions={actions}
+        authMode={authMode}
+        onSignOut={onSignOut}
         onBack={backToBoard}
         onRestored={reloadBoard}
         extra={

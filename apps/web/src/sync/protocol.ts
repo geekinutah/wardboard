@@ -60,9 +60,22 @@ export type AccessInvitation = {
   createdAt: string;
 };
 
+/** Mirrors server access `InviteLink`. */
+export type AccessInviteLink = {
+  id: string;
+  label: string;
+  invitedBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+  usedBy: string | null;
+  usedAt: string | null;
+  revokedAt: string | null;
+};
+
 export type AccessDirectory = {
   users: AccessUser[];
   invitations: AccessInvitation[];
+  inviteLinks?: AccessInviteLink[];
 };
 
 /** Mirrors server `ProposalDetail` (`getProposal` → `proposalDetail`). */

@@ -85,6 +85,8 @@ function createMockSet(overrides: Partial<SettingsActions> = {}): MockSet {
       setShowNeedsApproval,
       validateRestore,
       applyRestore,
+      ...(overrides.createInviteLink !== undefined ? { createInviteLink: overrides.createInviteLink } : {}),
+      ...(overrides.revokeInviteLink !== undefined ? { revokeInviteLink: overrides.revokeInviteLink } : {}),
     },
   };
 }
@@ -1005,5 +1007,275 @@ describe('SettingsPage', () => {
     const css = fs.readFileSync(path.join(import.meta.dirname, 'settings.css'), 'utf8');
     expect(css).toMatch(/@media\s*\(\s*max-width:\s*640px\s*\)/);
     expect(css).toMatch(/\.wb-settings-table\s*\{[^}]*min-width:\s*0/);
+  });
+
+  it('renders invite links with Active/Used/Expired/Revoked badges, creates & copies link, and revokes active link', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const createdLink = {
+      id: 'lnk-new',
+      label: 'First Counselor',
+      invitedBy: 'ada-id',
+      createdAt: '2026-06-01T00:00:00Z',
+      expiresAt: '2026-06-08T00:00:00Z',
+      usedBy: null,
+      usedAt: null,
+      revokedAt: null,
+    };
+    const createInviteLink = vi.fn().mockResolvedValue({
+      ok: true,
+      link: createdLink,
+      token: 'tok-abc',
+      url: 'https://wardboard.example.test/invite/tok-abc',
+    });
+
+    let resolveRevoke!: (val: ActionResult) => void;
+    const revokeInviteLink = vi.fn().mockImplementation(
+      () =>
+        new Promise<ActionResult>((resolve) => {
+          resolveRevoke = resolve;
+        }),
+    );
+
+    const { actions } = createMockSet({
+      createInviteLink,
+      revokeInviteLink,
+    });
+
+    const accessWithLinks: AccessData = {
+      ...defaultAccess,
+      inviteLinks: [
+        {
+          id: 'lnk-active',
+          label: 'Second Counselor',
+          invitedBy: 'ada-id',
+          createdAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-06-15T00:00:00Z',
+          usedBy: null,
+          usedAt: null,
+          revokedAt: null,
+        },
+        {
+          id: 'lnk-used',
+          label: 'Ward Clerk',
+          invitedBy: 'ada-id',
+          createdAt: '2026-05-01T00:00:00Z',
+          expiresAt: '2026-06-15T00:00:00Z',
+          usedBy: 'ben-id',
+          usedAt: '2026-05-02T00:00:00Z',
+          revokedAt: null,
+        },
+        {
+          id: 'lnk-expired',
+          label: 'Old Invite',
+          invitedBy: 'ada-id',
+          createdAt: '2026-04-01T00:00:00Z',
+          expiresAt: '2026-04-08T00:00:00Z',
+          usedBy: null,
+          usedAt: null,
+          revokedAt: null,
+        },
+        {
+          id: 'lnk-revoked',
+          label: 'Cancelled Link',
+          invitedBy: 'ada-id',
+          createdAt: '2026-05-10T00:00:00Z',
+          expiresAt: '2026-06-15T00:00:00Z',
+          usedBy: null,
+          usedAt: null,
+          revokedAt: '2026-05-11T00:00:00Z',
+        },
+      ],
+    };
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={accessWithLinks}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+        now={() => new Date('2026-06-02T00:00:00Z')}
+      />,
+    );
+
+    // Status badges for all four states
+    expect(screen.getByText('Second Counselor')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Used')).toBeInTheDocument();
+    expect(screen.getByText('Expired')).toBeInTheDocument();
+    expect(screen.getByText('Revoked')).toBeInTheDocument();
+
+    // Only active link has a Revoke button among invite links
+    const activeRow = screen.getByText('Second Counselor').closest('.wb-settings-invite-link-row');
+    expect(activeRow).not.toBeNull();
+    const usedRow = screen.getByText('Ward Clerk').closest('.wb-settings-invite-link-row');
+    expect(usedRow).not.toBeNull();
+    expect(within(usedRow as HTMLElement).queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+
+    // Create a new invite link
+    const labelInput = screen.getByLabelText('Invite label');
+    await user.type(labelInput, '  First Counselor  ');
+    await user.click(screen.getByRole('button', { name: 'Create invite link' }));
+
+    expect(createInviteLink).toHaveBeenCalledWith('First Counselor');
+    const urlInput = await screen.findByLabelText('Created invite link URL');
+    expect(urlInput).toHaveValue('https://wardboard.example.test/invite/tok-abc');
+    expect(screen.getByText(/shown only once/i)).toBeInTheDocument();
+
+    // Copy link
+    const copyBtn = screen.getByRole('button', { name: 'Copy link' });
+    await user.click(copyBtn);
+    expect(writeText).toHaveBeenCalledWith('https://wardboard.example.test/invite/tok-abc');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+
+    // Revoke active link disables while pending
+    const revokeBtn = within(activeRow as HTMLElement).getByRole('button', { name: 'Revoke' });
+    await user.click(revokeBtn);
+    expect(revokeInviteLink).toHaveBeenCalledWith('lnk-active');
+    expect(revokeBtn).toBeDisabled();
+
+    resolveRevoke({ ok: true });
+    await waitFor(() => {
+      expect(revokeBtn).not.toBeDisabled();
+    });
+  });
+
+  it('gracefully falls back when clipboard is unavailable while copying an invite link', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+
+    const { actions } = createMockSet({
+      createInviteLink: vi.fn().mockResolvedValue({
+        ok: true,
+        link: {
+          id: 'lnk-1',
+          label: 'Counselor',
+          invitedBy: 'ada-id',
+          createdAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-06-08T00:00:00Z',
+          usedBy: null,
+          usedAt: null,
+          revokedAt: null,
+        },
+        token: 'tok-1',
+        url: 'https://wardboard.example.test/invite/tok-1',
+      }),
+    });
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Invite label'), 'Counselor');
+    await user.click(screen.getByRole('button', { name: 'Create invite link' }));
+    await screen.findByLabelText('Created invite link URL');
+
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByText(/select and copy/i)).toBeInTheDocument();
+  });
+
+  it('shows Sign out only in oidc mode (for Admin and Editor) and hides it in tailscale mode', async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn().mockResolvedValue(undefined);
+    const { actions } = createMockSet();
+
+    const tailscaleView = render(
+      <SettingsPage
+        me={adaAdmin}
+        access={defaultAccess}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+        authMode="tailscale"
+        onSignOut={onSignOut}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+    tailscaleView.unmount();
+
+    const oidcEditorView = render(
+      <SettingsPage
+        me={benEditorMe}
+        access={null}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+        authMode="oidc"
+        onSignOut={onSignOut}
+      />,
+    );
+    const signOutBtn = screen.getByRole('button', { name: 'Sign out' });
+    await user.click(signOutBtn);
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('heading', { name: 'Invite links' })).not.toBeInTheDocument();
+    oidcEditorView.unmount();
+  });
+
+  it('shows mapped error alerts when createInviteLink or revokeInviteLink fails', async () => {
+    const user = userEvent.setup();
+    const { actions } = createMockSet({
+      createInviteLink: vi.fn().mockResolvedValue({ ok: false, code: 'invalid_label' }),
+      revokeInviteLink: vi.fn().mockResolvedValue({ ok: false, code: 'used' }),
+    });
+
+    render(
+      <SettingsPage
+        me={adaAdmin}
+        access={{
+          ...defaultAccess,
+          inviteLinks: [
+            {
+              id: 'lnk-1',
+              label: 'Counselor',
+              invitedBy: 'ada-id',
+              createdAt: '2026-06-01T00:00:00Z',
+              expiresAt: '2099-06-08T00:00:00Z',
+              usedBy: null,
+              usedAt: null,
+              revokedAt: null,
+            },
+          ],
+        }}
+        showNeedsApproval={false}
+        backupUrl="/api/admin/backup"
+        actions={actions}
+        onBack={vi.fn()}
+        onRestored={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Invite label'), 'Test');
+    await user.click(screen.getByRole('button', { name: 'Create invite link' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter a label for the invite link (up to 120 characters).',
+    );
+
+    const row = screen.getByText('Counselor').closest('.wb-settings-invite-link-row');
+    if (row === null) throw new Error('missing invite link row');
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That invite link has already been used.');
   });
 });
