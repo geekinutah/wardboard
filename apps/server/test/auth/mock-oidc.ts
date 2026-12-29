@@ -42,6 +42,7 @@ export type MockOidcServer = {
   getLastTokenRequest(): Record<string, string> | undefined;
   getLastVerifiedAppleClientSecret(): Record<string, unknown> | undefined;
   getJwksRequestCount(): number;
+  getTokenRequestCount(): number;
   close(): Promise<void>;
 };
 
@@ -144,6 +145,7 @@ export async function startMockOidcServer(options?: {
   let lastTokenRequest: Record<string, string> | undefined;
   let lastVerifiedAppleClientSecret: Record<string, unknown> | undefined;
   let jwksRequestCount = 0;
+  let tokenRequestCount = 0;
   let issuer = '';
 
   const server: Server = createServer((req, res) => {
@@ -168,6 +170,7 @@ export async function startMockOidcServer(options?: {
       }
 
       if (req.method === 'POST' && url.pathname === '/token') {
+        tokenRequestCount += 1;
         const raw = await readBody(req);
         const params = new URLSearchParams(raw);
         const record: Record<string, string> = {};
@@ -316,6 +319,9 @@ export async function startMockOidcServer(options?: {
     },
     getJwksRequestCount(): number {
       return jwksRequestCount;
+    },
+    getTokenRequestCount(): number {
+      return tokenRequestCount;
     },
     close(): Promise<void> {
       return new Promise<void>((resolve, reject) => {

@@ -226,6 +226,9 @@ async function runGoogleFlow(
   loginRes: Response;
   callbackRes: Response;
   state: string;
+  nonce: string;
+  codeChallenge: string;
+  redirectUri: string;
   code: string;
   txCookie: string | undefined;
   sessionCookie: string | undefined;
@@ -272,7 +275,17 @@ async function runGoogleFlow(
     { redirect: 'manual', headers },
   );
   const sessionCookie = extractCookiePair(getSetCookies(callbackRes), 'wardboard_session');
-  return { loginRes, callbackRes, state, code, txCookie, sessionCookie };
+  return {
+    loginRes,
+    callbackRes,
+    state,
+    nonce,
+    codeChallenge,
+    redirectUri,
+    code,
+    txCookie,
+    sessionCookie,
+  };
 }
 
 describe('OIDC protocol routes and server/WS wiring', () => {
@@ -564,7 +577,8 @@ describe('OIDC protocol routes and server/WS wiring', () => {
     expect(missingCookie.callbackRes.headers.get('location')).toBe('/?auth_error=auth_failed');
     expect(missingCookie.sessionCookie).toBeUndefined();
 
-    // Single-use transaction: replaying the exact same state + code callback a second time fails cleanly
+    // Single-use transaction: replaying the exact same state fails before reaching /token,
+    // even when a fresh valid authorization code is registered for the same nonce/PKCE challenge.
     const first = await runGoogleFlow(harness, {
       sub: 'google-sub-bishop-replay',
       email: 'bishop@example.test',
@@ -575,16 +589,99 @@ describe('OIDC protocol routes and server/WS wiring', () => {
     expect(first.callbackRes.headers.get('location')).toBe('/');
     expect(first.sessionCookie).toBeDefined();
 
-    const replay = await fetch(
+    const tokenCountAfterFirst = harness.googleIdp.getTokenRequestCount();
+
+    const replaySameCode = await fetch(
       `${harness.server.url}/api/auth/callback/google?code=${encodeURIComponent(first.code)}&state=${encodeURIComponent(first.state)}`,
       {
         redirect: 'manual',
         headers: first.txCookie !== undefined ? { Cookie: first.txCookie } : {},
       },
     );
-    expect(replay.status).toBe(302);
-    expect(replay.headers.get('location')).toBe('/?auth_error=auth_failed');
-    expect(extractCookiePair(getSetCookies(replay), 'wardboard_session')).toBeUndefined();
+    expect(replaySameCode.status).toBe(302);
+    expect(replaySameCode.headers.get('location')).toBe('/?auth_error=auth_failed');
+    expect(extractCookiePair(getSetCookies(replaySameCode), 'wardboard_session')).toBeUndefined();
+    expect(harness.googleIdp.getTokenRequestCount()).toBe(tokenCountAfterFirst);
+
+    // Even with a brand-new valid authorization code matching the same nonce/PKCE challenge,
+    // the burned single-use state must be rejected locally without calling /token.
+    const freshReplayCode = `google-code-replay-fresh-${first.state.slice(0, 8)}`;
+    harness.googleIdp.registerCode({
+      code: freshReplayCode,
+      nonce: first.nonce,
+      codeChallenge: first.codeChallenge,
+      redirectUri: first.redirectUri,
+      clientId: 'google-client-123',
+      tokenConfig: {
+        sub: 'google-sub-bishop-replay',
+        email: 'bishop@example.test',
+        email_verified: true,
+        name: 'Bishop',
+      },
+    });
+    const replayFreshCode = await fetch(
+      `${harness.server.url}/api/auth/callback/google?code=${encodeURIComponent(freshReplayCode)}&state=${encodeURIComponent(first.state)}`,
+      {
+        redirect: 'manual',
+        headers: first.txCookie !== undefined ? { Cookie: first.txCookie } : {},
+      },
+    );
+    expect(replayFreshCode.status).toBe(302);
+    expect(replayFreshCode.headers.get('location')).toBe('/?auth_error=auth_failed');
+    expect(extractCookiePair(getSetCookies(replayFreshCode), 'wardboard_session')).toBeUndefined();
+    expect(harness.googleIdp.getTokenRequestCount()).toBe(tokenCountAfterFirst);
+
+    // A failed callback attempt (wrong wardboard_oidc_tx cookie) must also immediately burn
+    // the single-use state so a subsequent attempt with the real cookie cannot succeed.
+    const probeLogin = await fetch(`${harness.server.url}/api/auth/login/google`, {
+      redirect: 'manual',
+    });
+    expect(probeLogin.status).toBe(302);
+    const probeAuthUrl = new URL(probeLogin.headers.get('location') ?? '');
+    const probeState = probeAuthUrl.searchParams.get('state') ?? '';
+    const probeTxCookie = extractCookiePair(getSetCookies(probeLogin), 'wardboard_oidc_tx');
+    expect(probeTxCookie).toBeDefined();
+
+    const probeCode = `google-code-probe-${probeState.slice(0, 8)}`;
+    harness.googleIdp.registerCode({
+      code: probeCode,
+      nonce: probeAuthUrl.searchParams.get('nonce') ?? '',
+      codeChallenge: probeAuthUrl.searchParams.get('code_challenge') ?? '',
+      redirectUri: probeAuthUrl.searchParams.get('redirect_uri') ?? '',
+      clientId: 'google-client-123',
+      tokenConfig: {
+        sub: 'google-sub-bishop-probe',
+        email: 'bishop@example.test',
+        email_verified: true,
+        name: 'Bishop',
+      },
+    });
+
+    const tokenCountBeforeProbe = harness.googleIdp.getTokenRequestCount();
+    const wrongCookieAttempt = await fetch(
+      `${harness.server.url}/api/auth/callback/google?code=${encodeURIComponent(probeCode)}&state=${encodeURIComponent(probeState)}`,
+      {
+        redirect: 'manual',
+        headers: { Cookie: 'wardboard_oidc_tx=wrong_cookie_value_12345' },
+      },
+    );
+    expect(wrongCookieAttempt.status).toBe(302);
+    expect(wrongCookieAttempt.headers.get('location')).toBe('/?auth_error=auth_failed');
+    expect(extractCookiePair(getSetCookies(wrongCookieAttempt), 'wardboard_session')).toBeUndefined();
+    expect(harness.googleIdp.getTokenRequestCount()).toBe(tokenCountBeforeProbe);
+
+    // Follow-up attempt with the real cookie must still fail because state was burned on first attempt.
+    const followupWithRealCookie = await fetch(
+      `${harness.server.url}/api/auth/callback/google?code=${encodeURIComponent(probeCode)}&state=${encodeURIComponent(probeState)}`,
+      {
+        redirect: 'manual',
+        headers: probeTxCookie !== undefined ? { Cookie: probeTxCookie } : {},
+      },
+    );
+    expect(followupWithRealCookie.status).toBe(302);
+    expect(followupWithRealCookie.headers.get('location')).toBe('/?auth_error=auth_failed');
+    expect(extractCookiePair(getSetCookies(followupWithRealCookie), 'wardboard_session')).toBeUndefined();
+    expect(harness.googleIdp.getTokenRequestCount()).toBe(tokenCountBeforeProbe);
   });
 
   it('refreshes JWKS once on unknown kid after IdP key rotation', async () => {
