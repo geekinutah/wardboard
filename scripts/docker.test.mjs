@@ -43,6 +43,30 @@ function portsEntries(text) {
   return entries;
 }
 
+/** Non-comment lines of the first `environment:` block. */
+function environmentLines(text) {
+  const lines = text.split('\n');
+  const entries = [];
+  let collecting = false;
+  let keyIndent = -1;
+  for (const line of lines) {
+    if (!collecting) {
+      const key = /^(\s*)environment:\s*$/.exec(line);
+      if (key !== null) {
+        collecting = true;
+        keyIndent = key[1].length;
+      }
+      continue;
+    }
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const indent = line.search(/\S/);
+    if (indent <= keyIndent) break;
+    entries.push(trimmed);
+  }
+  return entries;
+}
+
 describe('docker/Dockerfile', () => {
   it('Dockerfile Node version matches .node-version', () => {
     const nodeVersion = read('.node-version').trim().replace(/^v/, '');
@@ -155,6 +179,44 @@ describe('docker/compose.yaml', () => {
     assert.match(text, /security_opt:[\s\S]*no-new-privileges:true/, 'compose must enable no-new-privileges:true');
     assert.match(text, /^\s*read_only:\s*true\s*$/m, 'compose must set read_only: true');
     assert.match(text, /tmpfs:[\s\S]*-\s*\/tmp\b/, 'compose must mount /tmp as tmpfs');
+  });
+
+  it('compose passes through optional OIDC environment variables with safe defaults and no hardcoded secrets', () => {
+    const lines = environmentLines(read('docker/compose.yaml'));
+    const byKey = new Map(
+      lines
+        .filter((entry) => entry.includes(':'))
+        .map((entry) => {
+          const sep = entry.indexOf(':');
+          return [entry.slice(0, sep).trim(), entry.slice(sep + 1).trim()];
+        }),
+    );
+
+    assert.equal(
+      byKey.get('WARDBOARD_AUTH_MODE'),
+      '${WARDBOARD_AUTH_MODE:-tailscale}',
+      'WARDBOARD_AUTH_MODE must default to tailscale',
+    );
+    assert.equal(
+      byKey.get('WARDBOARD_SESSION_TTL_SECONDS'),
+      '${WARDBOARD_SESSION_TTL_SECONDS:-1209600}',
+      'WARDBOARD_SESSION_TTL_SECONDS must default to 1209600 so empty-string config errors cannot occur in oidc mode',
+    );
+
+    for (const key of [
+      'WARDBOARD_GOOGLE_CLIENT_ID',
+      'WARDBOARD_GOOGLE_CLIENT_SECRET',
+      'WARDBOARD_APPLE_CLIENT_ID',
+      'WARDBOARD_APPLE_TEAM_ID',
+      'WARDBOARD_APPLE_KEY_ID',
+      'WARDBOARD_APPLE_PRIVATE_KEY',
+    ]) {
+      assert.equal(
+        byKey.get(key),
+        `\${${key}:-}`,
+        `${key} must pass through with an empty :- fallback and no hardcoded secret`,
+      );
+    }
   });
 });
 

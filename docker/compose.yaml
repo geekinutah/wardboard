@@ -9,10 +9,21 @@ services:
       # Loopback only: tailscale serve on the host forwards tailnet traffic here.
       - "127.0.0.1:${WARDBOARD_PORT:-8080}:8080"
     environment:
-      # Required, no default: the app's URL as the host/tailnet sees it.
+      # Required, no default: the app's URL as the host/tailnet or reverse proxy sees it.
       WARDBOARD_BASE_URL: ${WARDBOARD_BASE_URL}
       WARDBOARD_INITIAL_ADMIN_LOGIN: ${WARDBOARD_INITIAL_ADMIN_LOGIN}
       WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK: "1"
+      # Optional: authentication mode ("tailscale" default, or "oidc" behind HTTPS).
+      WARDBOARD_AUTH_MODE: ${WARDBOARD_AUTH_MODE:-tailscale}
+      # Optional OIDC credentials (only read when WARDBOARD_AUTH_MODE=oidc).
+      WARDBOARD_GOOGLE_CLIENT_ID: ${WARDBOARD_GOOGLE_CLIENT_ID:-}
+      WARDBOARD_GOOGLE_CLIENT_SECRET: ${WARDBOARD_GOOGLE_CLIENT_SECRET:-}
+      WARDBOARD_APPLE_CLIENT_ID: ${WARDBOARD_APPLE_CLIENT_ID:-}
+      WARDBOARD_APPLE_TEAM_ID: ${WARDBOARD_APPLE_TEAM_ID:-}
+      WARDBOARD_APPLE_KEY_ID: ${WARDBOARD_APPLE_KEY_ID:-}
+      WARDBOARD_APPLE_PRIVATE_KEY: ${WARDBOARD_APPLE_PRIVATE_KEY:-}
+      # Optional session lifetime in seconds (default 14 days = 1209600; max 90 days = 7776000).
+      WARDBOARD_SESSION_TTL_SECONDS: ${WARDBOARD_SESSION_TTL_SECONDS:-1209600}
     cap_drop:
       - ALL
     security_opt:

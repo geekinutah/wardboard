@@ -6,12 +6,29 @@ Install, upgrade, back up, restore, and tear down WardBoard on the Mac Studio. T
 
 WardBoard runs as a container on OrbStack. The app port is published on the host loopback interface only. `tailscale serve` is the single entry point and injects the identity headers (for example `Tailscale-User-Login`). The server refuses direct or unauthenticated traffic (401) and traffic without a role (403). Never use `tailscale funnel`, and never publish the port to the LAN.
 
+### Authentication modes
+
+WardBoard supports two production authentication modes via `WARDBOARD_AUTH_MODE`:
+
+- **Tailscale (default, `WARDBOARD_AUTH_MODE=tailscale`)**: The Mac Studio / private-tailnet setup described above, where `tailscale serve` forwards authenticated tailnet traffic to loopback with no login screen or session cookies.
+- **Hosted OIDC (`WARDBOARD_AUTH_MODE=oidc`)**: For hosted or non-Tailscale deployments behind an HTTPS reverse proxy (such as Caddy, Nginx, Cloudflare Tunnel, or Railway/Fly.io/Render TLS termination) forwarding to `127.0.0.1:8080`. Users sign in via native OpenID Connect with **Google** (primary, free) and optional **Sign in with Apple**, backed by SQLite `HttpOnly` session cookies and email invitations or single-use expiring invite links.
+
+Church accounts (`id.churchofjesuschrist.org`) are **not** used for WardBoard sign-in because Church OIDC is closed to third-party applications and WardBoard never handles or proxies Church credentials.
+
 ## Prerequisites
 
 - OrbStack is running.
 - Tailscale is signed in and connected on the host (`tailscale status`).
 - HTTPS is enabled in the tailnet. The first `tailscale serve` run may present a consent URL — visit it once from a signed-in device.
 - A clone of this repo.
+
+### Hosted OIDC (optional)
+
+If deploying in hosted OIDC mode (`WARDBOARD_AUTH_MODE=oidc`) instead of Tailscale:
+
+- An HTTPS domain and reverse proxy (Caddy, Nginx, Cloudflare Tunnel, or platform TLS termination) terminating TLS in front of loopback `127.0.0.1:8080`, forwarding the `Host` header and WebSocket `Upgrade` / `Connection` headers.
+- A Google Cloud OAuth 2.0 Web Application client for Google sign-in.
+- Optionally, an Apple Developer **Services ID** and Sign in with Apple `.p8` private key (plus Team ID and Key ID) if you also want Sign in with Apple.
 
 ## First install
 
@@ -28,6 +45,16 @@ tailscale serve --bg --yes localhost:8080
 
 `--bg` is mandatory (without it the serve handler dies when the terminal closes). The serve target must match `WARDBOARD_PORT` if that is changed (8080 by default). On macOS the app-installed CLI needs no `sudo`.
 
+### Hosted OIDC setup (Google & optional Apple)
+
+To deploy with native OIDC sign-in behind an HTTPS reverse proxy instead of `tailscale serve`:
+
+1. **Google Cloud Console:** Create an OAuth 2.0 Client ID of type **Web application**. Register the exact **Authorized redirect URI**:
+   `<WARDBOARD_BASE_URL>/api/auth/callback/google` (no trailing slash). Copy the Client ID (`WARDBOARD_GOOGLE_CLIENT_ID`) and Client Secret (`WARDBOARD_GOOGLE_CLIENT_SECRET`).
+2. **Optional — Sign in with Apple:** In Apple Developer, create a **Services ID** (`WARDBOARD_APPLE_CLIENT_ID`), enable Sign in with Apple, and register your domain and the exact **Return URL**:
+   `<WARDBOARD_BASE_URL>/api/auth/callback/apple`. Create a Sign in with Apple key (`WARDBOARD_APPLE_KEY_ID`), download the `.p8` PEM file, format it onto one line using literal `\n` escapes for `WARDBOARD_APPLE_PRIVATE_KEY`, and note your Apple **Team ID** (`WARDBOARD_APPLE_TEAM_ID`).
+3. **Configure `docker/.env` and reverse proxy:** Copy `docker/.env.example` to `docker/.env` and set `WARDBOARD_AUTH_MODE=oidc`, `WARDBOARD_BASE_URL=https://<your-domain>` (no trailing slash), `WARDBOARD_INITIAL_ADMIN_LOGIN=<your-google-or-apple-email>`, and your Google (and optional Apple) credentials. Optionally set `WARDBOARD_SESSION_TTL_SECONDS` (default `1209600`, 14 days). Start the stack with `cd docker && docker compose up -d --build`, wait for `docker compose ps` to report `healthy`, and point your HTTPS reverse proxy to `http://127.0.0.1:8080` (or your `WARDBOARD_PORT`), preserving `Host` and WebSocket `Upgrade` headers.
+
 ## Verify install
 
 (a) From a second signed-in tailnet device (a laptop or a phone), open `https://<machine>.<tailnet>.ts.net/` — the shell loads.
@@ -38,9 +65,24 @@ tailscale serve --bg --yes localhost:8080
 
 Note: until the app ships people & access (T-022), every signed-in tailnet user passes the identity gate and the admin variable is inert.
 
+### Hosted OIDC verification
+
+(a) `curl -s https://<your-domain>/api/auth/config` returns `{"mode":"oidc","providers":["google"]}` (and includes `"apple"` when Apple is configured).
+
+(b) Opening `https://<your-domain>/` in a browser displays the WardBoard sign-in screen with the configured provider button(s).
+
+(c) Signing in with the `WARDBOARD_INITIAL_ADMIN_LOGIN` account creates the first Admin and opens the board.
+
 ## Counselor access
 
 Each counselor needs a signed-in Tailscale device on the tailnet (human setup: tailnet membership or machine sharing) and an invitation in the app as admin. Do not tag their devices: tagged-device traffic carries no identity headers and 401s forever.
+
+### Hosted OIDC (email invite or single-use invite link)
+
+In hosted OIDC mode, an admin can add each counselor in two ways:
+
+- **Email invitation:** Invite the counselor's verified Google or Apple email in **Settings → People & access**. When they sign in with that matching verified email, their account is bound automatically.
+- **Single-use invite link:** In **Settings → People & access → Invite links**, create a single-use, expiring invite link and share it directly with the counselor. This is recommended — and required — when a counselor uses Apple **"Hide My Email"** (which presents a private relay address) or signs in with a different email than the one you know. Once redeemed, access is bound to their immutable `(provider, subject)` identity.
 
 ## Upgrade
 
@@ -122,3 +164,7 @@ cd docker && docker compose down
 | `tailscale serve` shows a consent page | HTTPS is not yet enabled in the tailnet. Open the consent URL once from a signed-in device. |
 | The host port is already in use | Change `WARDBOARD_PORT` in `docker/.env` and the serve target together. |
 | OrbStack not running | Every `docker` and `compose` command fails on the socket. Start OrbStack. |
+| OIDC sign-in fails with a redirect URI mismatch | Verify the provider's Authorized redirect URI / Return URL matches `WARDBOARD_BASE_URL` exactly with no trailing slash: `<WARDBOARD_BASE_URL>/api/auth/callback/google` for Google or `<WARDBOARD_BASE_URL>/api/auth/callback/apple` for Apple. |
+| Container refuses to start with `WARDBOARD_AUTH_MODE=oidc` | `WARDBOARD_AUTH_MODE=oidc` requires at least one complete provider (both Google env vars, or all four Apple env vars) and a positive integer `WARDBOARD_SESSION_TTL_SECONDS` (default `1209600`, max `7776000`). Check `docker compose logs --tail 100 wardboard`. |
+| Sign-in redirects with `uninvited`, `invalid_invite`, or `already_bound` | `uninvited`: the email is not invited — invite it in Settings or issue a single-use link under **Settings → People & access → Invite links** (required for Apple "Hide My Email"). `invalid_invite`: the invite link is malformed, expired, revoked, or already redeemed — create a new one. `already_bound`: that OIDC identity or user record is already bound to a different account. |
+| OIDC sign-in loops or Apple callback fails | Serve WardBoard over HTTPS with `WARDBOARD_BASE_URL=https://...`. Browsers require HTTPS for `Secure` session cookies and for the `SameSite=None; Secure` transaction cookie used by Apple's cross-site `POST /api/auth/callback/apple` callback. |

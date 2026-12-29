@@ -149,6 +149,44 @@ describe('docker/compose.yaml', () => {
     assert.match(text, /^name:\s*wardboard\s*$/m, 'compose project name must be wardboard');
     assert.match(text, /(?:^|\s)wardboard-data:\/data\b/, 'wardboard-data must be mounted at /data');
   });
+
+  it('compose passes through optional OIDC variables with safe defaults and empty credential fallbacks', () => {
+    const lines = environmentLines(read('docker/compose.yaml'));
+    const byKey = new Map(
+      lines
+        .filter((entry) => entry.includes(':'))
+        .map((entry) => {
+          const sep = entry.indexOf(':');
+          return [entry.slice(0, sep).trim(), entry.slice(sep + 1).trim()];
+        }),
+    );
+
+    assert.equal(
+      byKey.get('WARDBOARD_AUTH_MODE'),
+      '${WARDBOARD_AUTH_MODE:-tailscale}',
+      'WARDBOARD_AUTH_MODE must default to tailscale',
+    );
+    assert.equal(
+      byKey.get('WARDBOARD_SESSION_TTL_SECONDS'),
+      '${WARDBOARD_SESSION_TTL_SECONDS:-1209600}',
+      'WARDBOARD_SESSION_TTL_SECONDS must default to 1209600',
+    );
+
+    for (const key of [
+      'WARDBOARD_GOOGLE_CLIENT_ID',
+      'WARDBOARD_GOOGLE_CLIENT_SECRET',
+      'WARDBOARD_APPLE_CLIENT_ID',
+      'WARDBOARD_APPLE_TEAM_ID',
+      'WARDBOARD_APPLE_KEY_ID',
+      'WARDBOARD_APPLE_PRIVATE_KEY',
+    ]) {
+      assert.equal(
+        byKey.get(key),
+        `\${${key}:-}`,
+        `${key} must pass through as \${${key}:-} with no hardcoded value`,
+      );
+    }
+  });
 });
 
 describe('docker/.env.example', () => {
@@ -172,6 +210,54 @@ describe('docker/.env.example', () => {
     for (const line of sets) {
       assert.match(valueOf(line), /<[^>\s]+>/, `set value must contain a <…> placeholder: ${line}`);
     }
+  });
+
+  it('.env.example keeps optional OIDC variables commented with placeholders and callback notes', () => {
+    const text = read('docker/.env.example');
+    const lines = text.split('\n').map((line) => line.trim());
+
+    const activeKeys = lines
+      .filter((line) => line !== '' && !line.startsWith('#') && line.includes('='))
+      .map((line) => line.slice(0, line.indexOf('=')).trim());
+    assert.deepEqual(
+      activeKeys,
+      ['WARDBOARD_BASE_URL', 'WARDBOARD_INITIAL_ADMIN_LOGIN'],
+      'only WARDBOARD_BASE_URL and WARDBOARD_INITIAL_ADMIN_LOGIN may be uncommented in docker/.env.example',
+    );
+
+    const commentedVars = new Map();
+    for (const line of lines) {
+      const match = /^#\s*([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+      if (match !== null) commentedVars.set(match[1], match[2].trim());
+    }
+
+    assert.equal(commentedVars.get('WARDBOARD_AUTH_MODE'), 'oidc', 'missing commented # WARDBOARD_AUTH_MODE=oidc');
+    assert.equal(
+      commentedVars.get('WARDBOARD_SESSION_TTL_SECONDS'),
+      '1209600',
+      'missing commented # WARDBOARD_SESSION_TTL_SECONDS=1209600',
+    );
+
+    for (const key of [
+      'WARDBOARD_GOOGLE_CLIENT_ID',
+      'WARDBOARD_GOOGLE_CLIENT_SECRET',
+      'WARDBOARD_APPLE_CLIENT_ID',
+      'WARDBOARD_APPLE_TEAM_ID',
+      'WARDBOARD_APPLE_KEY_ID',
+      'WARDBOARD_APPLE_PRIVATE_KEY',
+    ]) {
+      const val = commentedVars.get(key);
+      assert.ok(val !== undefined, `missing commented # ${key}=... entry in docker/.env.example`);
+      assert.match(val, /<[^>\s]+>/, `commented ${key} value must use a <…> placeholder, got: ${val}`);
+    }
+
+    assert.match(
+      commentedVars.get('WARDBOARD_APPLE_PRIVATE_KEY') ?? '',
+      /\\n/,
+      'WARDBOARD_APPLE_PRIVATE_KEY example must demonstrate single-line \\n-escaped PEM format',
+    );
+    assert.match(text, /\/api\/auth\/callback\/google/, '.env.example must note the Google callback URL');
+    assert.match(text, /\/api\/auth\/callback\/apple/, '.env.example must note the Apple callback URL');
   });
 });
 
@@ -375,5 +461,72 @@ describe('docs/deploy.md', () => {
     assert.match(trouble, /OrbStack not running/);
     assert.match(trouble, /socket/i);
     assert.match(trouble, /docker compose logs --tail 100 wardboard/);
+  });
+
+  it('the runbook documents hosted HTTPS OIDC setup, verification, invite links, and troubleshooting', () => {
+    const text = read('docs/deploy.md');
+
+    const what = section(text, 'What this is');
+    assert.match(what, /WARDBOARD_AUTH_MODE=tailscale/);
+    assert.match(what, /WARDBOARD_AUTH_MODE=oidc/);
+    assert.match(what, /reverse proxy/i);
+    assert.match(what, /Google/);
+    assert.match(what, /Apple/);
+    assert.match(what, /Church/i);
+    assert.match(what, /invite link/i);
+
+    const prereq = section(text, 'Prerequisites');
+    assert.match(prereq, /^###\s+Hosted OIDC/m);
+    assert.match(prereq, /127\.0\.0\.1:8080/);
+    assert.match(prereq, /Host/);
+    assert.match(prereq, /WebSocket/i);
+    assert.match(prereq, /Upgrade/);
+    assert.match(prereq, /Google/i);
+    assert.match(prereq, /Services ID/);
+    assert.match(prereq, /\.p8/);
+
+    const install = section(text, 'First install');
+    assert.match(install, /^###\s+Hosted OIDC/m);
+    assert.match(install, /\/api\/auth\/callback\/google/);
+    assert.match(install, /\/api\/auth\/callback\/apple/);
+    assert.match(install, /WARDBOARD_AUTH_MODE=oidc/);
+    assert.match(install, /WARDBOARD_GOOGLE_CLIENT_ID/);
+    assert.match(install, /WARDBOARD_GOOGLE_CLIENT_SECRET/);
+    assert.match(install, /WARDBOARD_APPLE_CLIENT_ID/);
+    assert.match(install, /WARDBOARD_APPLE_TEAM_ID/);
+    assert.match(install, /WARDBOARD_APPLE_KEY_ID/);
+    assert.match(install, /WARDBOARD_APPLE_PRIVATE_KEY/);
+    assert.match(install, /\\n/);
+    assert.match(install, /http:\/\/127\.0\.0\.1:8080/);
+
+    const verify = section(text, 'Verify install');
+    assert.match(verify, /\/api\/auth\/config/);
+    assert.match(verify, /oidc/);
+
+    const access = section(text, 'Counselor access');
+    assert.match(access, /^###\s+Hosted OIDC/m);
+    assert.match(access, /Invite links/);
+    assert.match(access, /People & access/);
+    assert.match(access, /Hide My Email/);
+
+    const trouble = section(text, 'Troubleshooting');
+    assert.match(trouble, /redirect URI/i);
+    assert.match(trouble, /WARDBOARD_AUTH_MODE=oidc/);
+    assert.match(trouble, /uninvited/);
+    assert.match(trouble, /invalid_invite/);
+    assert.match(trouble, /already_bound/);
+    assert.match(trouble, /Secure/);
+    assert.match(trouble, /SameSite=None/);
+  });
+});
+
+describe('README.md', () => {
+  it('README mentions both Tailscale and hosted OIDC modes and links to docs/deploy.md', () => {
+    const readme = read('README.md');
+    assert.match(readme, /WARDBOARD_AUTH_MODE=oidc/);
+    assert.match(readme, /Tailscale/);
+    assert.match(readme, /Google/);
+    assert.match(readme, /Apple/);
+    assert.match(readme, /\(docs\/deploy\.md\)/);
   });
 });

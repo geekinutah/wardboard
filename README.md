@@ -8,7 +8,7 @@ A private, self-hosted visual board that helps a ward bishopric discuss and expl
 - **Task plan and status:** [`docs/tasks/PLAN.md`](docs/tasks/PLAN.md), [`docs/tasks/STATUS.md`](docs/tasks/STATUS.md)
 - **Needs a human:** [`HUMAN_BACKLOG.md`](HUMAN_BACKLOG.md)
 
-Stack: TypeScript pnpm monorepo, Node server with WebSocket + SQLite, React web client, Docker, reachable only over Tailscale. All names and data in this repository are fictional.
+Stack: TypeScript pnpm monorepo, Node server with WebSocket + SQLite, React web client, Docker. Supports two deployment modes: private **Tailscale** (`WARDBOARD_AUTH_MODE=tailscale`, default) or hosted **HTTPS OIDC** (`WARDBOARD_AUTH_MODE=oidc`, Google primary + optional Sign in with Apple). All names and data in this repository are fictional.
 
 ## Requirements and setup
 
@@ -33,7 +33,10 @@ Quick start from a fresh clone:
 
 ## Run with Docker
 
-The whole app — server and built web client — runs in one container ([`docker/Dockerfile`](docker/Dockerfile)). The port is published on loopback only (`127.0.0.1`); `tailscale serve` on the host forwards tailnet traffic to it. SQLite and photos persist in the `wardboard-data` named volume.
+The whole app — server and built web client — runs in one container ([`docker/Dockerfile`](docker/Dockerfile)). The port is published on loopback only (`127.0.0.1`), and SQLite plus photos persist in the `wardboard-data` named volume. Two deployment modes are supported (see [`docs/deploy.md`](docs/deploy.md) for the full runbook):
+
+- **Tailscale (default, `WARDBOARD_AUTH_MODE=tailscale`):** `tailscale serve` on the host forwards tailnet traffic to loopback with no login screen.
+- **Hosted HTTPS OIDC (`WARDBOARD_AUTH_MODE=oidc`):** an HTTPS reverse proxy forwards traffic to loopback and users sign in with **Google** (primary) and optional **Sign in with Apple**, with email invites or single-use invite links.
 
 ```sh
 WARDBOARD_BASE_URL=http://localhost \
@@ -41,7 +44,7 @@ WARDBOARD_BASE_URL=http://localhost \
   docker compose -f docker/compose.yaml up -d --build
 ```
 
-`WARDBOARD_BASE_URL` (the app's URL as the outside sees it) and `WARDBOARD_INITIAL_ADMIN_LOGIN` (the first Admin's Tailscale login) are required (neither has a default), and `WARDBOARD_PORT` defaults to 8080. `docker compose -f docker/compose.yaml down` stops it; add `-v` to also delete the data volume.
+`WARDBOARD_BASE_URL` (the app's URL as the outside sees it) and `WARDBOARD_INITIAL_ADMIN_LOGIN` (the first Admin's Tailscale login, or Google/Apple email in OIDC mode) are required (neither has a default), and `WARDBOARD_PORT` defaults to 8080. For hosted OIDC setup, see [`docker/.env.example`](docker/.env.example) and [`docs/deploy.md`](docs/deploy.md). `docker compose -f docker/compose.yaml down` stops it; add `-v` to also delete the data volume.
 
 To build the image and run the end-to-end smoke test (health check, web shell, non-root user, `/data` persistence across a restart, no real fixtures in the image):
 
