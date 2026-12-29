@@ -146,4 +146,4 @@ observation / review finding
 | B-114 | P2 | server tests | resolved | `photo-collection/job.test.ts` fixed-count polling loops flake under parallel test load |
 | B-115 | P3 | docker | resolved | Move `WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1` out of `docker/Dockerfile` into `scripts/docker-smoke.sh` |
 | B-116 | P2 | web phone / settings tests | resolved | Phone capture `h2` updates (`phone-editing`, `phone-profile`), `PhoneEditing` `dugoutCount`, and `RestoreBackupControl` Escape test |
-| B-117 | P1 | server tests / CI | accepted | Two `apps/server` tests (`job.test.ts:993` keep-alive `ECONNRESET`, `broadcast.test.ts:333` Linux loopback buffer size) fail consistently on Ubuntu CI |
+| B-117 | P1 | server tests / CI | resolved | Two `apps/server` tests (`job.test.ts:993` keep-alive `ECONNRESET`, `broadcast.test.ts:333` Linux loopback buffer size) fail consistently on Ubuntu CI |

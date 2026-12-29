@@ -2,7 +2,7 @@
 
 **Priority:** P1  
 **Area:** server tests / CI  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-29 (GitHub Actions CI investigation, runs `52383253935` through `52419501739`)  
 **Promoted to:** T-149
 
