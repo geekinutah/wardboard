@@ -12,7 +12,7 @@ import {
   truncate,
   writeFile,
 } from 'node:fs/promises';
-import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
+import { globalAgent, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type DatabaseSync } from 'node:sqlite';
@@ -198,7 +198,7 @@ function call(
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
-      { hostname: '127.0.0.1', port, path: requestPath, method, headers },
+      { hostname: '127.0.0.1', port, path: requestPath, method, headers, agent: false },
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: unknown) => {
@@ -985,6 +985,15 @@ describe('admin photo collection', () => {
       expectJson(await post(started, COLLECTION), 200, { status: 'running' });
       await entered.promise;
       expectJson(await get(started), 200, { status: 'needs-sign-in', progress: 'Sign in.' });
+      const pooledForServer = Object.entries(globalAgent.freeSockets)
+        .filter(
+          ([key, sockets]) =>
+            key.startsWith(`127.0.0.1:${String(started.server.port)}:`) &&
+            sockets !== undefined &&
+            sockets.length > 0,
+        )
+        .map(([key]) => key);
+      expect(pooledForServer).toEqual([]);
 
       // server.close() must resolve cleanly even though rm(staging) hits EACCES,
       // and must still tear down the HTTP listener.

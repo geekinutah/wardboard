@@ -1,5 +1,8 @@
 import { WebSocket } from 'ws';
+import { createWard, memberId, sequentialIds, type Member } from '@wardboard/core';
+import { buildFixtureWard } from '@wardboard/core/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Store } from '../../src/index.ts';
 import {
   ADMIN,
   BASE_URL,
@@ -16,6 +19,52 @@ import {
   subscribe,
   vacantPosition,
 } from './helpers.ts';
+
+const MIN_BACKPRESSURE_WARD_BYTES = 100 * 1024;
+const BACKPRESSURE_EXTRA_MEMBERS = 260;
+const BACKPRESSURE_MAX_ITERATIONS = 400;
+
+function seedBackpressureWard(extraMembers: number): (store: Store) => void {
+  return (store) => {
+    const { ward, current } = buildFixtureWard();
+    const members: Record<string, Member> = { ...ward.members };
+    const noteFill = 'p'.repeat(245);
+    for (let index = 1; index <= extraMembers; index += 1) {
+      const suffix = String(index).padStart(4, '0');
+      const id = memberId(`bp-member-${suffix}`);
+      members[id] = {
+        id,
+        name: `Fictional Member ${suffix}`,
+        category: 'adult',
+        photoRef: null,
+        note: `note-${suffix}-${noteFill}`,
+        tagIds: [],
+        needsApproval: false,
+        removedDate: null,
+        externalCallings: [],
+      };
+    }
+    const created = createWard({ members, tags: ward.tags });
+    if (!created.ok) {
+      throw new Error(created.errors.map((error) => `${error.path}: ${error.message}`).join('; '));
+    }
+    const initialized = store.initialize({ ward: created.value, current, importVersion: 'fixture' });
+    if (!initialized.ok) {
+      throw new Error(`${initialized.error.code}: ${initialized.error.message}`);
+    }
+    const proposal = store.createProposal(
+      {
+        name: 'Proposal 1',
+        rationale: 'Because',
+        source: { kind: 'current' },
+      },
+      sequentialIds('proposal'),
+    );
+    if (!proposal.ok) {
+      throw new Error(`${proposal.error.code}: ${proposal.error.message}`);
+    }
+  };
+}
 
 afterEach(cleanup);
 
@@ -289,7 +338,7 @@ describe('operation channel broadcast', () => {
     const session = await startSession({
       identity: ADMIN,
       initialAdminLogin: ADMIN.login,
-      seed: seedDraftProposals(1),
+      seed: seedBackpressureWard(BACKPRESSURE_EXTRA_MEMBERS),
       wsMaxBufferedBytes: 32 * 1024,
     });
     const ada = memberNamed(session.store.loadWard(), 'Ada Fictional');
@@ -304,10 +353,11 @@ describe('operation channel broadcast', () => {
     slow.on('error', () => undefined);
 
     // Drive broadcast volume with lightweight single-row updateMember writes (broadcasting the full
-    // ward JSON without rewriting board tables). Healthy drains every pair of frames so its own
-    // bufferedAmount stays near 0, while slow backs up and gets terminated by the server.
+    // ward JSON without rewriting board tables). Each ward frame is >= 100 KiB and up to 400
+    // iterations (~47 MiB ceiling) comfortably exceeds Linux loopback TCP buffers, exiting as soon
+    // as slow closes. Healthy drains every pair of frames so its bufferedAmount stays near 0.
     const notePad = 'n'.repeat(260);
-    for (let index = 0; index < 300 && slow.readyState === WebSocket.OPEN; index += 1) {
+    for (let index = 0; index < BACKPRESSURE_MAX_ITERATIONS && slow.readyState === WebSocket.OPEN; index += 1) {
       const ack = healthyInbox.next();
       const ward = healthyInbox.next();
       healthy.send(
@@ -319,18 +369,39 @@ describe('operation channel broadcast', () => {
         }),
       );
       expect(asRecord(await ack).type).toBe('memberUpdated');
-      expect(asRecord(await ward).type).toBe('ward');
+      const wardMessage = asRecord(await ward);
+      expect(wardMessage.type).toBe('ward');
+      if (index === 0) {
+        expect(Buffer.byteLength(JSON.stringify(wardMessage))).toBeGreaterThanOrEqual(MIN_BACKPRESSURE_WARD_BYTES);
+      }
       // Probing with a client ping detects server-side termination promptly without resuming reads.
-      if (index % 10 === 9 && isOpen(slow)) {
+      if (index % 5 === 4 && isOpen(slow)) {
         slow.ping();
       }
     }
 
     slow.resume();
-    const slowClosed = await waitForClose(slow, 500);
+    const slowClosed = await waitForClose(slow, 2_000);
 
     try {
       expect(slowClosed).toBe(true);
+      expect(healthy.readyState).toBe(WebSocket.OPEN);
+
+      // Healthy client continues receiving full ward broadcasts after slow is terminated.
+      const postAck = healthyInbox.next();
+      const postWard = healthyInbox.next();
+      healthy.send(
+        JSON.stringify({
+          type: 'updateMember',
+          requestId: 'bp-after-close',
+          memberId: ada.id,
+          patch: { note: `${notePad}-final` },
+        }),
+      );
+      expect(asRecord(await postAck).type).toBe('memberUpdated');
+      const postWardMessage = asRecord(await postWard);
+      expect(postWardMessage.type).toBe('ward');
+      expect(Buffer.byteLength(JSON.stringify(postWardMessage))).toBeGreaterThanOrEqual(MIN_BACKPRESSURE_WARD_BYTES);
       expect(healthy.readyState).toBe(WebSocket.OPEN);
     } finally {
       slow.terminate();
