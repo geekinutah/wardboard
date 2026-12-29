@@ -147,3 +147,4 @@ observation / review finding
 | B-115 | P3 | docker | resolved | Move `WARDBOARD_TRUST_IDENTITY_HEADERS_ON_NON_LOOPBACK=1` out of `docker/Dockerfile` into `scripts/docker-smoke.sh` |
 | B-116 | P2 | web phone / settings tests | resolved | Phone capture `h2` updates (`phone-editing`, `phone-profile`), `PhoneEditing` `dugoutCount`, and `RestoreBackupControl` Escape test |
 | B-117 | P1 | server tests / CI | resolved | Two `apps/server` tests (`job.test.ts:993` keep-alive `ECONNRESET`, `broadcast.test.ts:333` Linux loopback buffer size) fail consistently on Ubuntu CI |
+| B-118 | P1 | web e2e / CI | accepted | Unbounded `waitForCanvasSettled` (`animation.finished` / `rAF`) hangs for 30s on Linux WebKit (`phone-webkit`) in CI |

@@ -153,3 +153,4 @@ Candidate and discovered work that has not yet been promoted into a task contrac
 | T-147 | Web sign-in screen, sign-out, and Settings invite links | 9 — Hosted OIDC sign-in | done | 1 | live hosted HTTPS Google/Apple OAuth redirect & iPhone Safari Sign-in/Invite link/Sign out check |
 | T-148 | Hosted OIDC deployment docs and Docker env config | 9 — Hosted OIDC sign-in | done | 1 | follow `docs/deploy.md` Hosted OIDC setup on first public HTTPS deployment |
 | T-149 | Fix Linux CI failures in server photo-collection and WS backpressure tests | — (backlog: B-117) | done | 1 | none |
+| T-150 | Bound `waitForCanvasSettled` to prevent Linux WebKit E2E timeouts | — (backlog: B-118) | in progress | 0 | none |
