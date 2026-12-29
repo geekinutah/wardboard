@@ -45,7 +45,7 @@ This task wires the optional OIDC environment variables through `docker/compose.
      - `WARDBOARD_APPLE_TEAM_ID: ${WARDBOARD_APPLE_TEAM_ID:-}`
      - `WARDBOARD_APPLE_KEY_ID: ${WARDBOARD_APPLE_KEY_ID:-}`
      - `WARDBOARD_APPLE_PRIVATE_KEY: ${WARDBOARD_APPLE_PRIVATE_KEY:-}`
-     - `WARDBOARD_SESSION_TTL_SECONDS: ${WARDBOARD_SESSION_TTL_SECONDS:-}`
+     - `WARDBOARD_SESSION_TTL_SECONDS: ${WARDBOARD_SESSION_TTL_SECONDS:-1209600}` (explicit 14-day default matching `DEFAULT_SESSION_TTL_SECONDS` in `apps/server/src/config.ts`, because `parseSessionTtl` rejects an empty string `""`)
 
 2. **`docker/.env.example`:**
    - Keep `WARDBOARD_BASE_URL` and `WARDBOARD_INITIAL_ADMIN_LOGIN` as the ONLY uncommented `KEY=VALUE` lines, with `<...>` placeholders (strictly preserving `scripts/deploy.test.mjs`'s `.env.example` test).
@@ -74,7 +74,7 @@ This task wires the optional OIDC environment variables through `docker/compose.
 
 5. **Structural tests (`scripts/deploy.test.mjs`, `scripts/docker.test.mjs`):**
    - Add new tests (Red-before-Green, without weakening any existing test) asserting:
-     - `docker/compose.yaml` passes through `WARDBOARD_AUTH_MODE` defaulting to `tailscale` and all 7 optional Google/Apple/session OIDC variables with empty `:-` fallbacks (never hardcoded secrets).
+     - `docker/compose.yaml` passes through `WARDBOARD_AUTH_MODE` defaulting to `tailscale`, `WARDBOARD_SESSION_TTL_SECONDS` defaulting to `1209600`, and all 6 optional Google/Apple OIDC variables with empty `:-` fallbacks (never hardcoded secrets).
      - `docker/.env.example` documents `WARDBOARD_AUTH_MODE`, `WARDBOARD_GOOGLE_CLIENT_ID`, `WARDBOARD_GOOGLE_CLIENT_SECRET`, `WARDBOARD_APPLE_CLIENT_ID`, `WARDBOARD_APPLE_TEAM_ID`, `WARDBOARD_APPLE_KEY_ID`, `WARDBOARD_APPLE_PRIVATE_KEY`, and `WARDBOARD_SESSION_TTL_SECONDS` as commented entries with placeholders only.
      - `docs/deploy.md` documents `WARDBOARD_AUTH_MODE=oidc`, `/api/auth/callback/google`, `/api/auth/callback/apple`, reverse-proxy HTTPS termination, single-use invite links (including Apple "Hide My Email"), and OIDC troubleshooting, while preserving the 10-heading contract order.
      - `README.md` mentions `WARDBOARD_AUTH_MODE=oidc` and links to `docs/deploy.md`.
