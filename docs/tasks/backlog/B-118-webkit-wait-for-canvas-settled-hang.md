@@ -2,7 +2,7 @@
 
 **Priority:** P1  
 **Area:** web e2e / CI  
-**State:** accepted  
+**State:** resolved  
 **Found:** 2026-12-29 (GitHub Actions CI run `52640050931` on `ubuntu-latest` after `T-149` unblocked `apps/server`)  
 **Promoted to:** T-150
 
