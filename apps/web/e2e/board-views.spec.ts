@@ -1,22 +1,6 @@
+import { waitForCanvasSettled } from './support/canvas.ts';
 import { expect, test, type Page } from './support/e2e-test.ts';
 import { createProposal, uniqueProposalName } from './support/proposals.ts';
-
-/** Wait for canvas CSS transform transitions and layout to settle before zooming. */
-async function waitForCanvasSettled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const layers = Array.from(document.querySelectorAll('.wb-canvas-layer'));
-    await Promise.all(
-      layers.flatMap((el) => el.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
-    );
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          resolve();
-        });
-      });
-    });
-  });
-}
 
 async function openProposal(page: Page, name: string): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true });

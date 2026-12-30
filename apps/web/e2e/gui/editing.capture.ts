@@ -2,6 +2,7 @@ import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './capture-test.ts';
 import { guiArtifactsDir } from '../checkout-server.ts';
+import { waitForCanvasSettled } from '../support/canvas.ts';
 
 /*
  * The integrated desktop editing layer at `/` on the fixture proposal: the
@@ -19,23 +20,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
     clientWidth: document.documentElement.clientWidth,
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-}
-
-/** Wait for canvas CSS transform transitions and layout to settle before dragging or zooming. */
-async function waitForCanvasSettled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const layers = Array.from(document.querySelectorAll('.wb-canvas-layer'));
-    await Promise.all(
-      layers.flatMap((el) => el.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
-    );
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          resolve();
-        });
-      });
-    });
-  });
 }
 
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {

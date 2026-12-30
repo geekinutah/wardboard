@@ -1,3 +1,4 @@
+import { waitForCanvasSettled } from './support/canvas.ts';
 import { expect, test, type Locator, type Page } from './support/e2e-test.ts';
 import { createProposal, uniqueProposalName } from './support/proposals.ts';
 
@@ -13,23 +14,6 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
     clientWidth: document.documentElement.clientWidth,
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-}
-
-/** Wait for canvas CSS transform transitions and layout to settle before zooming. */
-async function waitForCanvasSettled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const layers = Array.from(document.querySelectorAll('.wb-canvas-layer'));
-    await Promise.all(
-      layers.flatMap((el) => el.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
-    );
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          resolve();
-        });
-      });
-    });
-  });
 }
 
 async function openTeachers(page: Page): Promise<void> {
